@@ -31,7 +31,7 @@ export function ConversationMessagePosition({ row, shared, children }: MessageRo
       ref={attach}
       initial={false}
       animate={{ opacity: 1, y: -offset }}
-      transition={{ duration: !reduced && shifted ? 0.28 : 0, delay: !reduced && shifted ? 0.12 : 0, ease: [0.25, 1, 0.5, 1] }}
+      transition={{ duration: !reduced && shifted ? 0.16 : 0, delay: !reduced && shifted ? 0.02 : 0, ease: [0.25, 1, 0.5, 1] }}
       className={`px-0 ${rowSpacingClassName}`}
       style={{ position: "absolute", top, left: 0, right: 0, transformOrigin: mine ? "bottom right" : "bottom left", zIndex: shared.messageHelperId === message.id ? 40 : 10, contain: "layout style", willChange: shifted ? "transform, opacity" : undefined }}>
       {children}

@@ -54,7 +54,7 @@ export interface ConversationHeaderProps {
 
 export const ConversationHeader = memo(function ConversationHeader({ isDesktop, messageSearch, composerInputThemeStyle, chatHeaderThemeStyle, t, suppressRequestedChatSyncRef, setSelectedLink, setActiveConversation, setMessages, otherUnreadNotifications, unreadBadgeThemeStyle, openActiveDetails, isEclipseConversation, activeTitle, isSecretChat, activeChat, isManagedBotConversation, activeStatusIndicatorKind, activeStatusText, activeStatusClass, activeChatStoryEntry, openStoryViewer, selfProfile }: ConversationHeaderProps) {
   return (
-    <header
+    <header data-conversation-header
       className={`${isDesktop ? "px-5 pt-2.5" : "px-2.5 pt-[max(env(safe-area-inset-top),8px)]"} pointer-events-none absolute inset-x-0 top-0 z-30`}
     >
       <AnimatePresence mode="wait" initial={false}>

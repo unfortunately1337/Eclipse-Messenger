@@ -1,0 +1,15 @@
+import {beforeEach,it,expect,vi} from "vitest";
+import {NextRequest} from "next/server";
+const f=vi.hoisted(()=>({find:vi.fn(),update:vi.fn(),asset:vi.fn(),access:vi.fn(),notify:vi.fn()}));
+vi.mock("./prisma",()=>({prisma:{message:{findFirst:f.find,update:f.update},mediaAsset:{findFirst:f.asset}}}));
+vi.mock("./bot-messaging",()=>({requireBotChat:f.access,notifyBotChat:f.notify,writeBotMessage:vi.fn(),apiBotMessage:(m:any,chat:string,text:string)=>({message_id:m.id,chat,text})}));
+vi.mock("./db-crypto",()=>({encryptAtRest:(s:string)=>s,decryptAtRest:(s:string)=>s}));
+vi.mock("./media-storage",()=>({buildPublicMediaPath:(s:string)=>"/media/"+s,deleteMediaObject:vi.fn(),getMediaObjectStream:vi.fn(),sniffMediaBuffer:vi.fn(),uploadMediaBuffer:vi.fn()}));
+import {runBotApi} from "./bot-api-methods";
+const bot={id:"bot",profileId:"profile",profile:{id:"profile",link:"helper_bot",displayName:"Helper",isBot:true}} as Parameters<typeof runBotApi>[0];
+const call=(method:string,data:unknown)=>runBotApi(bot,method,new NextRequest("https://eclpse.ru/api/bot/v1/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}));
+beforeEach(()=>{vi.clearAllMocks();f.access.mockResolvedValue({peer:{id:"peer"}});f.find.mockResolvedValue({id:"placeholder",senderId:"profile",createdAt:new Date(),replyToMessageId:null});f.update.mockResolvedValue({});f.asset.mockResolvedValue({ownerId:"profile",kind:"image",scopeId:"chat",scopeType:"conversation",objectKey:"image.png",bucket:"private",status:"ready",clientEncrypted:false});});
+it("replaces a placeholder in place with authorized media and its inline keyboard",async()=>{const result=await call("editMessageMedia",{chat_id:"chat",message_id:"placeholder",type:"photo",file_id:"file",caption:"Ready",reply_markup:{inline_keyboard:[[{text:"Again",callback_data:"again"}]]}});expect(result).toMatchObject({message_id:"placeholder"});const args=f.update.mock.calls[0][0];expect(args.where).toEqual({id:"placeholder"});const content=JSON.parse(args.data.botContentEnc);expect(content.text).toContain('"type":"image"');expect(content.reply_markup.inline_keyboard[0][0].text).toBe("Again");expect(f.notify).toHaveBeenCalledWith("chat","placeholder");});
+it("rejects editing another sender's message",async()=>{f.find.mockResolvedValue(null);await expect(call("editMessageMedia",{chat_id:"chat",message_id:"other",type:"photo",file_id:"file"})).rejects.toMatchObject({status:403});expect(f.update).not.toHaveBeenCalled();});
+it("rejects a file uploaded to a different chat",async()=>{f.asset.mockResolvedValue({ownerId:"profile",kind:"image",scopeId:"other",scopeType:"conversation",objectKey:"image.png",bucket:"private"});await expect(call("editMessageMedia",{chat_id:"chat",message_id:"placeholder",type:"photo",file_id:"file"})).rejects.toMatchObject({status:403});expect(f.update).not.toHaveBeenCalled();});
+it("accepts legacy chat actions without displaying activity",async()=>{expect(await call("sendChatAction",{chat_id:"chat",action:"typing"})).toBe(true);expect(f.access).toHaveBeenCalledWith("profile","chat");expect(f.notify).not.toHaveBeenCalled();});

@@ -20,6 +20,7 @@ const mediaProperties = { chat_id: str(), file_id: str(1024), file_name: { ...st
 const schemas: Record<string, Schema> = {
   getUpdates: object({ offset: integer(0, 2147483647, 0), limit: integer(1, 100, 100), timeout: integer(0, 25, 0) }),
   sendMessage: object({ chat_id: str(), text: { ...str(16384), description: "Plain text; reserved media prefix rejected" }, reply_to_message_id: str(), reply_markup: markup, request_id: uuid }, ["chat_id", "text"]),
+  editMessageMedia: object({ chat_id: str(), message_id: str(), type: { type: "string", enum: ["photo", "video", "document"] }, file_id: str(), file_name: str(255), caption: str(4096), reply_markup: markup }, ["chat_id", "message_id", "type", "file_id"]),
   editMessageText: object({ chat_id: str(), message_id: str(), text: str(16384), reply_markup: markup }, ["chat_id", "message_id", "text"]),
   deleteMessage: object({ chat_id: str(), message_id: str() }, ["chat_id", "message_id"]), getChat: object({ chat_id: str() }, ["chat_id"]), getFile: object({ file_id: str(1024) }, ["file_id"]),
   sendMediaGroup: object({ chat_id: str(), media: { type: "array", minItems: 2, maxItems: 6, items: object({ type: { type: "string", enum: ["photo", "video"] }, file_id: str(1024) }, ["type", "file_id"]) }, caption: { type: "string", maxLength: 4096 }, request_id: uuid }, ["chat_id", "media"]),

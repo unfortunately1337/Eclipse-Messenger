@@ -469,3 +469,23 @@ html[data-app-transparent-visual] [data-chat-context-menu].app-panel-surface {
 @media (prefers-reduced-motion: reduce) {
   .media-preview-sheen { display: none; }
 }
+
+/* Captions use the whole line; metadata rests at the end instead of squeezing
+   a portrait photo's text into a second narrow column. */
+[data-media-bubble]:has([data-media-caption]) { min-width: min(240px, calc(100vw - 76px)); }
+[data-media-bubble]:has([data-media-caption]) > div > button { display:flex; justify-content:center; background:rgba(0,0,0,.12); }
+[data-media-caption] > div:has(> p):has(> div) { display:flow-root; }
+[data-media-caption] > div:has(> p):has(> div) > p { display:inline; overflow-wrap:anywhere; word-break:normal; }
+[data-media-caption] > div:has(> p):has(> div) > div:last-child { float:right; display:inline-flex; margin-left:8px; margin-top:5px; }
+/* A call is its own dense glass canvas, never a translucent scrim over a chat. */
+html:is(.light,.dark)[data-app-transparent-visual="true"] [data-call-theme] {
+ background-color:color-mix(in srgb,var(--material-panel-solid,#1c1c1e) 96%,transparent) !important;
+ background-image:var(--material-glass-sheen,none) !important;
+ -webkit-backdrop-filter:blur(20px) saturate(1.1) !important; backdrop-filter:blur(20px) saturate(1.1) !important;
+ box-shadow:inset 0 1px 0 var(--material-border,rgba(255,255,255,.08)),0 12px 40px rgba(0,0,0,.2) !important;
+}
+html:is(.light,.dark)[data-app-transparent-visual] [data-call-theme] > section { background:transparent !important; }
+@media(max-width:767px){
+ html.light [data-conversation-header]::before { content:""; position:absolute; inset:0 0 auto; height:76px; z-index:-1; pointer-events:none; background:linear-gradient(rgba(245,248,250,.58),rgba(245,248,250,0)); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); -webkit-mask-image:linear-gradient(#000 65%,transparent); mask-image:linear-gradient(#000 65%,transparent); }
+ html.light[data-app-transparent-visual] [data-conversation-header] > div > button:not(:last-child) { background-color:rgba(250,252,254,.96) !important; background-image:var(--material-glass-sheen) !important; box-shadow:inset 0 1px 0 #fff,0 3px 14px rgba(45,65,85,.18) !important; -webkit-backdrop-filter:blur(16px) !important; backdrop-filter:blur(16px) !important; }
+}

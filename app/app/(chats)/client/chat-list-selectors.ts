@@ -501,9 +501,9 @@ export function virtualChatRowsAction({ virtualChats, t, selfId, chatUnreadCount
         chat.chatType === "direct" &&
         chat.lastMessageMine &&
         isMessageReadByMarker(readReceiptByLink.get(chat.link), chat.lastMessageAt),
-      sendingLabel: selectedLink !== chat.link ? sendingLabelByLink.get(chat.link) ?? "" : "",
-      recordingLabel: selectedLink !== chat.link ? recordingLabelByLink.get(chat.link) ?? "" : "",
-      isTyping: selectedLink !== chat.link ? typingActiveByLink.get(chat.link) ?? false : false,
+      sendingLabel: !chat.isBot && selectedLink !== chat.link ? sendingLabelByLink.get(chat.link) ?? "" : "",
+      recordingLabel: !chat.isBot && selectedLink !== chat.link ? recordingLabelByLink.get(chat.link) ?? "" : "",
+      isTyping: !chat.isBot && selectedLink !== chat.link ? typingActiveByLink.get(chat.link) ?? false : false,
     };
   });
 }

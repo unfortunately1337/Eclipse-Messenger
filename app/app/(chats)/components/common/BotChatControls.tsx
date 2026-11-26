@@ -1,4 +1,5 @@
 "use client";
+import { SmoothContentUpdate } from "@/components/SmoothContentUpdate";
 import { useLanguage, useTranslation } from "@/components/LocaleProvider";
 
 
@@ -83,10 +84,12 @@ export function BotReplyMenu({ controller, material, onMessage, onUrl }: { contr
     else onMessage(button.message ?? button.text);
   }
   return <AnimatePresence initial={false}>{menuOpen && <motion.div id="custom-bot-menu" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+    <SmoothContentUpdate revision={JSON.stringify(menu.keyboard)}>
     <div className="flex max-h-[40dvh] flex-col gap-2 overflow-y-auto px-0.5 pb-0.5 pt-2" aria-label={t("Меню бота")}>
       {menu.keyboard.map((row, rowIndex) => <div className="flex gap-2" key={rowIndex}>
         {row.map((button, columnIndex) => <button key={columnIndex} type="button" disabled={busy} onClick={() => select(button, rowIndex, columnIndex)} className="min-h-10 min-w-0 flex-1 break-words rounded-[14px] border border-white/8 px-3 py-2.5 text-[13.5px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-colors hover:bg-white/10 active:scale-[0.98] disabled:opacity-40 cursor-pointer" style={material}>{button.text}</button>)}
       </div>)}
     </div>
+    </SmoothContentUpdate>
   </motion.div>}</AnimatePresence>;
 }

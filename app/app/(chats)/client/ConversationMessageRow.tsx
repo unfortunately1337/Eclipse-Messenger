@@ -1,4 +1,5 @@
 "use client";
+import { SmoothContentUpdate } from "@/components/SmoothContentUpdate";
 
 import { ImportedSticker } from "@/components/PackMedia";
 import { importedItemIdFromSrc } from "@/lib/imported-packs";
@@ -214,6 +215,7 @@ if (message.systemPayload && message.systemPayload.botRole !== "user" && !callMe
         </div>
       ) : null}
       <div className={cn("flex px-1", ((!message.systemPayload?.body && !message.systemPayload?.metadata?.telegramImportConnect && !message.systemPayload?.metadata?.packImport) || message.systemPayload.eventType === "community_created" || message.systemPayload.eventType === "service") ? "justify-center w-full" : "justify-start")}>
+        <SmoothContentUpdate revision={JSON.stringify(message.systemPayload)}>
         <EclipseSystemMessageBubble
           messageId={message.id}
           payload={message.systemPayload}
@@ -222,6 +224,7 @@ if (message.systemPayload && message.systemPayload.botRole !== "user" && !callMe
           timeText={timeText}
           createdAt={message.createdAt}
         />
+        </SmoothContentUpdate>
       </div>
     </div>
   );
@@ -655,6 +658,7 @@ return (
                   }, 450);
                 }}
               >
+                <SmoothContentUpdate resizeWidth revision={message.text}>
                 <MessageHelperPreviewSource id={message.id} active={messageHelperId === message.id} isMine={isMine}>
                 <MediaReplyLayout quote={detachedForwardHeader || detachedReplyBlock ? <div data-detached-message-annotations className="space-y-2">{detachedForwardHeader}{detachedReplyBlock}</div> : null} isMine={isMine}>
                   {callMessage ? (
@@ -1520,6 +1524,7 @@ return (
 
                 {message.sendFailure && rawIsMine && <FailedMessageBadge isMine={isMine} onClick={() => setMessageHelperId(message.id)} />}
                 </MessageHelperPreviewSource>
+                </SmoothContentUpdate>
 
                 {isManagedBotConversation && message.botReplyMarkup && activeChat?.link ? (
                   <BotInlineKeyboard markup={message.botReplyMarkup} messageId={message.id} link={activeChat.link} />

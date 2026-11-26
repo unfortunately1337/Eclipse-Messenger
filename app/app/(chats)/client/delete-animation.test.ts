@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AnimateDeleteMessageActionContext } from "./recording-actions";
 import type { ConversationChatType, DecryptedMessage } from "../types";
 import type { MessageDeletionShift } from "./message-deletion-layout";
-const fake = vi.hoisted(() => ({ start: vi.fn(() => 680), cancel: vi.fn(), api: vi.fn() }));
+const fake = vi.hoisted(() => ({ start: vi.fn(() => 420), cancel: vi.fn(), api: vi.fn() }));
 vi.mock("@/lib/client/message-dissolve", () => ({ startMessageDissolve: fake.start, cancelMessageDissolve: fake.cancel, finishMessageDissolve: vi.fn() }));
 vi.mock("@/lib/client/http", () => ({ apiRequest: fake.api }));
 import { animateDeleteMessageAction, finalizePendingSelectionDeleteAction } from "./recording-actions";
@@ -33,7 +33,7 @@ it("animates selected rows together and removes them in one history update after
   expect(state.visible()).toHaveLength(4);
   expect([...state.removing()]).toEqual(["server-0", "server-2"]);
   expect(state.shift()?.rows).toEqual([{ id: "server-0", index: 0, height: 50 }, { id: "server-2", index: 2, height: 40 }]);
-  vi.advanceTimersByTime(679); expect(state.visible()).toHaveLength(4);
+  vi.advanceTimersByTime(419); expect(state.visible()).toHaveLength(4);
   vi.advanceTimersByTime(1); expect(state.visible().map(message => message.id)).toEqual(["server-1", "server-3"]);
   expect(state.context.updateLastMessagePreviewAfterDelete).toHaveBeenCalledOnce();
   expect(state.shift()).toBeNull(); expect(state.removing().size).toBe(0);
@@ -41,7 +41,7 @@ it("animates selected rows together and removes them in one history update after
 it("does not delete a restored failed row when other members of its batch finish animating", () => {
   const state = setup(); animateDeleteMessageAction(state.context, ["server-0", "server-2"], "peer");
   delete state.timers["server-0"]; // A rejected DELETE cancels only this row's membership.
-  vi.advanceTimersByTime(680);
+  vi.advanceTimersByTime(420);
   expect(state.visible().map(message => message.id)).toEqual(["server-0", "server-1", "server-3"]);
 });
 it("starts the shared effect from Select → Delete → Confirm instead of filtering the bubbles immediately", async () => {
@@ -55,7 +55,7 @@ it("starts the shared effect from Select → Delete → Confirm instead of filte
   } as unknown as DeleteSelectedMessagesActionContext;
   await deleteSelectedMessagesAction(context);
   expect(fake.start).toHaveBeenCalledTimes(2); expect(state.visible()).toHaveLength(4); expect(finalize).toHaveBeenCalledOnce();
-  vi.advanceTimersByTime(680); expect(state.visible()).toHaveLength(2);
+  vi.advanceTimersByTime(420); expect(state.visible()).toHaveLength(2);
 });
 it("does not send local failed drafts to the server's bulk deletion path", async () => {
   const pending = { messageIds: ["local-uuid"], link: "peer", chatType: "direct" as const, previousMessages: [{ ...messages[0], id: "local-uuid", sendFailure: { kind: "rate_limit" as const, retryAt: 0 } }], previousHiddenMessageIds: [], mode: "everyone" as const };

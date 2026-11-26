@@ -53,3 +53,5 @@ test('callback acknowledgement never sends bot text to application notifications
   await bot.answerCallback('callback-id', 'Custom toast text');
   assert.deepEqual(sent, { callback_query_id: 'callback-id' });
 });
+
+test('editMedia keeps the placeholder message ID and passes the uploaded file',async()=>{const bot=new EclipseBot({baseUrl:'https://eclpse.ru',token:'test'});let sent;bot.call=async(method,args)=>{sent={method,args};return{message_id:args.message_id}};const result=await bot.editMedia('chat','placeholder','photo','file',{caption:'Ready'});assert.equal(result.message_id,'placeholder');assert.deepEqual(sent,{method:'editMessageMedia',args:{chat_id:'chat',message_id:'placeholder',type:'photo',file_id:'file',caption:'Ready'}});});

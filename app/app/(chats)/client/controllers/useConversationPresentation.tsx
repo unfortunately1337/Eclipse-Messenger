@@ -296,11 +296,12 @@ export function useConversationPresentation(sources: ConversationPresentationSou
     }).length;
   }, [isGroupConversation, activeConversation?.members, onlineUserIds, readProfileFromCache, selfId]);
 
-  const activeIsTyping = activeTypingMembers.length > 0;
+  const hideBotActivity = Boolean(activeChat?.isBot || (activeConversation?.peer?.isBot && activeConversation.peer.link === activeChat?.link));
+  const activeIsTyping = !hideBotActivity && activeTypingMembers.length > 0;
 
-  const activeIsRecording = activeRecordingMembers.length > 0;
+  const activeIsRecording = !hideBotActivity && activeRecordingMembers.length > 0;
 
-  const activeIsSending = activeSendingMembers.length > 0;
+  const activeIsSending = !hideBotActivity && activeSendingMembers.length > 0;
 
   const activeSendingStatusText =
     activeSendingMembers.length <= 1

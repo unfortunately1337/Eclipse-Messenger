@@ -1,7 +1,7 @@
 "use client";
-import { translate as t } from "@/lib/i18n/translate";
 import { useTranslation } from "@/components/LocaleProvider";
 
+import { SmoothContentUpdate } from "@/components/SmoothContentUpdate";
 import { useRef, useState } from "react";
 import type { BotReplyMarkup } from "@/lib/bot-api";
 import { apiRequest } from "@/lib/client/http";
@@ -20,11 +20,11 @@ export function BotInlineKeyboard({ markup, link, messageId }: { markup: BotRepl
     catch (error) { showAppToast({ type: "error", title: error instanceof Error ? error.message : t("Не удалось нажать кнопку") }); }
     finally { setBusy(false); }
   }
-  return <BotInlineActions keyboard>
+  return <SmoothContentUpdate revision={JSON.stringify(markup.inline_keyboard)}><BotInlineActions keyboard>
     {markup.inline_keyboard.map((row, index) => <div className="flex min-w-0 gap-1.5" key={index}>
       {row.map((button, column) => button.url
         ? <a key={column} href={button.url} target="_blank" rel="noopener noreferrer" className={`${BOT_INLINE_ACTION_CLASS_NAME} flex-1`}>{button.text}</a>
         : <button key={column} type="button" disabled={busy} className={`${BOT_INLINE_ACTION_CLASS_NAME} flex-1 disabled:opacity-50`} onClick={() => void click(button.callback_data!)}>{button.text}</button>)}
     </div>)}
-  </BotInlineActions>;
+  </BotInlineActions></SmoothContentUpdate>;
 }

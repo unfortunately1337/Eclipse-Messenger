@@ -49,6 +49,7 @@ export class EclipseBot {
   sendMessage(chatId, text, options = {}) { return this.call('sendMessage', { chat_id: chatId, text, ...options, request_id: options.request_id ?? randomUUID() }); }
   sendMedia(method, chatId, fileId, options = {}) { return this.call(method, { chat_id: chatId, file_id: fileId, ...options, request_id: options.request_id ?? randomUUID() }); }
   sendMediaGroup(chatId, media, options = {}) { return this.call('sendMediaGroup', { chat_id: chatId, media, ...options, request_id: options.request_id ?? randomUUID() }); }
+  editMedia(chatId, messageId, type, fileId, options = {}) { return this.call('editMessageMedia', { chat_id: chatId, message_id: messageId, type, file_id: fileId, ...options }); }
   editMessage(chatId, messageId, text, options = {}) { return this.call('editMessageText', { chat_id: chatId, message_id: messageId, text, ...options }); }
   deleteMessage(chatId, messageId) { return this.call('deleteMessage', { chat_id: chatId, message_id: messageId }); }
   answerCallback(id) { return this.call('answerCallbackQuery', { callback_query_id: id }); }

@@ -27,4 +27,4 @@ export const botCommandsSchema = z.array(z.object({
   description: z.string().trim().min(1).max(100),
 }).strict()).max(100).refine(items => new Set(items.map(item => item.command)).size === items.length);
 
-export const BOT_API_METHODS = ["getMe", "getUpdates", "sendMessage", "editMessageText", "deleteMessage", "getChat", "getFile", "uploadFile", "sendPhoto", "sendVideo", "sendVoice", "sendAudio", "sendDocument", "sendVideoNote", "sendSticker", "sendMediaGroup", "setMyCommands", "getMyCommands", "setMyChatSettings", "getMyChatSettings", "setChatSettings", "getChatSettings", "setWebhook", "deleteWebhook", "getWebhookInfo", "answerCallbackQuery", "sendChatAction"] as const;
+export const BOT_API_METHODS = ["getMe", "getUpdates", "sendMessage", "editMessageText", "editMessageMedia", "deleteMessage", "getChat", "getFile", "uploadFile", "sendPhoto", "sendVideo", "sendVoice", "sendAudio", "sendDocument", "sendVideoNote", "sendSticker", "sendMediaGroup", "setMyCommands", "getMyCommands", "setMyChatSettings", "getMyChatSettings", "setChatSettings", "getChatSettings", "setWebhook", "deleteWebhook", "getWebhookInfo", "answerCallbackQuery", "sendChatAction"] as const;

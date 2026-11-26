@@ -2,7 +2,7 @@
 
 import { paintMessageSnapshot } from "./message-dissolve-snapshot";
 
-export const MESSAGE_DISSOLVE_MS = 680;
+export const MESSAGE_DISSOLVE_MS = 420;
 const MAX_SCENES = 12;
 type Scene = { id: string; source: HTMLElement; start: number; rect: [number, number, number, number]; texture: WebGLTexture; buffer: WebGLBuffer; count: number; grain: number };
 const clips = new Map<string, { source: HTMLElement; animation: Animation; holding: boolean }>();
@@ -86,7 +86,7 @@ function draw(now: number) {
     if (!scene.source.isConnected || now - scene.start >= MESSAGE_DISSOLVE_MS) { releaseScene(scene.id); continue; }
     gl.bindBuffer(gl.ARRAY_BUFFER, scene.buffer); gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0);
     gl.bindTexture(gl.TEXTURE_2D, scene.texture); gl.uniform4fv(uniforms.rect, scene.rect);
-    gl.uniform1f(uniforms.elapsed, (now - scene.start) / 1000); gl.uniform1f(uniforms.grain, scene.grain);
+    gl.uniform1f(uniforms.elapsed, (now - scene.start) / 1000 * 680 / MESSAGE_DISSOLVE_MS); gl.uniform1f(uniforms.grain, scene.grain);
     gl.drawArrays(gl.POINTS, 0, scene.count);
   }
   if (scenes.size) frame = requestAnimationFrame(draw);
@@ -121,11 +121,11 @@ export function startMessageDissolve(id: string) {
   cancelMessageDissolve(id);
   const row = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
   const source = row?.querySelector<HTMLElement>("[data-message-helper-anchor]") ?? row;
-  if (!source?.animate) return MESSAGE_DISSOLVE_MS;
+  if (!source?.animate) return 0;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const simple = () => {
-    clips.set(id, { source, holding: true, animation: source.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards", easing: "ease-out" }) });
-    return MESSAGE_DISSOLVE_MS;
+    clips.set(id, { source, holding: true, animation: source.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reduced ? 0 : 140, fill: "forwards", easing: "ease-out" }) });
+    return reduced ? 0 : 180;
   };
   if (reduced || document.hidden || scenes.size >= MAX_SCENES) return simple();
   engine ??= createRenderer();
@@ -149,7 +149,7 @@ export function startMessageDissolve(id: string) {
   const points = new Float32Array(columns * rows * 2);
   for (let y = 0, n = 0; y < rows; y++) for (let x = 0; x < columns; x++) { points[n++] = (x + 0.5) / columns; points[n++] = (y + 0.5) / rows; }
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
-  const animation = source.animate([{ clipPath: "inset(0 0 0 0)" }, { clipPath: "inset(0 0 0 100%)" }], { duration: 270, easing: "linear", fill: "forwards" });
+  const animation = source.animate([{ clipPath: "inset(0 0 0 0)" }, { clipPath: "inset(0 0 0 100%)" }], { duration: Math.round(MESSAGE_DISSOLVE_MS * 270 / 680), easing: "linear", fill: "forwards" });
   clips.set(id, { source, animation, holding: true });
   scenes.set(id, { id, source, start: performance.now(), rect: [left, top, width, height], texture, buffer, count: columns * rows, grain });
   if (!canvas.isConnected) { document.body.append(canvas); document.addEventListener("scroll", finishVisibleDissolves, { capture: true, passive: true }); window.addEventListener("resize", finishVisibleDissolves); }

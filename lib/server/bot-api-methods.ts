@@ -11,7 +11,6 @@ import { decryptAtRest, encryptAtRest } from "./db-crypto";
 import { getBotUpdates } from "./bot-updates";
 import { resolveWebhookTarget } from "./bot-webhook-target";
 import { buildPublicMediaPath, deleteMediaObject, getMediaObjectStream, sniffMediaBuffer, uploadMediaBuffer } from "./media-storage";
-import { triggerRealtimeEvent, userPrivateChannel } from "./realtime";
 import { BOT_CHAT_SETTINGS_METHODS, notifyBotSettings, runBotChatSettingsMethod } from "./bot-chat-settings";
 
 const chatId = z.string().min(1).max(128), messageId = z.string().min(1).max(128);
@@ -107,6 +106,18 @@ export async function runBotApi(bot: AuthenticatedBot, method: string, req: Next
     const asset = await botFile(bot, file_id);
     return { file_id: asset.id, file_size: asset.size, mime_type: asset.mimeType, download_path: `/api/bot/v1/files/${asset.id}` };
   }
+  if (method === "editMessageMedia") {
+    const args = mediaSchema.omit({ request_id: true, reply_to_message_id: true }).extend({ message_id: messageId, type: z.enum(["photo", "video", "document"]) }).strict().parse(input);
+    await requireBotChat(bot.profileId, args.chat_id);
+    const message = await prisma.message.findFirst({ where: { id: args.message_id, conversationId: args.chat_id, senderId: bot.profileId, encryptionScheme: BOT_TRANSPORT } });
+    if (!message) throw new HttpError(403, "Only the bot's own messages can be changed.");
+    const { type } = args;
+    const media = mediaSchema.parse({ chat_id: args.chat_id, file_id: args.file_id, file_name: args.file_name, caption: args.caption, reply_markup: args.reply_markup });
+    const text = await mediaContent(bot, type === "photo" ? "sendPhoto" : type === "video" ? "sendVideo" : "sendDocument", media);
+    await prisma.message.update({ where: { id: message.id }, data: { botContentEnc: encryptAtRest(JSON.stringify({ text, reply_markup: args.reply_markup })) } });
+    await notifyBotChat(args.chat_id, message.id);
+    return apiBotMessage(message, args.chat_id, text, bot.profile);
+  }
   if (method === "editMessageText" || method === "deleteMessage") {
     const args = z.object({ chat_id: chatId, message_id: messageId, text: z.string().min(1).max(16384).optional(), reply_markup: botReplyMarkupSchema.optional() }).strict().parse(input);
     await requireBotChat(bot.profileId, args.chat_id);
@@ -154,11 +165,9 @@ export async function runBotApi(bot: AuthenticatedBot, method: string, req: Next
   }
   if (method === "sendChatAction") {
     const args = z.object({ chat_id: chatId, action: z.enum(["typing", "upload_photo", "upload_video", "record_voice", "upload_document"]) }).strict().parse(input);
-    const { peer } = await requireBotChat(bot.profileId, args.chat_id);
-    const identity = { chatType: "direct", fromLink: bot.profile.link, fromUserId: bot.profileId, fromDisplayName: bot.profile.displayName, at: new Date().toISOString() };
-    const name = args.action === "typing" ? "typing:update" : args.action === "record_voice" ? "recording:update" : "sending:update";
-    const activity = args.action === "typing" ? { isTyping: true } : args.action === "record_voice" ? { isRecording: true, mode: "voice" } : { isSending: true, kind: args.action === "upload_photo" ? "image" : args.action === "upload_video" ? "video" : "file" };
-    await triggerRealtimeEvent({ channel: userPrivateChannel(peer.id), name, data: { ...identity, ...activity } }).catch(() => {}); return true;
+    await requireBotChat(bot.profileId, args.chat_id);
+    // Kept for SDK compatibility. Bot chats show the stable "bot" label, never activity.
+    return true;
   }
   throw new HttpError(404, "Unknown Bot API method.");
 }

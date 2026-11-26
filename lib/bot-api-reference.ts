@@ -5,6 +5,7 @@ export const BOT_METHOD_REFERENCE: Record<typeof BOT_API_METHODS[number], [strin
   getUpdates: ["События; long polling до 25 секунд", '{"offset":0,"limit":100,"timeout":25}'],
   sendMessage: ["Текст и inline-кнопки", '{"chat_id":"CHAT_ID","text":"Привет!","request_id":"UUID"}'],
   editMessageText: ["Изменить собственное сообщение", '{"chat_id":"CHAT_ID","message_id":"MESSAGE_ID","text":"Новый текст"}'],
+  editMessageMedia: ["Заменить своё сообщение фото, видео или файлом", '{"chat_id":"CHAT_ID","message_id":"MESSAGE_ID","type":"photo","file_id":"FILE_ID","caption":"Готово"}'],
   deleteMessage: ["Удалить собственное сообщение", '{"chat_id":"CHAT_ID","message_id":"MESSAGE_ID"}'],
   getChat: ["Информация о доступном личном чате", '{"chat_id":"CHAT_ID"}'],
   getFile: ["Сведения о файле и путь скачивания", '{"file_id":"FILE_ID"}'],
@@ -27,5 +28,5 @@ export const BOT_METHOD_REFERENCE: Record<typeof BOT_API_METHODS[number], [strin
   deleteWebhook: ["Отключить webhook и перейти к polling", '{"drop_pending_updates":false}'],
   getWebhookInfo: ["Очередь и ошибка доставки webhook", "{}"],
   answerCallbackQuery: ["Подтвердить нажатие кнопки без уведомления; ответ пользователю отправляется сообщением", '{"callback_query_id":"UUID"}'],
-  sendChatAction: ["Статус действия бота", '{"chat_id":"CHAT_ID","action":"typing"}'],
+  sendChatAction: ["Совместимость: действие принимается, статус не показывается", '{"chat_id":"CHAT_ID","action":"typing"}'],
 };
