@@ -19,7 +19,7 @@ it("reveals the actual interface on touch devices without a solid-colour cover o
   expect(apply).toHaveBeenCalledWith("dark");
   expect(startViewTransition).toHaveBeenCalledOnce();
   await vi.waitFor(() => expect(animate).toHaveBeenCalledOnce());
-  expect(animate.mock.calls[0]).toMatchObject([expect.anything(), { duration: 320, pseudoElement: "::view-transition-new(root)" }]);
+  expect(animate.mock.calls[0]).toMatchObject([expect.anything(), { duration: 150, pseudoElement: "::view-transition-new(root)" }]);
 });
 
 it("applies immediately without a blank overlay when transitions are unavailable or motion is reduced", async () => {

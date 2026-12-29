@@ -1,10 +1,13 @@
 import { readJsonBody } from "@/lib/server/request-body";
 import { communitySettingsSchema, updateCommunitySettings } from "@/lib/server/community-settings";
-import { NextRequest } from "next/server";
+import { NextRequest, after } from "next/server";
 import { requireUserFromRequest } from "@/lib/server/auth";
+import { invalidateChatListPayloadCache } from "@/lib/server/chat-list";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
+import { cleanupDeletedMessageMedia } from "@/lib/server/message-media-cleanup";
 import { prisma } from "@/lib/server/prisma";
+import { triggerRealtimeEvent, userPrivateChannel } from "@/lib/server/realtime";
 import { generateDefaultAvatarDataUrl } from "@/lib/server/default-avatar";
 import { normalizeLink } from "@/lib/server/validation";
 
@@ -124,10 +127,28 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       throw new HttpError(403, "Удалить группу может только создатель");
     }
 
+    const members = await prisma.$queryRaw<Array<{ userId: string }>>`
+      SELECT "userId"
+      FROM "GroupMember"
+      WHERE "groupId" = ${group.id}
+    `;
+    const memberIds = Array.from(new Set([user.id, ...members.map((member) => member.userId)]));
+
     await prisma.$executeRaw`
       DELETE FROM "Group"
       WHERE "id" = ${group.id}
     `;
+    await invalidateChatListPayloadCache(memberIds).catch(() => {});
+    after(cleanupDeletedMessageMedia);
+    void Promise.allSettled(
+      memberIds.map((memberId) =>
+        triggerRealtimeEvent({
+          channel: userPrivateChannel(memberId),
+          name: "chat:deleted",
+          data: { chatType: "group", fromLink: link, fromUserId: user.id },
+        }).catch(() => {}),
+      ),
+    );
 
     const res = jsonOk({ deleted: true });
     ensureCsrfCookie(req, res);

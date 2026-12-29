@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import ChatQrPanel, { preloadChatQrPanel } from "@/components/ChatQrPanel";
 import { ProfileDescriptionField, ProfileUsernameField } from "../components/common/ProfileInfoFields";
 import { ProfilePendingControls } from "../components/common/ProfilePendingControls";
+import { useSettingsHistory } from "@/lib/client/use-settings-history";
 import { usePanelEscape } from "@/lib/client/use-panel-escape";
 import { telegramSubViewVariants } from "./config";
 import { formatSearchCount } from "./virtualization";
@@ -72,6 +73,15 @@ export interface MobileChannelProfileProps {
 }
 
 export const MobileChannelProfile = memo(function MobileChannelProfile({ isDesktop, channelModalOpen, setChannelModalOpen, t, desktopDetailsPanelThemeStyle, detailsPanelMotion, profileMediaSummary, channelModalLoading, channelModalData, channelNavDirection, channelSubView, renderCommunityReactions, renderCommunityType, setChannelSubView, isChannelDirty, saveChannelSettings, channelSaving, renderCommunitySettings, channelMembersReturnViewRef, openAddMembersModal, memberSearchQuery, setMemberSearchQuery, memberLongPress, openCommunityProfile, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, readProfileFromCache, closeAddMembersView, submitAddCommunityMembers, addingMembers, selectedContactIds, addMembersContactQuery, setAddMembersContactQuery, addMembersContactsLoading, contactsForAdd, setSelectedContactIds, channelNameDraft, channelAvatarDraft, openAvatarViewer, renderCommunityProfileActions, renderCommunitySharedTabs }: MobileChannelProfileProps) {
+  const subView = channelSubView;
+  const nested = subView === "type" || subView === "reactions" || ((subView === "subscribers" || subView === "admins" || subView === "add_subscribers") && channelMembersReturnViewRef.current === "settings");
+  useSettingsHistory("channel-profile", !isDesktop && channelModalOpen ? 1 + Number(!!subView) + Number(nested) : 0, () => {
+    if (subView === "add_subscribers") closeAddMembersView("channel");
+    else if (subView === "subscribers" || subView === "admins") setChannelSubView(channelMembersReturnViewRef.current);
+    else if (subView === "type" || subView === "reactions") setChannelSubView("settings");
+    else if (subView) setChannelSubView(null);
+    else setChannelModalOpen(false);
+  });
   usePanelEscape(!isDesktop && channelModalOpen && channelModalLoading, () => setChannelModalOpen(false), "[data-own-profile-panel], [data-settings-drawer]");
   return (
     <AnimatePresence>

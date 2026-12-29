@@ -14,14 +14,16 @@ function isScrolling(element: Element) {
   for (const container of scrollEnds.keys()) if (container.contains(element)) return true;
   return false;
 }
-function canPlay(element: Element, intersects: boolean, mode: VisibilityMode) {
-  return intersects && !(document.documentElement.dataset?.economy === "true" &&
-    element.hasAttribute("data-avatar-video")) && !document.hidden && !isAnimationPlaybackSuspended() && (mode === "onscreen" || !isScrolling(element))
+function canPlay(element: Element, intersects: boolean, mode: VisibilityMode, economy = document.documentElement.dataset?.economy === "true") {
+  return intersects && !(economy &&
+    (element.closest("[data-chat-preview-video]") ||
+      (element.closest("[data-avatar-video], [data-inline-emoji], [data-emoji-status-badge]") && !element.closest("[data-profile-surface]")))) && !document.hidden && !isAnimationPlaybackSuspended() && (mode === "onscreen" || !isScrolling(element))
     && !element.closest('[data-panel-covered="true"], [inert], [hidden]');
 }
 function refreshContainer(container: Node) {
+  const economy = document.documentElement.dataset?.economy === "true";
   for (const [element, entry] of watched) {
-    if (entry.visible && entry.mode !== "onscreen" && container.contains(element)) updateEntry(entry, canPlay(element, entry.intersects, entry.mode));
+    if (entry.visible && entry.mode !== "onscreen" && container.contains(element)) updateEntry(entry, canPlay(element, entry.intersects, entry.mode, economy));
   }
 }
 function onScroll(event: Event) {
@@ -37,7 +39,8 @@ function onScroll(event: Event) {
   if (previous === undefined) refreshContainer(container);
 }
 function notifyVisibility() {
-  for (const [element, entry] of watched) updateEntry(entry, canPlay(element, entry.intersects, entry.mode));
+  const economy = document.documentElement.dataset?.economy === "true";
+  for (const [element, entry] of watched) updateEntry(entry, canPlay(element, entry.intersects, entry.mode, economy));
 }
 function updateEntry(entry: WatchedElement, visible: boolean) {
   if (entry.visible === visible) return;

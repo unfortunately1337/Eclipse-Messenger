@@ -10,8 +10,8 @@ let activeTransition: ViewTransition | undefined;
 let activeReveal: Animation | undefined;
 let generation = 0;
 
-/** Reveal the rendered interface itself. A solid-colour cover hides the UI on mobile. */
-export function animateThemeChange(next: "light" | "dark", current: string | undefined, x: number, y: number, apply: (theme: "light" | "dark") => void) {
+/** Brief compositor-only crossfade of the rendered interface. */
+export function animateThemeChange(next: "light" | "dark", current: string | undefined, _x: number, _y: number, apply: (theme: "light" | "dark") => void) {
   const id = ++generation;
   activeReveal?.cancel(); activeReveal = undefined;
   activeTransition?.skipTransition(); activeTransition = undefined;
@@ -26,8 +26,7 @@ export function animateThemeChange(next: "light" | "dark", current: string | und
     commit();
     return;
   }
-  const duration = matchMedia("(pointer: coarse)").matches ? 320 : 360;
-  const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))) + 2;
+  const duration = 150;
   suspendAnimationPlayback(duration + 120);
   deferAnimationMounts(duration + 120);
   try {
@@ -37,8 +36,8 @@ export function animateThemeChange(next: "light" | "dark", current: string | und
     void transition.ready.then(() => {
       if (id !== generation) return;
       activeReveal = document.documentElement.animate({
-        clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`],
-      }, { duration, easing: "cubic-bezier(.2,.7,.2,1)", pseudoElement: "::view-transition-new(root)", fill: "both" });
+        opacity: [0, 1],
+      }, { duration, easing: "cubic-bezier(.2,.65,.3,1)", pseudoElement: "::view-transition-new(root)", fill: "both" });
       return activeReveal.finished;
     }).catch(() => { commit(); }).finally(() => {
       if (id === generation) { activeTransition = undefined; activeReveal?.cancel(); activeReveal = undefined; }

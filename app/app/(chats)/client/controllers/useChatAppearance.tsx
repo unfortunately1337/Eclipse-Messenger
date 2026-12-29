@@ -2,7 +2,7 @@
 
 import { useTheme } from "next-themes";
 
-import { customThemeMessageBackground, customThemeTextColor } from "@/lib/client/custom-chat-theme";
+import { customThemeTextColor } from "@/lib/client/custom-chat-theme";
 
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -68,17 +68,19 @@ export function useChatAppearance(sources: ChatAppearanceSources): ChatAppearanc
   const { isDesktop } = sources.page.panels;
 
   const mineMessageGradientStyle = useMemo<CSSProperties | undefined>(() => {
-    if (activeCustomTheme) return { background: customThemeMessageBackground(activeCustomTheme, messageThemeEnabled), color: customThemeTextColor(activeCustomTheme) };
-    if (messageThemeEnabled) {
-      const gradient = getMineMessageGradientByPreset(liveBackgroundPreset);
-      if (gradient) {
-        return {
-          backgroundImage: gradient, color: "#ffffff",
-        };
-      }
-    }
-    return { ...getMineMessageSolidSurfaceByPreset(liveBackgroundPreset), color: "#ffffff" };
-  }, [liveBackgroundPreset, messageThemeEnabled, activeCustomTheme, light]);
+    const gradient = getMineMessageGradientByPreset(liveBackgroundPreset);
+    const colors = gradient?.match(/#[\da-f]{6}\b/gi);
+    const solid = activeCustomTheme?.outgoingBottom ?? getMineMessageSolidSurfaceByPreset(liveBackgroundPreset)?.backgroundColor;
+    const top = activeCustomTheme?.outgoingTop ?? (liveBackgroundPreset === "none" ? "var(--default-message-top, #a78bfa)" : colors?.[0]);
+    const bottom = activeCustomTheme?.outgoingBottom ?? (liveBackgroundPreset === "none" ? "var(--default-message-tail, #7c4edc)" : colors?.[1]);
+    if (!solid || !top || !bottom) return { backgroundColor: solid, color: "#ffffff" };
+    const blend = (color: string) => "color-mix(in srgb, " + color + " var(--message-gradient-strength), " + solid + ")";
+    return {
+      backgroundImage: "linear-gradient(180deg, " + blend(top) + ", " + blend(bottom) + ")",
+      "--eclipse-gradient-tail": blend(bottom),
+      color: activeCustomTheme ? customThemeTextColor(activeCustomTheme) : "#ffffff",
+    } as CSSProperties;
+  }, [liveBackgroundPreset, activeCustomTheme]);
 
   const mineMessageClassName = activeCustomTheme || liveBackgroundPreset !== "none"
     ? "text-white shadow-[0_1px_2px_rgba(0,0,0,0.22)] ring-1 ring-white/[0.04]"

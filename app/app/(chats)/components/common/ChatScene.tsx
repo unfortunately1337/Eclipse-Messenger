@@ -11,10 +11,15 @@ function ConversationContent({ children, desktop, sceneKey, reduced }: { childre
     const node = scope.current;
     if (!node || !desktop || reduced) return;
     if (sceneKey) deferNavigationMedia();
-    const animation = animate(node, { opacity: [0.78, 1] }, NAVIGATION_TRANSITION);
+    node.style.willChange = "opacity";
+    const animation = animate(node, { opacity: [0.88, 1] }, { duration: 0.15, ease: [0.22, 0.78, 0.25, 1] });
+    void animation.finished.finally(() => {
+      if (scope.current === node) node.style.removeProperty("will-change");
+    });
     return () => {
       animation.stop();
       node.style.removeProperty("opacity");
+      node.style.removeProperty("will-change");
     };
   }, [desktop, sceneKey, reduced, animate, scope]);
   return <div ref={scope} className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>;
@@ -45,6 +50,7 @@ export const ChatScene = memo(function ChatScene({ open, desktop, sceneKey, expi
     className={`${visible ? "flex" : "hidden"} ${desktop ? "relative" : "absolute inset-0 z-20"} min-h-0 min-w-0 flex-col overflow-hidden bg-transparent ${className}`}
     style={{ ...props.style,
       ...(exiting && !desktop && lastOpenHeight !== undefined ? { height: lastOpenHeight, maxHeight: lastOpenHeight } : {}),
+      ...(!desktop && !reduced ? { willChange: "transform" } : {}),
       transformOrigin: "0% 50%" }}>
     <RetainedContent frozen={exiting}>
       <div data-chat-scene-content className="relative flex min-h-0 min-w-0 flex-1 flex-col">

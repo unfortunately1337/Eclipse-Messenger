@@ -146,7 +146,12 @@ export function flushPendingUndoDeletes() {
   activeUndoEntry = null;
   clearTimeout(entry.timer);
   dismissAppToast(entry.id);
-  void Promise.resolve().then(() => entry.onCommit()).catch(() => {});
+  // Invoke synchronously so pagehide/unload dispatches keepalive DELETE before teardown.
+  try {
+    void Promise.resolve(entry.onCommit()).catch(() => {});
+  } catch {
+    // Keep unloading resilient if a synchronous handler throws.
+  }
 }
 
 export function cancelPendingUndoDeleteForTest() {

@@ -309,7 +309,7 @@ export function useChatInteraction(sources: ChatInteractionSources): ChatInterac
     const wasSelected = selectedLinkRef.current === link;
 
     setChats((prev) => {
-      const index = prev.findIndex((chat) => chat.chatType === chatType && chat.link === link);
+      const index = prev.findIndex((chat) => (chat.chatType ?? "direct") === chatType && chat.link === link);
       if (index === -1) return prev;
       removedIndex = index;
       removedChat = prev[index];

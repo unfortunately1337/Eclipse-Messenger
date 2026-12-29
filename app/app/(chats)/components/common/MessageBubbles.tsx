@@ -1,5 +1,6 @@
 "use client";
 
+import { useDataSaverEnabled } from "../../client/data-saver";
 import { useTranscript } from "./Transcript";
 import { reportPlayback, useUnplayed } from "@/lib/client/media-playback";
 import { translate as t } from "@/lib/i18n/translate";
@@ -413,6 +414,7 @@ export function VideoCircleBubble({
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const [currentSrc, setCurrentSrc] = useState(() => getCachedMediaUrl(src) || src);
+  const economy = useDataSaverEnabled();
   const [expanded, setExpanded] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -453,13 +455,14 @@ export function VideoCircleBubble({
     if (!video || !currentSrc || !isVisible) return;
     if (!expanded) {
       video.muted = true;
-      video.loop = true;
+      video.loop = !economy;
+      if (economy) { video.pause(); return; }
     }
     if ((!expanded || isPlaying) && video.paused) video.play().catch(() => {});
     return () => {
       if (!video.isConnected) video.pause();
     };
-  }, [currentSrc, isVisible, expanded, isPlaying]);
+  }, [currentSrc, isVisible, expanded, isPlaying, economy]);
 
   const handleVideoError = () => {
     if (currentSrc !== src && src) {
@@ -474,7 +477,7 @@ export function VideoCircleBubble({
     setHasError(false);
     const video = videoRef.current;
     if (!video) return;
-    if (isVisible && !expanded && video.paused) {
+    if (isVisible && !expanded && !economy && video.paused) {
       video.muted = true;
       video.defaultMuted = true;
       video.loop = true;
@@ -515,8 +518,8 @@ export function VideoCircleBubble({
         video.muted = true;
         video.defaultMuted = true;
         video.currentTime = 0;
-        video.loop = true;
-        video.play().catch(() => {});
+        video.loop = !economy;
+        if (!economy) video.play().catch(() => {});
       }
     };
 
@@ -540,7 +543,7 @@ export function VideoCircleBubble({
       video.removeEventListener("play", onPlay);
       video.removeEventListener("pause", onPause);
     };
-  }, [durationMs, expanded, messageId, viewerId, isVisible, currentSrc]);
+  }, [durationMs, expanded, messageId, viewerId, isVisible, currentSrc, economy]);
 
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -608,7 +611,7 @@ export function VideoCircleBubble({
         )}
       >
         {(!currentSrc || !isVisible || loadedSrc !== currentSrc) && (
-          <MediaLoadingPreview preview={preview ?? getDecodedMediaPreview(currentSrc)} loading={isVisible && !hasError} />
+          <MediaLoadingPreview preview={preview ?? getDecodedMediaPreview(currentSrc)} loading={isVisible && !hasError && (!economy || expanded)} />
         )}
         {isVisible && currentSrc ? (
           <video
@@ -616,8 +619,8 @@ export function VideoCircleBubble({
             src={currentSrc}
             playsInline
             muted={!expanded}
-            loop={!expanded}
-            preload="auto"
+            loop={!expanded && !economy}
+            preload={economy && !expanded ? "metadata" : "auto"}
             onLoadedData={event => {
               rememberDecodedMediaPreview(currentSrc, event.currentTarget);
               setLoadedSrc(currentSrc);

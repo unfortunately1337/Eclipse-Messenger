@@ -340,7 +340,7 @@ export function ConversationScene({ sources }: { sources: ConversationSceneSourc
                         setActiveUnreadCount(0);
                       }}
                       style={composerInputThemeStyle}
-                      data-liquid-glass className="group relative pointer-events-auto inline-flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full border border-white/10 text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition-all duration-200 hover:text-white hover:border-white/15 hover:shadow-[0_12px_28px_rgba(0,0,0,0.36),inset_0_1px_0_rgba(255,255,255,0.14)] active:scale-92 cursor-pointer"
+                      data-liquid-glass className="group relative pointer-events-auto inline-flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full border border-white/10 text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition-[color,border-color,background-color,transform] duration-150 hover:text-white hover:border-white/15 active:scale-92 cursor-pointer"
                     >
                       <ChevronDown size={19} strokeWidth={2.3} className="transition-transform duration-150 group-hover:translate-y-[1px]" />
                       {activeUnreadCount > 0 ? (

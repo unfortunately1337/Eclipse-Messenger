@@ -56,6 +56,10 @@ export default function GlobalLiveBackground() {
   }, [settings.transparentVisual, settings.glassMessages]);
 
   useEffect(() => {
+    document.documentElement.dataset.messageGradient = String(settings.messageThemeEnabled);
+  }, [settings.messageThemeEnabled]);
+
+  useEffect(() => {
     setSettings(loadLiveBackgroundSettings());
 
     function onStorage(event: StorageEvent) {

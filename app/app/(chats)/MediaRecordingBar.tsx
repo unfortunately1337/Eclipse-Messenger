@@ -1,8 +1,7 @@
 "use client";
-import { useTranslation } from "@/components/LocaleProvider";
-import { useCallback, type MutableRefObject } from "react";
 import { useVoiceRecordingAmplitude } from "@/lib/client/voice-waveform";
-import { CallVoiceWaves } from "./components/common/CallVoiceWaves";
+import { useTranslation } from "@/components/LocaleProvider";
+import { useEffect, useRef, type RefObject, type MutableRefObject } from "react";
 
 export function RecordingCancelButton({ onCancel }: { onCancel: () => void }) {
   const t = useTranslation();
@@ -23,20 +22,19 @@ export function formatRecordingTimer(durationMs: number) {
 }
 
 type MediaRecordingBarProps = {
-  stream: MediaStream | null;
-  active: boolean;
-  durationMs: number;
+  stream?: MediaStream | null;
+  active?: boolean;
   captureSamplesRef?: MutableRefObject<number[]>;
+  durationMs: number;
   onCancel: () => void;
 };
 
-export function MediaRecordingBar({ stream, active, durationMs, captureSamplesRef, onCancel }: MediaRecordingBarProps) {
-  const amplitudeRef = useVoiceRecordingAmplitude(stream, active, { captureSamplesRef });
-  const readLevels = useCallback(() => ({ local: amplitudeRef.current * 0.3, remote: 0 }), [amplitudeRef]);
+export function MediaRecordingBar({ durationMs, onCancel, stream, active, captureSamplesRef }: MediaRecordingBarProps) {
+  const legacyAmplitude = useVoiceRecordingAmplitude(stream ?? null, !!active, { captureSamplesRef });
 
   return (
     <div data-media-recording-bar className="relative isolate flex h-full w-full min-w-0 items-center justify-between overflow-hidden rounded-full px-3 select-none md:px-3.5">
-      <CallVoiceWaves readLevels={readLevels} />
+      {active && <RecordingSendWave amplitude={legacyAmplitude} />}
       <div className="relative z-10 flex shrink-0 items-center">
         <span className="font-mono tabular-nums text-[13px] sm:text-[13.5px] font-semibold tracking-tight text-white/95">
           {formatRecordingTimer(durationMs)}
@@ -52,4 +50,37 @@ export function MediaRecordingBar({ stream, active, durationMs, captureSamplesRe
       <div className="shrink-0 w-8" />
     </div>
   );
+}
+
+/** One composited SVG around the recording send button; no React frame updates. */
+export function RecordingSendWave({ amplitude }: { amplitude: RefObject<number> }) {
+  const shape = useRef<SVGPathElement>(null);
+  useEffect(() => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let frame = 0, last = 0, level = 0;
+    const draw = (now: number) => {
+      if (now - last >= 32 && !document.hidden) {
+        const elapsed = last ? Math.min(100, now - last) : 33;
+        last = now;
+        const target = Math.min(1, Math.max(0, amplitude.current ?? 0));
+        level += (target - level) * (1 - Math.exp(-elapsed / (target > level ? 100 : 210)));
+        const phase = now / 620;
+        const points = Array.from({ length: 10 }, (_, index) => {
+          const angle = index * Math.PI * 2 / 10;
+          const radius = 26 + 16 * level + (1 + 6 * level) * Math.sin(angle * 3 + phase) + 2 * level * Math.cos(angle * 2 - phase);
+          return [56 + Math.cos(angle) * radius, 56 + Math.sin(angle) * radius];
+        });
+        const middle = (a: number[], b: number[]) => ((a[0]+b[0])/2).toFixed(1) + " " + ((a[1]+b[1])/2).toFixed(1);
+        let path = "M " + middle(points[9], points[0]);
+        for (let i=0; i<points.length; i++) path += " Q " + points[i][0].toFixed(1) + " " + points[i][1].toFixed(1) + " " + middle(points[i], points[(i+1)%points.length]);
+        shape.current?.setAttribute("d", path + " Z");
+      }
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [amplitude]);
+  return <svg aria-hidden viewBox="0 0 112 112" className="pointer-events-none absolute bottom-1/2 left-1/2 z-0 size-[108px] -translate-x-1/2 translate-y-1/2 overflow-visible" style={{ color: "var(--ui-accent-solid,#8052d9)" }}>
+    <path ref={shape} d="M56 30a26 26 0 1 1 0 52a26 26 0 1 1 0-52" fill="currentColor" fillOpacity=".42" />
+  </svg>;
 }

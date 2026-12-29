@@ -177,7 +177,7 @@ export const ConversationMessages = memo(function ConversationMessages(props: Co
             ? "pt-[110px] md:pt-[105px]"
             : ""
       )}
-      style={{ WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", overflowAnchor: "none", ...(messagePins.active && !selectionMode ? { paddingTop: (isSecretChat ? (globalMusicVisible ? 165 : 115) : globalMusicVisible ? 110 : 64) + 50 + (globalMusicVisible ? 8 : 0) } : {}) }}
+      style={{ WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", overflowAnchor: "none", contain: "layout style", ...(messagePins.active && !selectionMode ? { paddingTop: (isSecretChat ? (globalMusicVisible ? 165 : 115) : globalMusicVisible ? 110 : 64) + 50 + (globalMusicVisible ? 8 : 0) } : {}) }}
     >
       <div
         className={`mx-auto w-full min-h-full flex flex-col gap-2.5 ${showDirectEmptyState ? "justify-center" : "justify-end"

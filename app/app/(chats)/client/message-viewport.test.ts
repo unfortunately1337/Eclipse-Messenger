@@ -36,3 +36,18 @@ describe("opening communities with only service banners", () => {
     expect(state.chat.initial).toBe(true);
   });
 });
+
+it("does not restore a saved position during background history loading in an open chat", () => {
+  const state = setup();
+  state.chat.initial = false;
+  const viewport = { scrollTop: 820, querySelector: () => ({}) };
+  state.context.messagesViewportRef.current = viewport;
+  restoreConversationReadingPosition({
+    ...state.context,
+    messages: [{ id: "latest" }],
+    programmaticScrollRef: { current: false },
+    preservingHistoryScrollRef: { current: false },
+  } as never);
+  expect(viewport.scrollTop).toBe(820);
+  expect(state.scrollMessagesToBottom).not.toHaveBeenCalled();
+});

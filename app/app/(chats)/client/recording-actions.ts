@@ -1082,6 +1082,8 @@ export function animateDeleteMessageAction({ markMessageDeletedTombstone, syncCo
     texts.add(message.text);
     return false;
   };
+  const matchesIds = (message: DecryptedMessage, idSet: Set<string>) =>
+    idSet.has(message.id) || Boolean(message.localId && idSet.has(message.localId));
   if (selectedLinkRef.current === link) messages.forEach(keep);
   markMessageDeletedTombstone(ids);
   syncConversationCacheMessages(link, chatType, cached => cached.filter(keep));
@@ -1091,7 +1093,7 @@ export function animateDeleteMessageAction({ markMessageDeletedTombstone, syncCo
   for (const id of ids) duration = Math.max(duration, startMessageDissolve(id));
   setRemovingMessageIds(previous => new Set([...previous, ...ids]));
   const rows = messages.flatMap((message, index) => {
-    if (!selected.has(message.id)) return [];
+    if (!matchesIds(message, selected)) return [];
     const nextOffset = messageOffsets.offsets[index + 1], offset = messageOffsets.offsets[index];
     const height = nextOffset !== undefined && offset !== undefined ? Math.max(0, nextOffset - offset) : messageHeightsRef.current[message.id] ?? (message.localId ? messageHeightsRef.current[message.localId] : undefined) ?? messageSizes[index] ?? 60;
     return [{ id: message.id, index, height }];
@@ -1104,14 +1106,14 @@ export function animateDeleteMessageAction({ markMessageDeletedTombstone, syncCo
     const activeIds = new Set(ids.filter(id => deleteAnimationTimersRef.current[id] === timer));
     if (!activeIds.size) return;
     activeIds.forEach(finishMessageDissolve);
-    syncConversationCacheMessages(link, chatType, cached => cached.filter(message => !activeIds.has(message.id)));
+    syncConversationCacheMessages(link, chatType, cached => cached.filter(message => !matchesIds(message, activeIds)));
     activeIds.forEach(id => { delete deleteAnimationTimersRef.current[id]; });
     setDeletingShift(previous => {
       const remaining = previous?.rows?.filter(row => !activeIds.has(row.id)).map(row => ({ ...row, index: row.index - rows.filter(removed => activeIds.has(removed.id) && removed.index < row.index).length }));
       return remaining?.length ? { afterIndex: remaining[0].index, shiftY: remaining.reduce((sum,row) => sum+row.height,0), rows: remaining } : null;
     });
     if (selectedLinkRef.current === link && activeConversationRef.current?.chatType === chatType) setMessages(previous => {
-      const next = sanitizeMessages(previous.filter(message => !activeIds.has(message.id)));
+      const next = sanitizeMessages(previous.filter(message => !matchesIds(message, activeIds)));
       updateLastMessagePreviewAfterDelete(next,link);
       return next;
     });

@@ -4,7 +4,7 @@ import { useLayoutEffect } from "react";
 import { useStableEvent } from "./use-stable-event";
 
 type Layer = { depth: number; back: () => void };
-type Slot = "profile" | "drawer" | "folders" | "wallet";
+type Slot = "profile" | "foreign-profile" | "group-profile" | "channel-profile" | "drawer" | "folders" | "wallet";
 
 // The browser only needs an opaque position. Never persist settings drafts in history.
 export function createSettingsHistory(win: Window) {
@@ -15,13 +15,16 @@ export function createSettingsHistory(win: Window) {
   let queued = false;
   const read = () => win.history.state?.eclipseSettings;
   const current = () => read()?.owner === owner ? read().position : 0;
+  const profileSlots = ["profile", "foreign-profile", "group-profile", "channel-profile"] as const;
+  const active = (slot: Slot) => layers.get(slot)?.depth ? layers.get(slot) : undefined;
+  const topLayer = () => active("drawer") ? active("wallet") ?? active("folders") ?? active("drawer") : profileSlots.map(active).find(Boolean);
 
   function sync() {
     queued = false;
     if (moving) return;
     const root = layers.get("drawer");
     if (!layers.size) return;
-    const profile = layers.get("profile")?.depth ?? 0;
+    const profile = profileSlots.reduce((total, slot) => total + (layers.get(slot)?.depth ?? 0), 0);
     const depth = profile + (!root?.depth ? 0 : root.depth
       + (layers.get("folders")?.depth ?? 0) + (layers.get("wallet")?.depth ?? 0));
     if (position && current() !== position) position = 0;
@@ -32,7 +35,7 @@ export function createSettingsHistory(win: Window) {
       return;
     }
     while (position < depth) {
-      win.history.pushState({ eclipseSettings: { owner, position: position + 1 } }, "");
+      win.history.pushState({ ...win.history.state, eclipseSettings: { owner, position: position + 1 } }, "");
       position++;
     }
   }
@@ -52,21 +55,59 @@ export function createSettingsHistory(win: Window) {
       return;
     }
     if (position >= previous) return;
-    const layer = layers.get("drawer")?.depth
-      ? layers.get("wallet") ?? layers.get("folders") ?? layers.get("drawer")
-      : layers.get("profile");
-    layer?.back();
+    topLayer()?.back();
   }
+
+  let gesture: { x: number; y: number; direction: 1 | -1 } | null = null;
+  function touchStart(event: TouchEvent) {
+    gesture = null;
+    if (!topLayer() || event.touches.length !== 1 || moving) return;
+    const { clientX: x, clientY: y } = event.touches[0];
+    const direction = x <= 24 ? 1 : x >= win.innerWidth - 24 ? -1 : null;
+    if (direction) gesture = { x, y, direction };
+  }
+  function touchMove(event: TouchEvent) {
+    if (!gesture || event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    const dx = (touch.clientX - gesture.x) * gesture.direction;
+    const dy = Math.abs(touch.clientY - gesture.y);
+    if (dy > 16 && dy > dx) { gesture = null; return; }
+    if (dx > 12 && dx > 1.5 * dy && event.cancelable) event.preventDefault();
+  }
+  function touchEnd(event: TouchEvent) {
+    const start = gesture;
+    gesture = null;
+    if (!start || !event.changedTouches.length || moving) return;
+    const touch = event.changedTouches[0];
+    const dx = (touch.clientX - start.x) * start.direction;
+    if (dx >= 65 && dx > 1.6 * Math.abs(touch.clientY - start.y) && position > 0) {
+      if (event.cancelable) event.preventDefault();
+      win.history.go(-1);
+    }
+  }
+  function cancelGesture() { gesture = null; }
 
   return {
     add(slot: Slot, layer: Layer) {
       layers.set(slot, layer);
-      if (layers.size === 1) win.addEventListener("popstate", pop);
+      if (layers.size === 1) {
+        win.addEventListener("popstate", pop);
+        win.addEventListener("touchstart", touchStart, { passive: true });
+        win.addEventListener("touchmove", touchMove, { passive: false });
+        win.addEventListener("touchend", touchEnd, { passive: false });
+        win.addEventListener("touchcancel", cancelGesture);
+      }
       schedule();
       return () => {
         if (layers.get(slot) !== layer) return;
         layers.delete(slot);
-        if (!layers.size) win.removeEventListener("popstate", pop);
+        if (!layers.size) {
+          win.removeEventListener("popstate", pop);
+          win.removeEventListener("touchstart", touchStart);
+          win.removeEventListener("touchmove", touchMove);
+          win.removeEventListener("touchend", touchEnd);
+          win.removeEventListener("touchcancel", cancelGesture);
+        }
         schedule();
       };
     },

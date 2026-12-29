@@ -55,8 +55,27 @@ export function messageVirtualRange(offsets: number[], sizes: number[], scrollTo
   };
 }
 
+export interface ReadingLayout {
+  key: string;
+  messages: readonly { id: string; localId?: string | null }[];
+  offsets: number[];
+  sizes: number[];
+  contentTop: number;
+}
+
+/** Preserve the current visible row through a prepend or a measured height change. */
+export function readingScrollDelta(previous: ReadingLayout, next: ReadingLayout, scrollTop: number) {
+  if (previous.key !== next.key || !previous.messages.length || !next.messages.length) return 0;
+  if (previous.offsets === next.offsets && previous.contentTop === next.contentTop && previous.messages === next.messages) return 0;
+  const index = findStartIndex(previous.offsets, previous.sizes, Math.max(0, scrollTop - previous.contentTop));
+  const row = previous.messages[index];
+  const nextIndex = next.messages.findIndex(message => message.id === row.id || (row.localId && message.localId === row.localId));
+  if (nextIndex < 0) return 0;
+  return next.contentTop + next.offsets[nextIndex] - previous.contentTop - previous.offsets[index];
+}
+
 export function historyPrefetchDistance(viewportHeight: number) {
-  return Math.min(960, Math.max(480, viewportHeight));
+  return Math.min(1800, Math.max(800, viewportHeight * 1.5));
 }
 
 export const formatSearchCount = (value: string | number | null | undefined, one: string, few: string, many: string) => {

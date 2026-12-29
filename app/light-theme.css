@@ -1,6 +1,7 @@
 /* Shared theme tokens also reach menus and confirmation sheets in portals. */
 :root {
   --default-message-gradient: linear-gradient(180deg,#a78bfa,#7c4edc);
+  --default-message-top: #a78bfa;
   --default-message-solid: #8b5cf6;
   --default-message-tail: #7c4edc;
   --theme-preview-incoming: #212121;
@@ -10,6 +11,7 @@
 
 html.light {
   --default-message-gradient: linear-gradient(180deg,#45b77b,#228855);
+  --default-message-top: #45b77b;
   --default-message-solid: #228855;
   --default-message-tail: #228855;
   --theme-preview-incoming: #fff;

@@ -33,10 +33,20 @@ export function AnimatedChatLayout({ detailsOpen, children }: { detailsOpen: boo
     slide.current?.cancel();
     const x = (before - width) / 2 + currentX;
     deferNavigationMedia();
-    slide.current = content.animate([{ transform: `translateX(${x}px)` }, { transform: "translateX(0px)" }], {
+    content.style.willChange = "transform";
+    const animation = content.animate([{ transform: `translate3d(${x}px, 0, 0)` }, { transform: "translate3d(0px, 0, 0)" }], {
       duration: NAVIGATION_TRANSITION.duration * 1000,
       easing: NAVIGATION_EASING,
     });
+    const clear = () => {
+      if (slide.current === animation) {
+        slide.current = null;
+        content.style.removeProperty("will-change");
+      }
+    };
+    animation.onfinish = clear;
+    animation.oncancel = clear;
+    slide.current = animation;
   }, [detailsOpen, size, reduced]);
   useEffect(() => () => slide.current?.cancel(), []);
   const columns = size < 1 ? "minmax(0, 1fr)" : `${size === 2 ? 370 : 350}px minmax(0, 1fr) ${detailsOpen ? size === 2 ? 360 : 340 : 0}px`;

@@ -2875,7 +2875,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                   <PrivacySection title={t("Темы сообщений")}>
                     {props.dataSaver && <PrivacyToggleRow
                       label={t("Экономия трафика")}
-                      description={t("Отключает автопроигрывание видеоаватаров и фоновую загрузку данных чатов.")}
+                      description={t("Останавливает автовоспроизведение видео в чатах и анимации эмодзи вне профиля. Уменьшает фоновую загрузку.")}
                       checked={props.dataSaver.enabled}
                       onChange={props.dataSaver.change}
                     />}

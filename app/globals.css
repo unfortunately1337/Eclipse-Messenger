@@ -6,14 +6,8 @@
 /* Voice and video playback indicators and transcript bubbles. */
 @import "./app/(chats)/components/common/speech-panel.css";
 
-/* Only compact, occasional desktop popovers sample the background. Repeated
-   or moving UI, touch layouts and reduced-transparency mode use a painted tint. */
-@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
-  html[data-app-transparent-visual="true"] { --app-popover-filter: blur(6px); }
-}
-@media (prefers-reduced-transparency: reduce), (prefers-reduced-motion: reduce) {
-  html[data-app-transparent-visual="true"] { --app-popover-filter: none; }
-}
+/* Paint glass with static highlights so moving menus do not resample the chat. */
+html[data-app-transparent-visual="true"] { --app-popover-filter: none; }
 
 .profile-qr-crossfade {
   animation: profile-qr-crossfade 460ms cubic-bezier(0.4, 0, 0.2, 1) both;
@@ -858,8 +852,8 @@ html[data-app-transparent-visual] :is([data-settings-drawer], [data-call-theme],
 
 html [data-confirmation-dialog],
 html[data-app-transparent-visual] [data-confirmation-dialog] {
-  --app-panel-background: rgba(20, 20, 23, 0.78);
-  --app-panel-filter: blur(22px) saturate(1.4);
+  --app-panel-background: rgba(20, 20, 23, 0.96);
+  --app-panel-filter: none;
   --app-panel-border: rgba(255, 255, 255, 0.06);
   --app-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 22px 54px rgba(0, 0, 0, 0.5);
   background-color: var(--app-panel-background) !important;
@@ -1258,8 +1252,22 @@ html[data-app-panel-moving] :is([data-chat-list-skeleton], [data-chat-search-pan
   to { opacity: 1; }
 }
 
+@keyframes chat-preview-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   [data-chat-list-reveal] {
-    animation: chat-list-reveal 280ms cubic-bezier(.33,0,.25,1) backwards;
+    animation: chat-list-reveal 220ms cubic-bezier(.33,0,.25,1) backwards;
+  }
+  [data-chat-preview-fade] {
+    animation: chat-preview-fade 150ms ease-out;
   }
 }
+
+.theme-choice-highlight { background: rgba(130,130,140,.18); }
+@property --message-gradient-strength { syntax: "<percentage>"; inherits: true; initial-value: 100%; }
+html[data-message-gradient] { transition: --message-gradient-strength 150ms ease-out; }
+html[data-message-gradient="false"] { --message-gradient-strength: 0%; }
+@media (prefers-reduced-motion: reduce) { html[data-message-gradient] { transition: none; } }

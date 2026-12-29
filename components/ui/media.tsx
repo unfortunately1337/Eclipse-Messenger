@@ -73,7 +73,7 @@ type MediaAvatarProps = {
   shape?: "circle" | "square";
 };
 
-const revealClass = "transition-[filter,opacity] duration-200 ease-out motion-reduce:transition-none";
+const revealClass = "transition-opacity duration-150 ease-out motion-reduce:transition-none";
 function progressivePreview(src: string | null | undefined, video: boolean) {
   if (!src) return;
   const cached = getDecodedMediaPreview(src);
@@ -131,12 +131,13 @@ export const MediaAvatar = memo(function MediaAvatar({ src, alt, className, vide
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   useAutoplayOnVisible(videoRef, Boolean(isVideo && autoPlay && resolvedSrc), resolvedSrc);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() => (isMediaDecoded(resolvedSrc) ? resolvedSrc : null));
   const ready = Boolean(resolvedSrc && loadedSrc === resolvedSrc);
   useLayoutEffect(() => {
+    if (!resolvedSrc || loadedSrc === resolvedSrc) return;
     const media = isVideo ? videoRef.current : imageRef.current;
     if (media && (isVideo ? (media as HTMLVideoElement).readyState >= 2 : (media as HTMLImageElement).complete && (media as HTMLImageElement).naturalWidth > 0)) setLoadedSrc(resolvedSrc);
-  }, [resolvedSrc, isVideo]);
+  }, [resolvedSrc, isVideo, loadedSrc]);
   const finish = (media: HTMLImageElement | HTMLVideoElement) => {
     if (!src) return;
     loadedAvatarUrls.add(src);
@@ -155,9 +156,9 @@ export const MediaAvatar = memo(function MediaAvatar({ src, alt, className, vide
       {!ready && <InitialsAvatar name={alt.trim() || fallbackText || "U"} palette={palette} alt={hasMedia ? "" : alt} />}
       {resolvedSrc && <ArtworkFrame src={src} ratio={1}>{cropStyle => isVideo ? <video data-avatar-video key={resolvedSrc} ref={videoRef} onError={fail} src={resolvedSrc} muted loop playsInline preload="metadata" autoPlay={false}
         onLoadedData={event => finish(event.currentTarget)} aria-label={alt}
-        className={cn("relative size-full object-cover transition-[filter] duration-200 motion-reduce:transition-none", videoClassName)} style={{ ...cropStyle, opacity: ready ? 1 : 0, filter: ready ? "blur(0px)" : "blur(4px)" }} />
+        className={cn("relative size-full object-cover transition-opacity duration-150 motion-reduce:transition-none", videoClassName)} style={{ ...cropStyle, opacity: ready ? 1 : 0 }} />
         : <img key={resolvedSrc} ref={imageRef} onError={fail} src={resolvedSrc} alt={alt} decoding="async" onLoad={event => finish(event.currentTarget)}
-          className={cn("relative aspect-square size-full object-cover select-none transition-[filter] duration-200 motion-reduce:transition-none", imgClassName)} style={{ ...cropStyle, opacity: ready ? 1 : 0, filter: ready ? "blur(0px)" : "blur(4px)" }} />}</ArtworkFrame>}
+          className={cn("relative aspect-square size-full object-cover select-none transition-opacity duration-150 motion-reduce:transition-none", imgClassName)} style={{ ...cropStyle, opacity: ready ? 1 : 0 }} />}</ArtworkFrame>}
     </>;
   return <Avatar ref={containerRef} className={cn(className, shape === "square" && "rounded-none")}>
     {image}
@@ -196,7 +197,7 @@ export const MediaBanner = memo(function MediaBanner({ src, className, mediaClas
       if (resolvedSrc) cacheMediaPreviewDetails(resolvedSrc, details);
     } catch { /* A preview failure must not hide successfully decoded media. */ }
   };
-  const style = { opacity: ready ? 1 : 0, filter: ready ? "blur(0px)" : "blur(4px)" };
+  const style = { opacity: ready ? 1 : 0 };
   return <div ref={containerRef} className={cn("relative overflow-hidden", className)}>
     {!ready && nearViewport && !readArtworkCrop(src) && <BlurredMediaPreview src={progressivePreview(src, isVideo)} />}
     {resolvedSrc && <ArtworkFrame src={src} ratio={PROFILE_BANNER_CROP_RATIO}>{cropStyle => isVideo ? <video ref={videoRef} src={resolvedSrc} muted loop playsInline preload="metadata" autoPlay={false} onLoadedData={event => finish(event.currentTarget)}

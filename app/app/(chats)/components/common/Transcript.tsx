@@ -37,7 +37,7 @@ export function useTranscript(src: string, durationMs: number, circle = false, m
       const body = await speechPcm(src, signal);
       const query = new URLSearchParams({ provider: "Eclipse", lang: locale });
       const result = await apiRequest<{ text: string }>("/api/transcription?" + query, {
-        method: "POST", body, headers: { "Content-Type": "application/octet-stream" }, signal, timeoutMs: 240000,
+        method: "POST", body, headers: { "Content-Type": "application/octet-stream" }, signal, timeoutMs: 600000,
       });
       setText(result.text);
     } catch (reason) {

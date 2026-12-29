@@ -131,6 +131,15 @@ export function subscribeChatRealtime({ selfId, realtimeRef, realtimeSelfIdRef, 
           setActiveConversation(prev => prev && { ...prev, messages: [] });
         }
         setChats(previous => previous.filter(chat => chat.chatType !== type));
+      } else if (type === "group" || type === "channel") {
+        clearConversationCaches(ownerId, link, type);
+        removeChatFromListCaches(ownerId, link, type);
+        setChats(previous => previous.filter(chat => !(chat.chatType === type && chat.link === link)));
+        if (selectedLinkRef.current === link && activeConversationRef.current?.chatType === type) {
+          setMessages([]);
+          setReadMessageIds(new Set());
+          setActiveConversation(null);
+        }
       }
       return;
     }

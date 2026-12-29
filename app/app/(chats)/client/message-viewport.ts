@@ -128,7 +128,7 @@ export function restoreConversationReadingPosition({ chatScrollRef, messagesView
     setShowScrollToBottomButton(false);
     return;
   }
-  if (programmaticScrollRef.current || preservingHistoryScrollRef.current) return;
+  if (!chat.initial || programmaticScrollRef.current || preservingHistoryScrollRef.current) return;
 
   const saved = chatReadingPositionsRef.current.get(chat.key);
   if (!saved) return;

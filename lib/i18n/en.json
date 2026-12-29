@@ -1,6 +1,6 @@
 {
   "Экономия трафика": "Data saver",
-  "Отключает автопроигрывание видеоаватаров и фоновую загрузку данных чатов.": "Disables video avatar autoplay and background chat preloading.",
+  "Останавливает автовоспроизведение видео в чатах и анимации эмодзи вне профиля. Уменьшает фоновую загрузку.": "Stops chat video autoplay and emoji animations outside profiles. Reduces background loading.",
   "Вы обменяли подарок": "You exchanged the gift",
   "{0} обменял подарок": "{0} exchanged the gift",
   "Вы отправили подарок": "You sent a gift",

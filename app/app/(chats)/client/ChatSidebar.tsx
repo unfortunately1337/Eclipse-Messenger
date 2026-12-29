@@ -1042,6 +1042,7 @@ export const ChatSidebar = memo(function ChatSidebar(props: ChatSidebarProps) {
           animate={{ transform: chatSearchOpen && !reducedPanelMotion ? "translateX(-22%)" : "none", opacity: chatSearchOpen ? 0 : 1 }}
           transition={searchTransition}
           className="absolute inset-0 flex flex-col pt-1.5"
+          style={{ contain: "layout style" }}
         >
           {selfProfile?.id && (
             <div className={chatSearchOpen ? "invisible" : undefined}>
@@ -1061,7 +1062,7 @@ export const ChatSidebar = memo(function ChatSidebar(props: ChatSidebarProps) {
             onTouchEnd={handleChatListTouchEnd}
             onTouchCancel={handleChatListTouchEnd}
             className={cn("relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar", emptyList ? "flex flex-col" : "pb-[calc(env(safe-area-inset-bottom)+86px)] md:pb-0")}
-            style={{ WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", overflowAnchor: "none" }}
+            style={{ WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", overflowAnchor: "none", contain: "layout style" }}
           >
             <ChatFolderTabs />
             <AnimatePresence initial={false} mode="popLayout">
@@ -1090,6 +1091,7 @@ export const ChatSidebar = memo(function ChatSidebar(props: ChatSidebarProps) {
             <div className={cn("relative", emptyList && "flex flex-1")} data-chat-list-reveal={!showInitialChatListSkeleton && orderedChats.length ? "" : undefined}>
             <AnimatePresence mode="popLayout" initial={false} custom={direction}>
               <motion.div key={folderId ?? "all"} custom={direction} className="w-full"
+                style={{ willChange: "transform" }}
                 variants={{
                   enter: (dir: number) => ({ transform: reducedPanelMotion ? "none" : `translateX(${dir * 100}%)` }),
                   settled: { transform: "none" },

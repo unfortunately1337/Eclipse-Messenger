@@ -15,6 +15,7 @@ import { VerifiedTitle } from "../components/common/VerifiedTitle";
 import { PanelNavigation } from "../components/common/PanelNavigation";
 import { PanelPresenceFrame } from "../components/common/PanelPresence";
 import { ProfilePendingControls } from "../components/common/ProfilePendingControls";
+import { useSettingsHistory } from "@/lib/client/use-settings-history";
 import { usePanelEscape } from "@/lib/client/use-panel-escape";
 import { CSSProperties, Fragment, UIEvent, memo } from "react";
 import { ArrowLeft, Check, Download, Image as ImageIcon, Lock, MoreVertical, Music2, X } from "lucide-react";
@@ -115,6 +116,9 @@ export const MobileUserProfile = memo(function MobileUserProfile({ openOwnProfil
   const reducedMenuMotion = useReducedMotion();
   const ownProfile = Boolean((selfId && profileData?.id === selfId) ||
     (selfProfile?.link && profileData?.link === selfProfile.link));
+  useSettingsHistory("foreign-profile", !isDesktop && profileModalOpen && !ownProfile ? 1 + Number(!!profileSubView) : 0, () => {
+    if (profileSubView) setProfileSubView(null); else setProfileModalOpen(false);
+  });
   usePanelEscape(!isDesktop && profileModalOpen && profileSubView === null, () => setProfileModalOpen(false), "[data-settings-drawer]");
   return (
     <ProfileBalancePresence.Provider value={!isDesktop && profileModalOpen}>

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { findStartIndex, historyPrefetchDistance, messageVirtualRange } from "./virtualization";
+import { findStartIndex, historyPrefetchDistance, messageVirtualRange, readingScrollDelta } from "./virtualization";
 import { MESSAGE_ROW_GAP } from "./config";
 
 function history(count: number, size = 40) {
@@ -39,13 +39,23 @@ it("keeps oversized gifts from ballooning the overscan window", () => {
     const range = messageVirtualRange(offsets, sizes, top, 840, 0, 14);
     expect(range.end - range.start + 1).toBeLessThanOrEqual(10);
   }
-  expect(historyPrefetchDistance(250)).toBe(480);
-  expect(historyPrefetchDistance(800)).toBe(800);
-  expect(historyPrefetchDistance(1600)).toBe(960);
+  expect(historyPrefetchDistance(250)).toBe(800);
+  expect(historyPrefetchDistance(800)).toBe(1200);
+  expect(historyPrefetchDistance(1600)).toBe(1800);
 });
 
 it("handles empty, hidden and short conversations", () => {
   expect(messageVirtualRange([], [], 0, 800, 100, 5)).toEqual({ start: 0, end: -1 });
   expect(messageVirtualRange([0], [0], 0, 0, 0, 5)).toEqual({ start: 0, end: -1 });
   expect(messageVirtualRange([0, 0, 40], [0, 35, 40], 0, 800, 0, 5)).toEqual({ start: 0, end: 2 });
+});
+
+it("preserves the live reading point after prepend and later measured height changes", () => {
+  const messages = Array.from({length: 10}, (_, i) => ({id: String(i)}));
+  const previous = { key: "chat", messages, ...history(10), contentTop: 0 };
+  const next = { key: "chat", messages: [{id: "older"}, ...messages], ...history(11), contentTop: 0 };
+  expect(readingScrollDelta(previous, next, 170)).toBe(40 + MESSAGE_ROW_GAP);
+  const measured = { ...next, offsets: next.offsets.map((top, index) => index ? top + 90 : top) };
+  expect(readingScrollDelta(next, measured, 210)).toBe(90);
+  expect(readingScrollDelta(next, {...measured, key: "different"}, 210)).toBe(0);
 });

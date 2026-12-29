@@ -30,7 +30,8 @@ import { cn } from "@/lib/utils";
 import { type ForwardedContent } from "@/lib/client/message-forwarding";
 import { EmojiComposer, type EmojiComposerHandle } from "@/components/EmojiComposer";
 import TextEmojiPicker from "@/components/TextEmojiPicker";
-import { MediaRecordingBar, RecordingCancelButton } from "../MediaRecordingBar";
+import { useVoiceRecordingAmplitude } from "@/lib/client/voice-waveform";
+import { MediaRecordingBar, RecordingCancelButton, RecordingSendWave } from "../MediaRecordingBar";
 import { RecordingModeHint } from "../components/common/RecordingModeHint";
 import { formatForwardMessageCount, getReplyPreviewText } from "./message-presentation";
 import { formatDurationFromSeconds } from "./media-recording";
@@ -164,6 +165,7 @@ export interface MessageComposerProps {
 
 export const MessageComposer = memo(function MessageComposer({ selectionMode = false, selectionToolbar, footerRef, setFooterHeight, messageSearch, videoRecording, videoRecorderOpen, stickerPickerOpen, isEclipseConversation, isManagedBotConversation, messages, startActiveBot, startingBot, loadingConversation, t, activeConversation, canPostToChannel, canSubscribeToChannel, subscribeToActiveChannel, activeChat, toggleChatMutedState, composerInputThemeStyle, mutedChatLinkSet, canJoinGroup, joinActiveGroup, joiningGroup, chatActionPanel, chatActionPanelThemeStyle, hasRenderedPicker, isDesktop, mobileEmojiPickerHeight, composerPickerTab, preventPickerCloseOnFocusRef, messageInputRef, sendStickerFromPicker, setComposerPickerTab, attachmentMenuOpen, setAttachmentMenuOpen, imageInputRef, setPollQuestion, setPollOptions, setPollQuizMode, setPollCorrectIndices, setPollExpiresInHours, setPollDialogOpen, syncing, editTarget, onPickMedia, voiceRecording, cancelVoiceRecording, cancelVideoRecording, isSecretChatComposerBlocked, activeTitle, isSecretChatAcceptRequired, setStickerPickerOpen, forwardDraft, replyTargetMessage, storyReplyTarget, pendingMediaBatch, pendingImage, pendingVideo, pendingAudio, pendingFile, selfId, forwardSending, setForwardDraft, activeCustomTheme, replyComposerAuthor, cancelEditMode, setReplyToMessageId, setStoryReplyTarget, setPendingMediaBatch, sendingMedia, setPendingImage, setPendingVideo, setPendingAudio, setPendingFile, voiceRecordingStream, videoRecordingStream, voiceRecordingMs, videoRecordingMs, voiceWaveformSamplesRef, eclipseBots, messageText, setMessageText, messagesAtBottomRef, scrollMessagesToBottom, chatUiSettings, sending, sendingMessageInFlightRef, sendMessage, botChatUi, isSecretChat, sendPreparedMessage, editSaving, flipVideoCamera, videoCameraSwitching, finishVoiceRecording, finishVideoRecording, composerSendButtonToneClassName, composerSendButtonStyle, canSubmitMessage, privateKey, selfPublicKey, composerRecordMode, recordModeHintUntil, transparentVisual, micRecordButtonRef, handleMicPointerDown, handleMicPointerMove, handleMicPointerUp, handleMicPointerCancel, handleMicClick, reducedPanelMotion, openExternalLinkPrompt }: MessageComposerProps) {
 
+  const recordingAmplitude = useVoiceRecordingAmplitude(voiceRecording ? voiceRecordingStream : videoRecordingStream, voiceRecording || videoRecording, { captureSamplesRef: voiceRecording ? voiceWaveformSamplesRef : undefined });
   const measuredFooterHeight = useRef(0);
   const composerSlide = useRef<Animation | null>(null);
   useLayoutEffect(() => {
@@ -748,10 +750,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                       {voiceRecording || videoRecording ? (
                         <div className="flex h-9 w-full items-center md:h-10">
                           <MediaRecordingBar
-                            stream={voiceRecording ? voiceRecordingStream : videoRecordingStream}
-                            active={voiceRecording || videoRecording}
                             durationMs={voiceRecording ? voiceRecordingMs : videoRecordingMs}
-                            captureSamplesRef={voiceRecording ? voiceWaveformSamplesRef : undefined}
                             onCancel={() => {
                               if (voiceRecording) {
                                 cancelVoiceRecording();
@@ -876,7 +875,8 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                     {!isSecretChatAcceptRequired && !isSecretChatComposerBlocked && (
                       <>
                         {voiceRecording || videoRecording ? (
-                          <div className="relative flex flex-col items-center">
+                          <div className="relative isolate flex flex-col items-center">
+                            <RecordingSendWave amplitude={recordingAmplitude} />
                             {videoRecording && (
                               <motion.button
                                 type="button"
@@ -910,7 +910,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                               transition={{ type: "spring", stiffness: 360, damping: 23, mass: 0.72 }}
                               whileTap={{ scale: 0.92 }}
                               className={cn(
-                                "composer-round-action h-[38px] w-[38px] shrink-0 flex items-center justify-center rounded-full border-0 outline-none ring-0 md:h-[42px] md:w-[42px] cursor-pointer active:scale-95 disabled:opacity-55",
+                                "relative z-10 composer-round-action h-[38px] w-[38px] shrink-0 flex items-center justify-center rounded-full border-0 outline-none ring-0 md:h-[42px] md:w-[42px] cursor-pointer active:scale-95 disabled:opacity-55",
                                 composerSendButtonToneClassName,
                               )}
                               data-composer-send style={composerSendButtonStyle}

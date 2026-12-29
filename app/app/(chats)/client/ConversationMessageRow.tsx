@@ -170,6 +170,7 @@ if (message.systemPayload && message.systemPayload.botRole !== "user" && !callMe
     return (
       <div
         key={message.id}
+      data-message-position
         data-message-id={message.id}
         data-message-date={message.createdAt}
         ref={getMessageRowRef(message.id, message.localId)}
@@ -204,6 +205,7 @@ if (message.systemPayload && message.systemPayload.botRole !== "user" && !callMe
   return (
     <div
       key={message.id}
+      data-message-position
       data-message-id={message.id}
       data-message-date={message.createdAt}
       ref={getMessageRowRef(message.id, message.localId)}
@@ -771,7 +773,7 @@ return (
                             type="button"
                             disabled={syncing}
                             onClick={() => void sendWelcomeSticker()}
-                            data-liquid-glass className="group relative inline-flex h-9 items-center justify-center rounded-full border border-white/10 px-4.5 text-[13px] font-medium text-white/90 shadow-[0_10px_26px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition-all duration-200 hover:scale-[1.02] hover:bg-white/[0.09] hover:text-white hover:border-white/20 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                            data-liquid-glass className="group relative inline-flex h-9 items-center justify-center rounded-full border border-white/10 px-4.5 text-[13px] font-medium text-white/90 shadow-[0_10px_26px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition-[color,border-color,background-color,transform] duration-150 hover:scale-[1.02] hover:bg-white/[0.09] hover:text-white hover:border-white/20 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                             style={composerInputThemeStyle}
                             aria-label={t("Отправить приветствие")}
                           >

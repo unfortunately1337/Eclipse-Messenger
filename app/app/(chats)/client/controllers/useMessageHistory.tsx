@@ -23,7 +23,7 @@ import { type E2EIdentity, loadSharedChatKeys, loadStoredE2EKeyPairs } from "@/l
 import { parseMessageContentCached } from "../message-content";
 import { SCROLL_TO_BOTTOM_BUTTON_THRESHOLD, MESSAGE_ROW_GAP } from "../config";
 
-import { messageVirtualRange } from "../virtualization";
+import { messageVirtualRange, readingScrollDelta, type ReadingLayout } from "../virtualization";
 
 import { renderedMessagesView, restoreConversationReadingPosition, getMessageRowRefAction, observeChatListViewport, resolveAndSyncOwnE2EIdentityAction } from "../message-viewport";
 import { decryptMessageWithRecoveryAction, ensureSharedKeyFromServerAction, decryptHistoryPageAction } from "../message-crypto";
@@ -150,7 +150,7 @@ export interface MessageHistoryModel {
 /** Owns this stage of the chat lifecycle; cleanup and hook order match the page. */
 export function useMessageHistory(sources: MessageHistorySources): MessageHistoryModel {
   const { scrollMessagesToBottom, messageOverscan, mobileEmojiPickerHeight, chatListLoadMoreThreshold, sanitizeMessages, isMessageMarkedDeleted } = sources.elements;
-  const { prependScrollSnapshotRef, preservingHistoryScrollRef, loadOlderMessagesRef, setChatListScrollTop, lastCommittedChatListScrollTopRef, pendingChatListScrollTopRef, lastChatListScrollTopRef, mobileHeaderOffsetRef, pendingMobileHeaderOffsetRef, chatListScrollTop, chatListScrollRafRef, messagesScrollRafRef } = sources.elements.conversationRequest;
+  const { preservingHistoryScrollRef, loadOlderMessagesRef, setChatListScrollTop, lastCommittedChatListScrollTopRef, pendingChatListScrollTopRef, lastChatListScrollTopRef, mobileHeaderOffsetRef, pendingMobileHeaderOffsetRef, chatListScrollTop, chatListScrollRafRef, messagesScrollRafRef } = sources.elements.conversationRequest;
   const { messagesViewportRef, chatScrollRef, chatReadingPositionsRef, messageRowRefCallbacksRef, messageRowObserversRef, chatListViewportRef, deleteAnimationTimersRef, decryptedPreviewFingerprintRef } = sources.elements.conversationElement;
   const { setMessagesScrollTop, messagesViewportHeight, messagesScrollTop, setShowScrollToBottomButton, hasMoreMessagesBefore, loadingOlderMessages, lastCommittedMessagesScrollTopRef, messageMeasureFrameRef, pendingMeasuredMessageIdsRef, setMessageMeasureVersion, setChatListViewportHeight, chatListViewportHeight, setMessagesViewportHeight, storyOverlayRenderRafRef, setLoadingOlderMessages, setHasMoreMessagesBefore } = sources.elements.storyAndViewport;
   const { userScrolledUpRef, programmaticScrollRef, lastObservedMessagesScrollTopRef } = sources.elements.conversationScroll;
@@ -209,31 +209,28 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
     };
   }, [voiceRecording, videoRecording, scrollMessagesToBottom]);
 
-  useLayoutEffect(() => {
-    const snapshot = prependScrollSnapshotRef.current;
-    const viewport = messagesViewportRef.current;
-    if (!snapshot || !viewport) return;
+  const committedReadingLayout = useRef<ReadingLayout | null>(null);
+  const readingLayout = useMemo<ReadingLayout>(() => ({
+    key: JSON.stringify([selectedLink, activeConversation?.chatType, activeConversation?.conversationId]),
+    messages,
+    offsets: messageOffsets.offsets,
+    sizes: messageSizes,
+    contentTop: messageVerticalOffset + bannersHeight,
+  }), [selectedLink, activeConversation?.chatType, activeConversation?.conversationId, messages, messageOffsets.offsets, messageSizes, messageVerticalOffset, bannersHeight]);
 
-    const chat = chatScrollRef.current;
-    if (userScrolledUpRef.current && !programmaticScrollRef.current && chat && !chat.initial && !chatReadingPositionsRef.current.has(chat.key)) {
-      const delta = viewport.scrollHeight - snapshot.previousHeight;
-      viewport.scrollTop = snapshot.previousTop + delta;
-      lastObservedMessagesScrollTopRef.current = viewport.scrollTop;
-      lastCommittedMessagesScrollTopRef.current = viewport.scrollTop;
-      setMessagesScrollTop(viewport.scrollTop);
-    }
-    prependScrollSnapshotRef.current = null;
-    preservingHistoryScrollRef.current = false;
-  }, [messages]);
 
   const messageWindow = useMemo(() => {
     const height = messagesViewportHeight || 640;
     const top = messagesScrollTop === Number.MAX_SAFE_INTEGER
       ? Math.max(0, messageVerticalOffset + bannersHeight + messageOffsets.totalHeight - height)
       : messagesScrollTop;
-    return messageVirtualRange(messageOffsets.offsets, messageSizes, top, height,
+    const previous = committedReadingLayout.current;
+    const correction = previous && userScrolledUpRef.current && !chatScrollRef.current?.initial && !programmaticScrollRef.current
+      ? readingScrollDelta(previous, readingLayout, top) : 0;
+    return messageVirtualRange(messageOffsets.offsets, messageSizes, top + correction, height,
       messageVerticalOffset + bannersHeight, messageOverscan);
   }, [
+    readingLayout,
     messages.length,
     messagesViewportHeight,
     messagesScrollTop,
@@ -266,8 +263,24 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
   );
 
   useLayoutEffect(() => {
+    const previous = committedReadingLayout.current;
+    committedReadingLayout.current = readingLayout;
+    const viewport = messagesViewportRef.current;
+    const chat = chatScrollRef.current;
+    if (previous && viewport && chat && !chat.initial && userScrolledUpRef.current && !programmaticScrollRef.current && !userSentMessageRef.current) {
+      // The last observed scroll position belongs to the old layout. Apply only
+      // the geometric difference, never replay a stale saved reading position.
+      const oldTop = lastObservedMessagesScrollTopRef.current;
+      const delta = readingScrollDelta(previous, readingLayout, oldTop);
+      if (Math.abs(delta) > 0.5) {
+        viewport.scrollTop = oldTop + delta;
+        lastObservedMessagesScrollTopRef.current = viewport.scrollTop;
+        lastCommittedMessagesScrollTopRef.current = viewport.scrollTop;
+        setMessagesScrollTop(viewport.scrollTop);
+      }
+    }
     return restoreConversationReadingPosition({ chatScrollRef, messagesViewportRef, selectedLink, activeConversation, messages, userScrolledUpRef, userSentMessageRef, loadingConversation, chatReadingPositionsRef, scrollMessagesToBottom, setShowScrollToBottomButton, programmaticScrollRef, preservingHistoryScrollRef, hasMoreMessagesBefore, loadingOlderMessages, loadOlderMessagesRef, messageVerticalOffset, bannersHeight, messageOffsets, lastObservedMessagesScrollTopRef, lastCommittedMessagesScrollTopRef, setMessagesScrollTop });
-  }, [activeConversation, bannersHeight, footerHeight, globalMusicVisible, hasMoreMessagesBefore, loadingConversation,
+  }, [readingLayout, activeConversation, bannersHeight, footerHeight, globalMusicVisible, hasMoreMessagesBefore, loadingConversation,
     loadingOlderMessages, messageOffsets, messageVerticalOffset, messages, mobileEmojiPickerHeight,
     SCROLL_TO_BOTTOM_BUTTON_THRESHOLD, scrollMessagesToBottom, selectedLink, stickerPickerOpen]);
 
@@ -568,10 +581,7 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
       // Capture where the user is now, not where they were when the request
       // started. The existing ID anchor also survives subsequent media resize.
       saveChatReadingPosition(viewport);
-      if (!chatReadingPositionsRef.current.has(chat.key)) {
-        prependScrollSnapshotRef.current = { previousHeight: viewport.scrollHeight, previousTop: viewport.scrollTop };
-        preservingHistoryScrollRef.current = true;
-      }
+
     }
     newRows.forEach(message => animatedMessageIdsRef.current.add(message.id));
     setMessages(previous => isCurrent() ? prependHistoryMessages(previous, newRows, sanitizeMessages, isMessageMarkedDeleted) : previous);

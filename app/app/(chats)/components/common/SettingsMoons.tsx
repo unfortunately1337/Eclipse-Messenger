@@ -164,7 +164,8 @@ export function SettingsMoons({ balance, failed, retry, historyVersion, focusFro
   const highlightId = useId();
   const reducedMotion = useReducedMotion();
   const [filter, setFilter] = useState<MoonFilter>("all");
-  const filters = { all: t("Все операции"), debits: t("Списания"), credits: t("Зачисления") };
+  const { locale } = useLanguage();
+  const filters = { all: locale === "ru" ? "История" : "History", debits: t("Списания"), credits: t("Зачисления") };
 
   return (
     <div className={styles.page}>

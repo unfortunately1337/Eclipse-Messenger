@@ -2619,6 +2619,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
         WHERE "groupId" = ${memberGroup.id}
           AND "userId" <> ${user.id}
       `;
+      await invalidateChatListPayloadCache([user.id, ...recipients.map((recipient) => recipient.userId)]).catch(() => {});
 
       void Promise.allSettled(
         recipients.map(async (recipient: (typeof recipients)[number]) => {
@@ -2675,6 +2676,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
             messageId: post.id,
           },
         });
+        await invalidateChatListPayloadCache(user.id).catch(() => {});
         const res = jsonOk({ deleted: true, mode: "mine", messageId: post.id });
         ensureCsrfCookie(req, res);
         return applyCors(req, res);
@@ -2720,6 +2722,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
         WHERE "channelId" = ${channel.id}
           AND "userId" <> ${user.id}
       `;
+      await invalidateChatListPayloadCache([user.id, ...recipients.map((recipient) => recipient.userId)]).catch(() => {});
 
       void Promise.allSettled(
         recipients.map(async (recipient) => {
@@ -2923,6 +2926,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         WHERE "groupId" = ${memberGroup.id}
           AND "userId" <> ${user.id}
       `;
+      await invalidateChatListPayloadCache([user.id, ...recipients.map((recipient) => recipient.userId)]).catch(() => {});
       const allowRealtimeCipher =
         (message.cipherText?.length ?? 0) <= REALTIME_CIPHERTEXT_BUDGET_CHARS &&
         (message.iv?.length ?? 0) <= 1000;
@@ -3030,6 +3034,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         WHERE "channelId" = ${channel.id}
           AND "userId" <> ${user.id}
       `;
+      await invalidateChatListPayloadCache([user.id, ...recipients.map((recipient) => recipient.userId)]).catch(() => {});
       const allowRealtimeCipher =
         (post.cipherText?.length ?? 0) <= REALTIME_CIPHERTEXT_BUDGET_CHARS &&
         (post.iv?.length ?? 0) <= 1000;

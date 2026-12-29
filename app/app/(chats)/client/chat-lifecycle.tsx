@@ -544,7 +544,7 @@ export interface RemoveDirectChatLocallyActionContext {
 
 export function removeDirectChatLocallyAction({ setChats, setUnreadByLink, setMutedChatLinkSet, selfId, setPinnedChatLinkSet, setChatListHelper, readMarkersRef, setReadMarkersVersion, readReceiptsRef, setReadReceiptsVersion, selectedLink, setSelectedLink, setActiveConversation, setMessages, setReadMessageIds }: RemoveDirectChatLocallyActionContext, link: string): void {
   if (!link) return;
-  setChats((prev) => prev.filter((chat) => !(chat.chatType === "direct" && chat.link === link)));
+  setChats((prev) => prev.filter((chat) => !((chat.chatType ?? "direct") === "direct" && chat.link === link)));
   setUnreadByLink((prev) => {
     if (!(link in prev)) return prev;
     const next = { ...prev };
@@ -569,7 +569,7 @@ export function removeDirectChatLocallyAction({ setChats, setUnreadByLink, setMu
     }
     return next;
   });
-  setChatListHelper((current) => (current?.chatType === "direct" && current.link === link ? null : current));
+  setChatListHelper((current) => ((current?.chatType ?? "direct") === "direct" && current?.link === link ? null : current));
   clearConversationCaches(selfId ?? null, link, "direct");
   removeChatFromListCaches(selfId ?? null, link, "direct");
   if (readMarkersRef.current[link]) {

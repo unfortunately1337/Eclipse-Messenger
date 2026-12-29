@@ -112,7 +112,7 @@ export function ChatVideoThumb({ src, preview, aspectRatio, className, fill = fa
         fit={className?.includes("object-contain") ? "contain" : "cover"}
         loading={!failed}
       />}
-      {resolvedSrc && !failed && <video ref={videoRef}
+      {resolvedSrc && !failed && <video data-chat-preview-video ref={videoRef}
         src={resolvedSrc}
         className={cn("absolute inset-0 h-full w-full rounded-[inherit] transition-opacity duration-150 ease-out", className, "max-h-none max-w-none",
           loaded ? "opacity-100" : "opacity-0")}

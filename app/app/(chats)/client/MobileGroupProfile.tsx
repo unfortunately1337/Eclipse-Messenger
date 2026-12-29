@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import ChatQrPanel, { preloadChatQrPanel } from "@/components/ChatQrPanel";
 import { ProfileDescriptionField, ProfileUsernameField } from "../components/common/ProfileInfoFields";
 import { ProfilePendingControls } from "../components/common/ProfilePendingControls";
+import { useSettingsHistory } from "@/lib/client/use-settings-history";
 import { usePanelEscape } from "@/lib/client/use-panel-escape";
 import { telegramSubViewVariants } from "./config";
 
@@ -73,6 +74,15 @@ export interface MobileGroupProfileProps {
 }
 
 export const MobileGroupProfile = memo(function MobileGroupProfile({ isDesktop, groupModalOpen, setGroupModalOpen, t, desktopDetailsPanelThemeStyle, detailsPanelMotion, profileMediaSummary, groupModalLoading, groupModalData, groupNavDirection, groupSubView, setGroupSubView, groupMembersReturnViewRef, canManageGroup, openAddMembersModal, memberSearchQuery, setMemberSearchQuery, memberLongPress, openCommunityProfile, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, readProfileFromCache, renderCommunityReactions, renderCommunityType, isGroupDirty, saveGroupSettings, groupSaving, renderCommunitySettings, closeAddMembersView, submitAddCommunityMembers, addingMembers, selectedContactIds, addMembersContactQuery, setAddMembersContactQuery, addMembersContactsLoading, contactsForAdd, setSelectedContactIds, groupNameDraft, groupAvatarDraft, openAvatarViewer, renderCommunityProfileActions, renderCommunitySharedTabs }: MobileGroupProfileProps) {
+  const subView = groupSubView;
+  const nested = subView === "type" || subView === "reactions" || ((subView === "members" || subView === "admins" || subView === "add_members") && groupMembersReturnViewRef.current === "settings");
+  useSettingsHistory("group-profile", !isDesktop && groupModalOpen ? 1 + Number(!!subView) + Number(nested) : 0, () => {
+    if (subView === "add_members") closeAddMembersView("group");
+    else if (subView === "members" || subView === "admins") setGroupSubView(groupMembersReturnViewRef.current);
+    else if (subView === "type" || subView === "reactions") setGroupSubView("settings");
+    else if (subView) setGroupSubView(null);
+    else setGroupModalOpen(false);
+  });
   usePanelEscape(!isDesktop && groupModalOpen && groupModalLoading, () => setGroupModalOpen(false), "[data-own-profile-panel], [data-settings-drawer]");
   return (
     <AnimatePresence>

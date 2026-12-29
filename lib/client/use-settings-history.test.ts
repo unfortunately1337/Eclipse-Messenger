@@ -20,7 +20,7 @@ function setup() {
   const nav = createSettingsHistory(win as unknown as Window);
   const close = vi.fn();
   const drawer = (depth: number) => nav.add("drawer", {depth, back: close});
-  return { nav, drawer, close, go, index: () => index };
+  return { nav, drawer, close, go, events, index: () => index };
 }
 
 it("does not dismiss a second page when a header arrow consumes a history entry", async () => {
@@ -79,4 +79,16 @@ it("keeps a newly opened section when the previous arrow is still settling", asy
   await Promise.resolve();
   expect(close).not.toHaveBeenCalled();
   expect(index()).toBe(2);
+});
+
+it("an inward edge swipe dismisses only the current pane", async () => {
+  const {drawer,close,events,index}=setup();
+  drawer(2);
+  await Promise.resolve();
+  const start = Object.assign(new Event("touchstart"), {touches:[{clientX:8,clientY:100}]});
+  const end = Object.assign(new Event("touchend",{cancelable:true}), {changedTouches:[{clientX:110,clientY:105}]});
+  events.dispatchEvent(start); events.dispatchEvent(end);
+  await Promise.resolve();
+  expect(index()).toBe(1);
+  expect(close).toHaveBeenCalledOnce();
 });

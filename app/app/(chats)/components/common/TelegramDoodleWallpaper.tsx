@@ -86,7 +86,11 @@ export function TelegramDoodleWallpaper({
   const maskSize = presetId === "none" ? "480px auto" : "240px auto";
 
   return (
-    <div data-chat-wallpaper className={`fixed inset-0 pointer-events-none z-0 overflow-hidden select-none bg-[#07080a] ${className}`}>
+    <div
+      data-chat-wallpaper
+      className={`fixed inset-0 pointer-events-none z-0 overflow-hidden select-none bg-[#07080a] ${className}`}
+      style={{ contain: "strict", transform: "translateZ(0)" }}
+    >
       {/* 1. Deep atmospheric ambient gradient backdrop matching the color theme */}
       <div 
         className="absolute inset-0" 

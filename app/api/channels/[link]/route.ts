@@ -1,11 +1,14 @@
 import { readJsonBody } from "@/lib/server/request-body";
 import { communitySettingsSchema, updateCommunitySettings } from "@/lib/server/community-settings";
-import { NextRequest } from "next/server";
+import { NextRequest, after } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireUserFromRequest } from "@/lib/server/auth";
+import { invalidateChatListPayloadCache } from "@/lib/server/chat-list";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
+import { cleanupDeletedMessageMedia } from "@/lib/server/message-media-cleanup";
 import { prisma } from "@/lib/server/prisma";
+import { triggerRealtimeEvent, userPrivateChannel } from "@/lib/server/realtime";
 import { generateDefaultAvatarDataUrl } from "@/lib/server/default-avatar";
 import { normalizeLink } from "@/lib/server/validation";
 import { getContactsMap } from "@/lib/server/contacts";
@@ -234,10 +237,28 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       throw new HttpError(403, "Только создатель может удалить канал");
     }
 
+    const subscribers = await prisma.$queryRaw<Array<{ userId: string }>>`
+      SELECT "userId"
+      FROM "ChannelSubscriber"
+      WHERE "channelId" = ${channel.id}
+    `;
+    const subscriberIds = Array.from(new Set([user.id, ...subscribers.map((subscriber) => subscriber.userId)]));
+
     await prisma.$executeRaw`
       DELETE FROM "Channel"
       WHERE "id" = ${channel.id}
     `;
+    await invalidateChatListPayloadCache(subscriberIds).catch(() => {});
+    after(cleanupDeletedMessageMedia);
+    void Promise.allSettled(
+      subscriberIds.map((subscriberId) =>
+        triggerRealtimeEvent({
+          channel: userPrivateChannel(subscriberId),
+          name: "chat:deleted",
+          data: { chatType: "channel", fromLink: link, fromUserId: user.id },
+        }).catch(() => {}),
+      ),
+    );
 
     const res = jsonOk({ deleted: true });
     ensureCsrfCookie(req, res);
