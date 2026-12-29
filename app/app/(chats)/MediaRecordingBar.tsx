@@ -80,7 +80,7 @@ export function RecordingSendWave({ amplitude }: { amplitude: RefObject<number> 
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
   }, [amplitude]);
-  return <svg aria-hidden viewBox="0 0 112 112" className="pointer-events-none absolute bottom-1/2 left-1/2 z-0 size-[108px] -translate-x-1/2 translate-y-1/2 overflow-visible" style={{ color: "var(--ui-accent-solid,#8052d9)" }}>
+  return <svg aria-hidden viewBox="0 0 112 112" className="pointer-events-none absolute bottom-1/2 left-1/2 z-0 size-[160px] md:size-[176px] -translate-x-1/2 translate-y-1/2 overflow-visible" style={{ color: "var(--ui-accent-solid,#8052d9)" }}>
     <path ref={shape} d="M56 30a26 26 0 1 1 0 52a26 26 0 1 1 0-52" fill="currentColor" fillOpacity=".42" />
   </svg>;
 }
