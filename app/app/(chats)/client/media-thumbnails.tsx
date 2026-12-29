@@ -1,12 +1,14 @@
 "use client";
 
 /* eslint-disable @next/next/no-img-element */
+import { useRetainedMediaUrl } from "@/lib/client/use-retained-media";
 import { useTranslation } from "@/components/LocaleProvider";
-import { CSSProperties, useState } from "react";
+import { CSSProperties, useRef, useState } from "react";
+import { useAutoplayOnVisible } from "@/components/ui/media";
 import { cn } from "@/lib/utils";
 import { rememberDecodedMediaPreview } from "@/lib/client/media-preview";
 import { MediaLoadingPreview } from "@/components/MediaLoadingPreview";
-import { getCachedMediaUrl, getDecodedMediaPreview, getLocalMediaAspectRatio } from "@/lib/client/media-cache";
+import { getCachedMediaUrl, getDecodedMediaPreview, getLocalMediaAspectRatio, isMediaDecoded, markMediaDecoded } from "@/lib/client/media-cache";
 import { getJpegPreviewAspectRatio, normalizeMediaAspectRatio } from "@/lib/media-preview";
 
 export function formatSharedFileSize(bytes?: number): string {
@@ -36,8 +38,8 @@ export function ChatImageThumb({
   fill?: boolean;
 }) {
   const t = useTranslation();
-  const resolvedSrc = getCachedMediaUrl(src);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const resolvedSrc = useRetainedMediaUrl(src);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() => isMediaDecoded(resolvedSrc) ? resolvedSrc : null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [decodedSize, setDecodedSize] = useState<{ src: string; ratio: number } | null>(null);
   const loaded = Boolean(resolvedSrc && loadedSrc === resolvedSrc);
@@ -59,14 +61,17 @@ export function ChatImageThumb({
         loading={!failed}
       />}
       {resolvedSrc && !failed && <img
-        src={resolvedSrc} alt={alt} draggable={false}
+        src={resolvedSrc} alt={alt} draggable={false} decoding="async" loading={viewer ? "eager" : "lazy"}
         className={cn("h-full w-full rounded-[inherit] transition-opacity duration-150 ease-out", className,
           !viewer && "absolute inset-0 max-h-none max-w-none",
           loaded ? "opacity-100" : "opacity-0")}
         onLoad={event => {
-          const { aspectRatio: ratio } = rememberDecodedMediaPreview(resolvedSrc, event.currentTarget);
-          if (ratio) setDecodedSize({ src: resolvedSrc, ratio });
           setLoadedSrc(resolvedSrc);
+          markMediaDecoded(resolvedSrc);
+          try {
+            const { aspectRatio: ratio } = rememberDecodedMediaPreview(resolvedSrc, event.currentTarget);
+            if (ratio) setDecodedSize({ src: resolvedSrc, ratio });
+          } catch { /* Showing the photo must not depend on canvas previews. */ }
         }}
         onError={() => setFailedSrc(resolvedSrc)}
       />}
@@ -85,6 +90,8 @@ export function ChatVideoThumb({ src, preview, aspectRatio, className, fill = fa
 }) {
   const t = useTranslation();
   const resolvedSrc = getCachedMediaUrl(src);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useAutoplayOnVisible(videoRef, Boolean(autoPlay && resolvedSrc), resolvedSrc);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [decodedSize, setDecodedSize] = useState<{ src: string; ratio: number } | null>(null);
@@ -105,11 +112,11 @@ export function ChatVideoThumb({ src, preview, aspectRatio, className, fill = fa
         fit={className?.includes("object-contain") ? "contain" : "cover"}
         loading={!failed}
       />}
-      {resolvedSrc && !failed && <video
+      {resolvedSrc && !failed && <video ref={videoRef}
         src={resolvedSrc}
         className={cn("absolute inset-0 h-full w-full rounded-[inherit] transition-opacity duration-150 ease-out", className, "max-h-none max-w-none",
           loaded ? "opacity-100" : "opacity-0")}
-        autoPlay={autoPlay} loop={autoPlay} playsInline muted preload={autoPlay ? "auto" : "metadata"}
+        autoPlay={false} loop={autoPlay} playsInline muted preload="metadata"
         onLoadedMetadata={event => {
           const { aspectRatio: ratio } = rememberDecodedMediaPreview(resolvedSrc, event.currentTarget);
           if (ratio) setDecodedSize({ src: resolvedSrc, ratio });

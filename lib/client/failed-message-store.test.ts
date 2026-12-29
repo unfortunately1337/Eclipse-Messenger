@@ -54,3 +54,41 @@ it("finishes old writes before clearing and preserves saves started after cleari
   expect(await readFailedMessages("alice", "direct:bob")).toEqual([]);
   expect(await readFailedMessages("bob", "direct:alice")).toHaveLength(1);
 });
+
+const queued = { ...message, pending: true, sendFailure: undefined };
+const wire = JSON.stringify({ clientMessageId: message.id, cipherText: "test" });
+
+it("does not deliver an entry removed by the previous lock owner in another tab", async () => {
+  await saveFailedMessage("alice", "direct:bob", queued, wire);
+  vi.resetModules();
+  const nextTab = await import("./failed-message-store");
+  await nextTab.warmFailedMessages("alice");
+  await removeFailedMessage(message.id);
+  expect(await nextTab.queuedMessages("alice")).toEqual([]);
+  expect(nextTab.peekFailedMessages("alice", "direct:bob")).toEqual([]);
+  expect(nextTab.peekOutgoingMessage(message.id)).toBeUndefined();
+});
+
+it("picks up new pending entries and manual failures after another tab changes them", async () => {
+  vi.resetModules();
+  const nextTab = await import("./failed-message-store");
+  await nextTab.warmFailedMessages("alice");
+  await saveFailedMessage("alice", "direct:bob", queued, wire);
+  expect(await nextTab.queuedMessages("alice")).toMatchObject([{ messageId: message.id, wire }]);
+  await saveFailedMessage("alice", "direct:bob", message);
+  expect(await nextTab.queuedMessages("alice")).toEqual([]);
+  expect(nextTab.peekFailedMessages("alice", "direct:bob")).toEqual([message]);
+  expect(nextTab.peekOutgoingMessage(message.id)).toEqual(message);
+});
+
+it("keeps local changes when storage reads overlap a cancellation and replacement", async () => {
+  await saveFailedMessage("alice", "direct:bob", queued, wire);
+  vi.resetModules();
+  const nextTab = await import("./failed-message-store");
+  const reading = nextTab.queuedMessages("alice");
+  const cancel = nextTab.removeFailedMessage(message.id);
+  const replace = nextTab.saveFailedMessage("alice", "direct:bob", message);
+  expect(await reading).toEqual([]);
+  await Promise.all([cancel, replace]);
+  expect(nextTab.peekFailedMessages("alice", "direct:bob")).toEqual([message]);
+});

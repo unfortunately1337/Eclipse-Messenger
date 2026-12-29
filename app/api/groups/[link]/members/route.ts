@@ -1,3 +1,4 @@
+import { notifyCommunityMembership } from "@/lib/server/community-realtime";
 import { readJsonBody } from "@/lib/server/request-body";
 import { updateCommunityRole } from "@/lib/server/community-roles";
 import { NextRequest } from "next/server";
@@ -230,7 +231,6 @@ export async function POST(req: NextRequest, { params }: Params) {
     }
 
     const body = bodySchema.parse(await readJsonBody(req, 128 * 1024));
-    const contactsMap = await getContactsMap(user.id);
     const unique = Array.from(new Set(body.memberIds.filter((id) => id && id !== user.id)));
     const targetUsers = await prisma.user.findMany({
       where: { id: { in: unique } },
@@ -275,11 +275,13 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
     const toInsert = allowed.filter((id: (typeof allowed)[number]) => !existingSet.has(id));
 
-    for (const memberId of toInsert) {
-      const groupMemberId = randomUUID();
+    if (toInsert.length > 0) {
+      const groupMemberIds = toInsert.map(() => randomUUID());
       await prisma.$executeRaw`
         INSERT INTO "GroupMember" ("id", "groupId", "userId", "role", "createdAt")
-        VALUES (${groupMemberId}, ${group.id}, ${memberId}, 'member', NOW())
+        SELECT m."id", ${group.id}, m."userId", 'member', NOW()
+        FROM unnest(${groupMemberIds}::text[], ${toInsert}::text[]) AS m("id", "userId")
+        ON CONFLICT ("groupId", "userId") DO NOTHING
       `;
     }
 
@@ -315,11 +317,13 @@ export async function POST(req: NextRequest, { params }: Params) {
             allowedReactions: group.allowedReactions,
             avatarUrl: group.avatarUrl,
             previewText: "Вы были добавлены в группу.",
+            createdAt: group.createdAt.toISOString(),
           },
         }),
       ),
     );
     await invalidateChatListPayloadCache([user.id, ...toInsert]);
+    await notifyCommunityMembership("group",group.id,group.link).catch(()=>{});
 
     const res = jsonOk({
       added: toInsert.length,
@@ -354,8 +358,8 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       throw new HttpError(400, "Нельзя удалить создателя группы");
     }
 
-    const targetRows = await prisma.$queryRaw<Array<{ userId: string }>>`
-      SELECT "userId"
+    const targetRows = await prisma.$queryRaw<Array<{ userId: string; role: string }>>`
+      SELECT "userId", "role"
       FROM "GroupMember"
       WHERE "groupId" = ${group.id} AND "userId" = ${body.memberId}
       LIMIT 1
@@ -364,12 +368,16 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     if (!target) {
       throw new HttpError(404, "Участник не найден в группе");
     }
+    if (!isSelfLeave && target.role === "admin" && group.myRole !== "owner" && !group.myCanManageAdmins) {
+      throw new HttpError(403, "Недостаточно прав для удаления администратора");
+    }
 
     await prisma.$executeRaw`
       DELETE FROM "GroupMember"
       WHERE "groupId" = ${group.id} AND "userId" = ${body.memberId}
     `;
     await revokeGroupSharedKeysForMember(group.id, body.memberId);
+    await invalidateChatListPayloadCache([body.memberId]).catch(() => {});
 
     const admins = await prisma.$queryRaw<Array<{ userId: string }>>`
       SELECT "userId"
@@ -390,6 +398,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       }),
     );
 
+    await notifyCommunityMembership("group",group.id,group.link,[body.memberId]).catch(()=>{});
     const res = jsonOk({ removed: true, memberId: body.memberId });
     ensureCsrfCookie(req, res);
     return applyCors(req, res);

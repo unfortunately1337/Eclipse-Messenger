@@ -3,9 +3,9 @@ import { prisma } from "@/lib/server/prisma";
 import { deleteUnusedOwnedPublicMedia } from "./owned-media";
 import { redis } from "@/lib/server/redis";
 import { parseStoryOverlay } from "@/lib/story-overlay";
+import { triggerRealtimeChannels, userPrivateChannel } from "./realtime";
 
 export const STORY_TTL_MS = 24 * 60 * 60 * 1000;
-export const STORY_MAX_CAPTION_LENGTH = 280;
 export const STORY_DEFAULT_TTL_HOURS = 24;
 export const STORY_ALLOWED_TTL_HOURS = [6, 12, 24, 48] as const;
 export const STORY_ALLOWED_MEDIA_TYPES = new Set(["image", "video"] as const);
@@ -155,6 +155,7 @@ export async function invalidateStoryFeedForUsers(userIds: Array<string | null |
   if (keys.length === 0) return;
   try {
     await redis.del(...keys);
+    await triggerRealtimeChannels({ channels: [...new Set(userIds.filter((id): id is string => Boolean(id)))].map(userPrivateChannel), name:"story:changed", data:{refresh:true} });
   } catch {
     // cache is best-effort
   }

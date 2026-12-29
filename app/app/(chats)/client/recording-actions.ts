@@ -1,4 +1,12 @@
 "use client";
+
+import { publishDeletion } from "./deletion-events";
+
+function fadeMusicBeforeRecording() {
+  const waits: Promise<void>[] = [];
+  window.dispatchEvent(new CustomEvent("eclipse:music-before-record", { detail: waits }));
+  return Promise.all(waits);
+}
 import type { MessageDeletionShift } from "./message-deletion-layout";
 
 import { type ChatSummary, type ConversationResponse, type PendingAlbumItem, type PendingImagePayload, type PendingVideoPayload, type PendingAudioPayload, type PendingFilePayload, type ProfileBatchItem, type DecryptedMessage, type ConversationChatType } from "../types";
@@ -16,7 +24,7 @@ import { serializeVideoContent, serializeVoiceContent } from "../chat-message-tr
 import { downsampleWaveform, encodeWaveformForMessage } from "@/lib/client/voice-waveform";
 import { probeBlobDurationMs, createAudioRecorder, createVideoRecorder } from "./media-recording";
 import { VOICE_MAX_DURATION_MS, VOICE_MAX_BYTES, VIDEO_MAX_DURATION_MS, VIDEO_MAX_BYTES, RECORD_START_SWIPE_UP_PX, VOICE_CANCEL_THRESHOLD_PX, VOICE_LOCK_THRESHOLD_PX, DIRECT_PEER_KEY_POLL_MAX_ATTEMPTS, DIRECT_PEER_KEY_POLL_INTERVAL_MS } from "./config";
-import { readConversationMemoryCache, loadConversationSessionCache, loadConversationPersistentCache, cacheConversationSnapshot } from "./chat-cache";
+import { forgetCachedMessageContent, readConversationMemoryCache, loadConversationSessionCache, loadConversationPersistentCache, cacheConversationSnapshot } from "./chat-cache";
 
 export interface StopVoiceStreamActionContext {
   voiceRecorderRef: React.RefObject<MediaRecorder | null>;
@@ -400,6 +408,7 @@ export async function startVoiceRecordingAction({ voiceRecording, voiceStartInPr
     return;
   }
   voiceStartInProgressRef.current = true;
+  const silence = fadeMusicBeforeRecording();
   const recordingLink = selectedLinkRef.current;
   const beganFromHold = voiceHoldActiveRef.current;
   try {
@@ -418,6 +427,7 @@ export async function startVoiceRecordingAction({ voiceRecording, voiceStartInPr
     } catch {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     }
+    await silence;
     if (isCallPlaybackActive() || selectedLinkRef.current !== recordingLink || (beganFromHold && !voiceHoldActiveRef.current && !recordingLocksRef.current.voice)) {
       stream.getTracks().forEach(track => track.stop());
       return;
@@ -498,7 +508,7 @@ export async function startVideoRecordingForStreamAction({ videoRecording, video
   videoRecordedMimeTypeRef.current = null;
   let recorder: MediaRecorder;
   try {
-    const capture = await createVideoNoteCapture(stream);
+    const [capture] = await Promise.all([createVideoNoteCapture(stream), fadeMusicBeforeRecording()]);
     if (isCallPlaybackActive() || selectedLinkRef.current !== recordingLink || videoStreamRef.current !== stream || (beganFromHold && !voiceHoldActiveRef.current && !recordingLocksRef.current.video)) { capture.stop(); if (isCallPlaybackActive()) stopVideoStream(); videoStartInProgressRef.current = false; setVideoRecorderOpen(false); return; }
     videoCaptureRef.current = capture;
     recorder = createVideoRecorder(capture.stream);
@@ -931,7 +941,10 @@ export function refreshSystemBotCommands({ activeConversation, setActiveConversa
 
   let cancelled = false;
   let attempts = 0;
-  const timer = setInterval(async () => {
+  let pending = false;
+  const refresh = async () => {
+    if (cancelled || pending) return;
+    pending = true;
     attempts += 1;
     try {
       const keyState = await apiRequest<{ publicKey: string | null }>(
@@ -946,15 +959,21 @@ export function refreshSystemBotCommands({ activeConversation, setActiveConversa
       );
     } catch {
       // polling is best-effort
+    } finally {
+      pending=false;
     }
     if (attempts >= DIRECT_PEER_KEY_POLL_MAX_ATTEMPTS) {
       clearInterval(timer);
     }
-  }, DIRECT_PEER_KEY_POLL_INTERVAL_MS);
+  };
+  const timer=setInterval(()=>void refresh(),DIRECT_PEER_KEY_POLL_INTERVAL_MS);
+  const changed=(event:Event)=>{if((event as CustomEvent).detail?.name==="identity:key-ready")void refresh();};
+  window.addEventListener("eclipse:realtime-event",changed);
 
   return () => {
     cancelled = true;
     clearInterval(timer);
+    window.removeEventListener("eclipse:realtime-event",changed);
   };
 }
 
@@ -969,9 +988,12 @@ export function updateLastMessagePreviewAfterDeleteAction({ setChats, readProfil
   setChats((prev) =>
     prev.map((chat) => {
       if (chat.link !== link) return chat;
-      if (!last) {
-        return { ...chat, lastMessage: "", lastMessageMine: false };
-      }
+      const base = {
+        ...chat, lastMessageCipherText: null, lastMessageIv: null, lastMessageEncryptedKey: null,
+        lastMessageKeyVersion: null, lastMessageSenderId: last?.senderId ?? null, lastMessageSenderAlias: null,
+        systemPayload: last?.systemPayload ?? null,
+      };
+      if (!last) return { ...base, lastMessage: "", lastMessageMine: false };
       const previewBase = last.text;
       const senderProfile = chat.chatType === "group" ? readProfileFromCache(last.senderId) : null;
       const senderName = last.senderDisplayName || senderProfile?.displayName || "";
@@ -980,7 +1002,7 @@ export function updateLastMessagePreviewAfterDeleteAction({ setChats, readProfil
           ? `${senderName}: ${previewBase}`
           : previewBase;
       return {
-        ...chat,
+        ...base,
         lastMessage: preview,
         lastMessageAt: last.createdAt,
         lastMessageMine: last.senderId === selfId,
@@ -1054,8 +1076,16 @@ export interface AnimateDeleteMessageActionContext {
 export function animateDeleteMessageAction({ markMessageDeletedTombstone, syncConversationCacheMessages, selectedLinkRef, activeConversationRef, setRemovingMessageIds, messages, messageOffsets, messageHeightsRef, messageSizes, setDeletingShift, deleteAnimationTimersRef, setMessages, sanitizeMessages, updateLastMessagePreviewAfterDelete }: AnimateDeleteMessageActionContext, messageId: string | string[], link: string, chatType: ConversationChatType = "direct"): void {
   const ids = [...new Set(Array.isArray(messageId) ? messageId : [messageId])];
   const selected = new Set(ids);
+  const texts = new Set<string>();
+  const keep = (message: DecryptedMessage) => {
+    if (!selected.has(message.id) && !(message.localId && selected.has(message.localId))) return true;
+    texts.add(message.text);
+    return false;
+  };
+  if (selectedLinkRef.current === link) messages.forEach(keep);
   markMessageDeletedTombstone(ids);
-  syncConversationCacheMessages(link, chatType, cached => cached.filter(message => !selected.has(message.id)));
+  syncConversationCacheMessages(link, chatType, cached => cached.filter(keep));
+  forgetCachedMessageContent(texts);
   if (selectedLinkRef.current !== link || activeConversationRef.current?.chatType !== chatType) return;
   let duration = 0;
   for (const id of ids) duration = Math.max(duration, startMessageDissolve(id));
@@ -1093,6 +1123,7 @@ export function animateDeleteMessageAction({ markMessageDeletedTombstone, syncCo
 
 
 export interface FinalizePendingSelectionDeleteActionContext {
+  selfId?: string | null;
   pendingSelectionDeleteRef: React.RefObject<{ messageIds: string[]; link: string; chatType: ConversationChatType; previousMessages: DecryptedMessage[]; previousHiddenMessageIds: string[]; mode: "mine" | "everyone"; finalizeTimer?: NodeJS.Timeout | undefined; } | null>;
   setSelectionDeleting: React.Dispatch<React.SetStateAction<boolean>>;
   rollbackPendingSelectionDelete: (pending: { messageIds: string[]; link: string; chatType: ConversationChatType; previousMessages: DecryptedMessage[]; previousHiddenMessageIds: string[]; mode: "mine" | "everyone"; finalizeTimer?: NodeJS.Timeout | undefined; }) => void;
@@ -1100,26 +1131,31 @@ export interface FinalizePendingSelectionDeleteActionContext {
   t: (source: string, values?: TranslationValues | undefined) => string;
 }
 
-export async function finalizePendingSelectionDeleteAction({ pendingSelectionDeleteRef, setSelectionDeleting, rollbackPendingSelectionDelete, setErrorText, t }: FinalizePendingSelectionDeleteActionContext): Promise<void> {
+export async function finalizePendingSelectionDeleteAction({ selfId, pendingSelectionDeleteRef, setSelectionDeleting, rollbackPendingSelectionDelete, setErrorText, t }: FinalizePendingSelectionDeleteActionContext): Promise<void> {
   const pending = pendingSelectionDeleteRef.current;
   if (!pending) return;
   pendingSelectionDeleteRef.current = null;
   setSelectionDeleting(true);
   const localOnly = new Set(pending.previousMessages.filter(message => message.sendFailure).map(message => message.id));
   const validServerIds = pending.messageIds.filter(
-    (id) => !id.startsWith("optimistic:") && !id.startsWith("msg:") && !localOnly.has(id),
+    (id) => !localOnly.has(id) && !id.startsWith("optimistic:"),
   );
   try {
     if (validServerIds.length > 0) {
       const results = await mapConcurrentSettled(validServerIds, 6, (messageId) =>
           apiRequest(`/api/chats/${encodeURIComponent(pending.link)}?chatType=${pending.chatType}`, {
             method: "DELETE",
+            keepalive: true,
             body: JSON.stringify({
               messageId,
               mode: pending.mode,
             }),
           }),
       );
+      publishDeletion(selfId, {
+        type: pending.chatType, link: pending.link,
+        ids: validServerIds.filter((_, index) => results[index].status === "fulfilled"),
+      });
       const failedIds = validServerIds.filter((_, index) => results[index].status === "rejected");
       if (failedIds.length) {
         const successfulIds = new Set(pending.messageIds.filter(id => !failedIds.includes(id)));
@@ -1128,12 +1164,16 @@ export async function finalizePendingSelectionDeleteAction({ pendingSelectionDel
           previousMessages: pending.previousMessages.filter(message => !successfulIds.has(message.id))
         });
         const failure = results.find(result => result.status === "rejected") as PromiseRejectedResult;
-        setErrorText(failure.reason instanceof Error ? failure.reason.message : t("Ошибка удаления сообщения"));
+        const message = failure.reason instanceof Error ? failure.reason.message : t("Ошибка удаления сообщения");
+        setErrorText(message);
+        showAppToast({ type: "error", title: message });
       }
     }
   } catch (error) {
     rollbackPendingSelectionDelete(pending);
-    setErrorText(error instanceof Error ? error.message : t("Ошибка удаления сообщения"));
+    const message = error instanceof Error ? error.message : t("Ошибка удаления сообщения");
+    setErrorText(message);
+    showAppToast({ type: "error", title: message });
   } finally {
     setSelectionDeleting(false);
   }

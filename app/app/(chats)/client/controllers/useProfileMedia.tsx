@@ -1,10 +1,10 @@
 "use client";
 
+import { GIFT_SENDER_PROFILE_EVENT } from "@/lib/client/local-updates";
 import { useCallback, useEffect, useMemo } from "react";
 
 import { getPresenceStatusText } from "@/lib/client/presence-status";
 
-import { resolveMessageMedia } from "@/lib/client/media-crypto";
 import { getCachedMediaUrl } from "@/lib/client/media-cache";
 import { type ChatSummary, type ChatImageGalleryItem } from "../../types";
 
@@ -27,7 +27,7 @@ import type { ChatPageCallbacks } from "./chat-page-callbacks";
 export interface ProfileMediaSources {
   presentation: Pick<ConversationPresentationModel, "replyTargetMessage" | "activeTitle" | "groupMembersById" | "activePeerId" | "isSecretChat" | "activeStatusText">;
   page: Pick<ChatPageStateModel, "t" | "profileModalOpen" | "profileData" | "profileIsSaved" | "profileIsBot" | "onlineUserIds" | "lastOfflineAtByUserId" | "presenceNowTs"> & {
-    conversation: Pick<ChatPageStateModel["conversation"], "activeConversation" | "messages" | "chats">;
+    conversation: Pick<ChatPageStateModel["conversation"], "activeConversation" | "messages" | "chats" | "mediaReadyVersion">;
     account: Pick<ChatPageStateModel["account"], "selfId" | "selfProfile">;
     storyDraft: Pick<ChatPageStateModel["storyDraft"], "storyReplyTarget">;
     conversationRequest: Pick<ChatPageStateModel["conversationRequest"], "sending" | "sendingMedia">;
@@ -35,7 +35,7 @@ export interface ProfileMediaSources {
     composerInteraction: Pick<ChatPageStateModel["composerInteraction"], "editTarget">;
     selection: Pick<ChatPageStateModel["selection"], "messageText" | "selectedLink">;
     attachmentDraft: Pick<ChatPageStateModel["attachmentDraft"], "pendingMediaBatch" | "pendingImage" | "pendingVideo" | "pendingAudio" | "pendingFile">;
-    panels: Pick<ChatPageStateModel["panels"], "desktopDetailsPanelOpen">;
+    panels: Pick<ChatPageStateModel["panels"], "desktopDetailsPanelOpen" | "inspectedDetailsEntity">;
     groupDetails: Pick<ChatPageStateModel["groupDetails"], "groupModalOpen">;
     mediaAndChannel: Pick<ChatPageStateModel["mediaAndChannel"], "channelModalOpen" | "contactsForAdd" | "setImageViewer" | "setImageViewerIndex" | "setImageViewerPanelVisible" | "setImageViewerMenuOpen" | "imageViewerIndex" | "imageViewer" | "setImageViewerDirection" | "imageViewerTouchRef" | "videoViewer" | "setVideoViewer" | "setVideoViewerFailed" | "setVideoViewerPlaying" | "setVideoViewerProgress" | "setVideoViewerCurrentTime" | "setVideoViewerMenuOpen">;
     userDetails: Pick<ChatPageStateModel["userDetails"], "profileActiveTab">;
@@ -54,6 +54,7 @@ export interface ProfileMediaModel {
   replyComposerAuthor: string;
   canSubmitMessage: boolean;
   profileMediaVisible: boolean;
+  profileMediaSummary?: string;
   chatSharedMediaList: {
     id: string;
     messageId: string;
@@ -131,7 +132,7 @@ export interface ProfileMediaModel {
 export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel {
   const { replyTargetMessage, activeTitle, groupMembersById, activePeerId, isSecretChat, activeStatusText } = sources.presentation;
   const { t, profileModalOpen, profileData, profileIsSaved, profileIsBot, onlineUserIds, lastOfflineAtByUserId, presenceNowTs } = sources.page;
-  const { activeConversation, messages, chats } = sources.page.conversation;
+  const { activeConversation, messages, chats, mediaReadyVersion } = sources.page.conversation;
   const { selfId, selfProfile } = sources.page.account;
   const { storyReplyTarget } = sources.page.storyDraft;
   const { sending, sendingMedia } = sources.page.conversationRequest;
@@ -146,6 +147,16 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
   const { activeChat, isDirectChatActive } = sources.active;
   const { readProfileFromCache } = sources.bootstrap;
   const { isEditDraftValid, openChannelModal, openProfileModal } = sources.callbacks;
+  useEffect(() => {
+    function showSender(event: Event) {
+      const link = (event as CustomEvent<string>).detail;
+      if (!link || typeof link !== "string") return;
+      event.preventDefault();
+      void openProfileModal(link);
+    }
+    window.addEventListener(GIFT_SENDER_PROFILE_EVENT, showSender);
+    return () => window.removeEventListener(GIFT_SENDER_PROFILE_EVENT, showSender);
+  }, [openProfileModal]);
   const { videoViewerRef } = sources.elements.conversationElement;
 
   const replyComposerAuthor = useMemo(() => {
@@ -173,7 +184,7 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
 
   const detailsPanelOpen = desktopDetailsPanelOpen || profileModalOpen || groupModalOpen || channelModalOpen;
 
-  const profileMediaVisible = detailsPanelOpen;
+  const profileMediaVisible = detailsPanelOpen && !(selfId && profileData?.id === selfId && !groupModalOpen && !channelModalOpen);
 
   const chatSharedMediaList = useMemo(() => {
     return chatSharedMediaListAction({ profileMediaVisible, profileActiveTab, selfId, selfProfile, messages, activeConversation, groupMembersById, readProfileFromCache, contactsForAdd, activeChat, selectedLink, activeTitle, t });
@@ -223,7 +234,7 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
     for (const message of messages) {
       const raw = parseMessageContentCached(message.text, false);
       if (!["file"].includes(raw.kind)) continue;
-      const parsed = resolveMessageMedia(raw);
+      const parsed = raw;
       if (parsed.kind === "file" && raw.kind === "file" && raw.src) {
         const fileUrl = parsed.src || (parsed as any).url || "";
         const fileName = parsed.name || t("Файл");
@@ -241,7 +252,7 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
       }
     }
     return list;
-  }, [messages, profileMediaVisible, profileActiveTab, t]);
+  }, [messages, mediaReadyVersion, profileMediaVisible, profileActiveTab, t]);
 
   const chatSharedVoiceList = useMemo(() => {
     return chatSharedVoiceListAction({ profileMediaVisible, profileActiveTab, selfId, selfProfile, messages, activeConversation, readProfileFromCache, contactsForAdd, activeChat, selectedLink, activeTitle, t });
@@ -258,14 +269,14 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
     activeTitle,
     contactsForAdd,
     messages,
+    mediaReadyVersion,
     readProfileFromCache,
     selectedLink,
     selfId,
     selfProfile?.avatarUrl,
     selfProfile?.id, t]);
 
-  const chatSharedMusicList = useMemo(() => {
-    if (!profileMediaVisible || profileActiveTab !== "music") return [];
+  const readMusicQueue = useCallback(() => {
     const list: Array<{
 
       id: string;
@@ -291,7 +302,7 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
     for (const message of messages) {
       const raw = parseMessageContentCached(message.text, false);
       if (!["music"].includes(raw.kind)) continue;
-      const parsed = resolveMessageMedia(raw);
+      const parsed = raw;
       if (parsed.kind === "music" && raw.kind === "music" && raw.url) {
         list.push({
           id: `${message.id}-music`,
@@ -307,7 +318,18 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
       }
     }
     return list;
-  }, [messages, profileMediaVisible, profileActiveTab, t]);
+  }, [messages, mediaReadyVersion, t]);
+  const chatSharedMusicList = useMemo(() => profileMediaVisible && profileActiveTab === "music" ? readMusicQueue() : [],
+    [profileMediaVisible, profileActiveTab, readMusicQueue]);
+  useEffect(() => {
+    const supply = (event: Event) => {
+      const request = (event as CustomEvent).detail;
+      if (!request?.messageId || !messages.some(m => m.id === request.messageId)) return;
+      request.tracks = readMusicQueue();
+    };
+    window.addEventListener("eclipse:music-queue", supply);
+    return () => window.removeEventListener("eclipse:music-queue", supply);
+  }, [messages, readMusicQueue]);
 
   const chatSharedLinksList = useMemo(() => {
     const list: Array<{
@@ -354,6 +376,7 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
 
   const profileHeaderStatusText = useMemo(() => {
     if (!profileData) return "";
+    if (profileData.id === selfId) return t("в сети");
     if (profileIsSaved) return t("ваше облачное хранилище");
     if (profileIsBot) return t("бот");
     if (profileData.id === activePeerId && (isDirectChatActive || isSecretChat)) return activeStatusText;
@@ -513,10 +536,23 @@ export function useProfileMedia(sources: ProfileMediaSources): ProfileMediaModel
     return map;
   }, [chats, resolveUnreadCount]);
 
+  const inspected = sources.page.panels.inspectedDetailsEntity;
+  const sharedTabs = {
+    media: ["Медиа", chatSharedMediaList.length],
+    files: ["Файлы", chatSharedFilesList.length],
+    voice: ["Голосовые", chatSharedVoiceList.length],
+    music: ["Музыка", chatSharedMusicList.length],
+    links: ["Ссылки", chatSharedLinksList.length],
+  } as const;
+  const sharedTab = profileActiveTab === "members" || profileActiveTab === "gifts" ? undefined : sharedTabs[profileActiveTab];
+  const sameChat = !inspected || (activeChat?.chatType === inspected.type && activeChat.link.toLowerCase() === inspected.link.toLowerCase());
+  const profileMediaSummary = profileMediaVisible && sharedTab && sameChat ? `${t(sharedTab[0])} · ${sharedTab[1]}` : undefined;
+
   return {
     replyComposerAuthor,
     canSubmitMessage,
     profileMediaVisible,
+    profileMediaSummary,
     chatSharedMediaList,
     chatSharedFilesList,
     chatSharedVoiceList,

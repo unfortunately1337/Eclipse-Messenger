@@ -1,0 +1,155 @@
+.card {
+  margin: auto;
+  padding: 0;
+  width: min(358px, 92vw);
+  max-height: 92dvh;
+  overflow: visible;
+  border: 0;
+  border-radius: 30px;
+  background: var(--material-panel-solid, #1c1c1e);
+  color: var(--ui-ink, #fafafa);
+  box-shadow: 0 20px 70px #0004, inset 0 0 0 1px #ffffff18;
+  text-align: center;
+}
+.card::backdrop { background: rgb(5 8 16 / 56%); }
+.content {
+  position: relative;
+  max-height: 92dvh;
+  overflow: auto;
+  border-radius: inherit;
+  padding: 0 22px 16px;
+}
+.snow {
+  position: absolute;
+  inset: -130px;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse, black 64%, transparent 98%);
+}
+@media (min-width: 768px) {
+  .snow {
+    inset: calc(50% - 50dvh) calc(50% - 50vw);
+    mask-image: none;
+  }
+}
+.snow::before, .snow::after {
+  content: "";
+  position: absolute;
+  inset: -220px -36px 0;
+  pointer-events: none;
+  background: url("/gifts/welcome-snow.svg") repeat;
+  background-size: 370px 220px;
+  opacity: .76;
+}
+.snow::after {
+  background-size: 254px 150px;
+  background-position: 74px 53px;
+  opacity: .47;
+}
+:global(html.light) .snow::before, :global(html.light) .snow::after {
+  filter: brightness(.68) sepia(.35) hue-rotate(170deg);
+}
+@keyframes snowfall {
+  to { transform: translateY(220px); }
+}
+@keyframes distantSnow {
+  to { transform: translateY(150px); }
+}
+@keyframes breeze {
+  0%, 100% { translate: 0; }
+  24% { translate: 26px; }
+  54% { translate: -12px; }
+  72% { translate: 5px; }
+}
+@keyframes drift {
+  0% { transform: translate(0, -6px); opacity: 0; }
+  14% { transform: translate(19px, 14vh); opacity: .8; }
+  37% { transform: translate(-7px, 37vh); opacity: .45; }
+  61% { transform: translate(31px, 61vh); opacity: .85; }
+  85% { transform: translate(8px, 85vh); opacity: .6; }
+  100% { transform: translate(-16px, 102vh); opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card[open] .snow::before { animation: snowfall 6s linear infinite, breeze 9s ease-in-out infinite; }
+  .card[open] .snow::after { animation: distantSnow 9s linear infinite, breeze 14s -4s ease-in-out infinite reverse; }
+  .snow > span {
+    position: absolute;
+    top: 0;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: #e7f5ff;
+    box-shadow: 0 0 4px #bde1ff88;
+    animation: drift linear infinite;
+  }
+  .snow > span:nth-child(3n) { width: 4px; height: 4px; }
+  .snow > span:nth-child(even) { scale: .7; }
+}
+.scene {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: clamp(120px, 24dvh, 185px);
+  isolation: isolate;
+}
+.cookie { width: min(61%, 24dvh); }
+.count {
+  position: absolute;
+  bottom: 8%;
+  left: 56%;
+  padding: 2px 10px;
+  border-radius: 20px;
+  background: #ffcd75;
+  box-shadow: 0 2px 6px #54260033;
+  color: #522700;
+  font: 800 17px/1.35 Nunito, sans-serif;
+}
+.card h2 { outline: none; font-size: 26px; font-weight: 700; letter-spacing: -.6px; }
+.card p { font-size: 15px; line-height: 1.4; margin: 6px auto 18px; max-width: 29ch; color: var(--ui-secondary-ink, #aaa); }
+.card p.error { color: #ff6b6b; font-size: 13px; margin: 10px auto 0; max-width: 100%; }
+.rewards { border-radius: 19px; background: color-mix(in srgb, currentColor 6%, transparent); padding: 3px 14px; }
+.rewards > div { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 15px; font-weight: 550; }
+.rewards > div + div { border-top: 1px solid color-mix(in srgb, currentColor 9%, transparent); }
+.small { width: 32px; height: 32px; background: url(/gifts/ginger-cookie.webp) center / contain no-repeat; }
+.label {
+  margin: 0 14px 7px;
+  text-align: start;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--ui-secondary-ink, #aaa);
+}
+.ok {
+  display: block;
+  background: var(--ui-accent-solid, #8052d9);
+  color: var(--ui-accent-contrast, white);
+  border-radius: 24px;
+  font-weight: 600;
+  padding: 12px 20px;
+  cursor: pointer;
+  margin: 18px 0 8px;
+  width: 100%;
+}
+.ok:disabled { opacity: .68; cursor: wait; }
+.ok:focus-visible { outline: 2px solid currentColor; outline-offset: -5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .card[open] {
+    transition: opacity .24s ease, transform .34s cubic-bezier(.18,.82,.22,1);
+  }
+  .card[open]::backdrop { transition: opacity .24s ease; }
+  @starting-style {
+    .card[open] { opacity: 0; transform: translateY(12px) scale(.94); }
+    .card[open]::backdrop { opacity: 0; }
+  }
+  .card[open][data-closing] {
+    opacity: 0;
+    transform: translateY(8px) scale(.96);
+    transition: opacity .22s ease, transform .22s ease;
+  }
+  .card[open][data-closing]::backdrop { opacity: 0; transition-duration: .22s; }
+  .count { animation: reveal .22s .14s backwards; }
+}
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(10px) scale(.93); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}

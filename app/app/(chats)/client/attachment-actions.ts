@@ -64,6 +64,9 @@ export function resetConversationViewport({ selectedLink, bottomScrollAnimationR
   }
 
   const chatType = (selectedSearchTargetRef.current?.link === selectedLink ? selectedSearchTargetRef.current.chatType : undefined) ?? selectedChat?.chatType ?? requestedChatType ?? undefined;
+  // A direct link can be mounted before account hydration. The switch to the
+  // authenticated account aborts that first request, so do not mark it handled yet.
+  if (!selfId && (!chatType || chatType === "direct" || chatType === "group" || chatType === "channel")) return;
   const accountId = selfId ?? currentUserIdRef.current ?? "";
   const key = `${accountId}:${chatType ?? "direct"}:${selectedLink}`;
   if (lastHandledSelectedLinkRef.current === selectedLink) {

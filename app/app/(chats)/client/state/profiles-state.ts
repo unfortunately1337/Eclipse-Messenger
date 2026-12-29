@@ -1,4 +1,5 @@
 "use client";
+import type { ProfileTab } from "../../types";
 
 import { useRef, useState } from "react";
 import { type ChannelModalData, type ChatImageGalleryItem } from "../../types";
@@ -190,7 +191,7 @@ export function useMediaAndChannelState(groupSubView: "settings" | "type" | "rea
 
 export function useUserDetailsState() {
   const [profileLoading, setProfileLoading] = useState(false);
-  const [profileActiveTab, setProfileActiveTab] = useState<"members" | "media" | "files" | "voice" | "links" | "music">("media");
+  const [profileActiveTab, setProfileActiveTab] = useState<ProfileTab>("media");
   const [profilePlayingAudioUrl, setProfilePlayingAudioUrl] = useState<string | null>(null);
   const [profileScrollTop, setProfileScrollTop] = useState(0);
   return {
@@ -211,6 +212,7 @@ export function useContactEditorState() {
   const [contactFirstName, setContactFirstName] = useState("");
   const [contactLastName, setContactLastName] = useState("");
   const [contactExists, setContactExists] = useState(false);
+  const [contactDetailsReady, setContactDetailsReady] = useState(true);
   const [contactSaving, setContactSaving] = useState(false);
   const [contactMessage, setContactMessage] = useState<string | null>(null);
   const [contactEditorOpen, setContactEditorOpen] = useState(false);
@@ -226,6 +228,8 @@ export function useContactEditorState() {
     setContactLastName,
     contactExists,
     setContactExists,
+    contactDetailsReady,
+    setContactDetailsReady,
     contactSaving,
     setContactSaving,
     contactMessage,

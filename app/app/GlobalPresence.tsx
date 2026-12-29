@@ -2,7 +2,8 @@
 
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { apiRequest } from "@/lib/client/http";
+import { realtimeApiRequest as apiRequest } from "@/lib/client/realtime/requests";
+import { currentRealtime } from "@/lib/client/realtime/connection";
 
 export default function GlobalPresence() {
   const pathname = usePathname();
@@ -18,7 +19,7 @@ export default function GlobalPresence() {
       finally { pending = false; }
     };
     void refresh();
-    const timer = window.setInterval(refresh, 20_000);
+    const timer = window.setInterval(()=>{if(currentRealtime()?.state!=="connected")void refresh();},20_000);
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [pathname]);
   return null;

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/server/prisma";
+import { notifyIdentityReady } from "./identity-realtime";
 import { redis } from "@/lib/server/redis";
 import { decryptPrivateKeyBackup } from "@/lib/server/e2e-backup";
 import {
@@ -172,6 +173,7 @@ export async function setUserPublicKey(userId: string, publicKey: string) {
     if (!isPrismaSchemaMismatch(error)) throw error;
   }
   await redis.set(redisKey(userId), publicKey, "EX", 60 * 10).catch(() => {});
+  await notifyIdentityReady(userId).catch(()=>{});
 }
 
 export async function getUserPrivateKeyBackup(userId: string) {
@@ -325,6 +327,7 @@ export async function setUserPrivateKeyBackup(input: {
   }
 
   await redis.set(redisKey(input.userId), input.publicKeyBase64, "EX", 60 * 10).catch(() => {});
+  await notifyIdentityReady(input.userId).catch(()=>{});
 }
 
 export async function getUserPrivateKeyBackups(userId: string) {

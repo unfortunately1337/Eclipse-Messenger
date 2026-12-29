@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
 
     const lifetimeSeconds = body.lifetimeSeconds ?? 3600;
     const codeword = body.codeword ? body.codeword.trim() : null;
-
+    
     // De-duplicate user IDs and ensure creator is included
     const allUserIds = Array.from(new Set([user.id, ...body.participantUserIds]));
     if (allUserIds.length !== 2) {

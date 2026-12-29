@@ -1,4 +1,5 @@
 import type { AuthenticatedBot } from "./bot-api-auth";
+import { setTimeout as sleep } from "node:timers/promises";
 import { prisma } from "./prisma";
 import { decryptAtRest } from "./db-crypto";
 import { HttpError } from "./http";
@@ -18,19 +19,30 @@ async function importLegacyStarts(bot: AuthenticatedBot) {
 export async function getBotUpdates(bot: AuthenticatedBot, offset: number, limit: number, timeout: number, signal: AbortSignal) {
   await importLegacyStarts(bot);
   const deadline = Date.now() + timeout * 1000;
-  while (!signal.aborted) {
-    const updates = await prisma.$transaction(async db => {
+  const where = () => ({ botId: bot.id, acknowledgedAt: null, updateId: { gte: offset }, expiresAt: { gt: new Date() } });
+  const readBatch = (acknowledge: boolean) => prisma.$transaction(async db => {
       await db.$queryRaw`SELECT "id" FROM "ManagedBot" WHERE "id" = ${bot.id} FOR UPDATE`;
       const current = await db.managedBot.findUnique({ where: { id: bot.id }, select: { tokenHash: true, webhookUrlEnc: true } });
       if (!current || current.tokenHash !== bot.tokenHash) throw new HttpError(401, "Bot token has been revoked.");
       if (current.webhookUrlEnc) throw new HttpError(409, "Disable the webhook before using getUpdates.");
-      if (offset) await db.botUpdate.updateMany({ where: { botId: bot.id, updateId: { lt: offset }, acknowledgedAt: null }, data: { acknowledgedAt: new Date() } });
-      return db.botUpdate.findMany({ where: { botId: bot.id, acknowledgedAt: null, updateId: { gte: offset }, expiresAt: { gt: new Date() } }, orderBy: { updateId: "asc" }, take: limit });
+      if (acknowledge && offset) await db.botUpdate.updateMany({ where: { botId: bot.id, updateId: { lt: offset }, acknowledgedAt: null }, data: { acknowledgedAt: new Date() } });
+      return db.botUpdate.findMany({ where: where(), orderBy: { updateId: "asc" }, take: limit, select: { updateId: true, payloadEnc: true } });
     });
-    if (updates.length || Date.now() >= deadline) return updates.map(update => ({ update_id: update.updateId, ...JSON.parse(decryptAtRest(update.payloadEnc)) }));
-    await new Promise<void>(resolve => { const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }; const timer = setTimeout(done, 500); signal.addEventListener("abort", done, { once: true }); });
+  if (signal.aborted) return [];
+  let updates = await readBatch(true);
+  while (!updates.length && Date.now() < deadline) {
+    try { await sleep(Math.min(1_000, Math.max(0, deadline - Date.now())), undefined, { signal }); }
+    catch (error) {
+      if (signal.aborted) return [];
+      throw error;
+    }
+    // Between batches use an indexed read. Token and webhook state are checked
+    // again under the write lock before returning any accumulated updates.
+    const pending = Date.now() >= deadline || await prisma.botUpdate.findFirst({ where: where(), select: { updateId: true } });
+    if (pending) updates = await readBatch(false);
   }
-  return [];
+  if (signal.aborted) return [];
+  return updates.map(update => ({ update_id: update.updateId, ...JSON.parse(decryptAtRest(update.payloadEnc)) }));
 }
 
 export async function deliverBotWebhooks() {

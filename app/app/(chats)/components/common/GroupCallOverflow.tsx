@@ -64,12 +64,12 @@ export function GroupCallOverflow({ people, glass, readLevel, onSelect, onMenu }
       <GroupCallParticipantTile person={person} compact glass={glass} readLevel={readLevel} onSelect={() => onSelect(id)} onMenu={onMenu} />
     </motion.div>;
   });
-  if (!desktop) return <GroupCallParticipantStrip kind="overflow" glass={glass} viewportRef={viewport} onScroll={scroll}>
+  if (!desktop) return <GroupCallParticipantStrip kind="overflow" glass={glass} contentWidth={Math.max(0, ordered.length * itemStep - 8) + 18} viewportRef={viewport} onScroll={scroll}>
     <div className="relative mx-auto shrink-0" style={{ width: Math.max(0, ordered.length * itemStep - 8), height: cardWidth * 11 / 16 }}><AnimatePresence initial={false}>{cards}</AnimatePresence></div>
   </GroupCallParticipantStrip>;
-  return <aside data-group-call-overflow aria-label={t("Другие участники")} className="flex h-full w-36 min-h-0 flex-col rounded-[22px] border p-2 xl:w-40" style={{ ...callOverlayMaterial(glass), maxHeight: people.length * itemStep + 16 }}>
+  return <motion.aside data-group-call-overflow aria-label={t("Другие участники")} className="flex w-36 min-h-0 max-h-full flex-col overflow-hidden rounded-[22px] border p-2 xl:w-40" style={callOverlayMaterial(glass)} initial={false} animate={{ height: Math.max(0, people.length * itemStep - 8) + 18 }} transition={{ duration: reduced ? 0 : .28, ease: PANEL_EASE }}>
     <div ref={viewport} data-group-call-overflow-scroll className="min-h-0 flex-1 overflow-y-auto no-scrollbar overscroll-contain" style={{ overflowAnchor: "none" }} onScroll={event => scroll(event.currentTarget)}>
       <div className="relative w-full" style={{ height: Math.max(0, ordered.length * itemStep - 8) }}><AnimatePresence initial={false}>{cards}</AnimatePresence></div>
     </div>
-  </aside>;
+  </motion.aside>;
 }

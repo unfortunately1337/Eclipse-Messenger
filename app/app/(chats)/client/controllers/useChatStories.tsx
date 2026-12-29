@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 
+import { schedulePanelIdle } from "@/lib/client/panel-work";
+
 import { apiRequest } from "@/lib/client/http";
+import { acquireRealtime, currentRealtime } from "@/lib/client/realtime/connection";
 
 import { normalizeStoryOverlay } from "@/lib/story-overlay";
 
@@ -76,7 +79,6 @@ export interface ChatStoriesModel {
   stepStoryViewer: (direction: 1 | -1) => void;
   openStoryAuthorDirect: (prefill?: string) => Promise<void>;
   toggleActiveStoryLike: () => Promise<void>;
-  loadActiveStoryViewers: (full?: boolean) => Promise<void>;
   holdStoryViewer: () => void;
   releaseStoryViewer: () => void;
   closeStoryDraft: () => void;
@@ -96,12 +98,17 @@ export function useChatStories(sources: ChatStoriesSources): ChatStoriesModel {
 
   useEffect(() => {
     if (!selfId) return;
-    const interval = window.setInterval(() => {
+    const refresh = () => {
       if (document.hidden) return;
       if (storyDraftRef.current || storyViewer) return;
       void loadStories(true);
-    }, STORY_FEED_POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
+    };
+    const connection = acquireRealtime(selfId);
+    connection.bind("story:changed", refresh);
+    connection.bind("resync", refresh);
+    const interval = window.setInterval(() => { if (currentRealtime()?.state !== "connected") refresh(); }, STORY_FEED_POLL_INTERVAL_MS);
+    window.addEventListener("focus",refresh);
+    return () => { connection.disconnect(); window.clearInterval(interval); window.removeEventListener("focus",refresh); };
   }, [loadStories, selfId, storyViewer]);
 
   useEffect(() => {
@@ -122,7 +129,7 @@ export function useChatStories(sources: ChatStoriesSources): ChatStoriesModel {
     }
   }, [Boolean(storyFeed.length)]);
 
-  useEffect(() => { if (settingsPanelOpen) void loadStories(true); }, [settingsPanelOpen, loadStories]);
+  useEffect(() => { if (settingsPanelOpen) return schedulePanelIdle(() => { void loadStories(true); }); }, [settingsPanelOpen, loadStories]);
 
   useEffect(() => {
     if (!storyFeed || storyFeed.length === 0) return;
@@ -277,7 +284,8 @@ export function useChatStories(sources: ChatStoriesSources): ChatStoriesModel {
       const next = stepStoryPosition(storyFeed, storyViewer, direction);
       if (next === storyViewer) return;
       setStoryMediaReady(false);
-      setStoryViewer(next);
+      const position = next && { ...next, direction };
+      setStoryViewer(position);
     },
     [storyFeed, storyViewer],
   );
@@ -305,12 +313,58 @@ export function useChatStories(sources: ChatStoriesSources): ChatStoriesModel {
     return toggleActiveStoryLikeAction({ activeStory, storyLikePendingId, setStoryLikePendingId, setStoryFeed, storyViewer, setErrorText, t });
   }, [activeStory, storyLikePendingId, storyViewer?.groupIndex, storyViewer?.storyIndex, t]);
 
-  const loadActiveStoryViewers = useCallback(
-    async (full = false) => {
-      return loadActiveStoryViewersAction({ activeStory, setStoryViewerStatsFullLoading, setStoryViewerStatsLoading, setStoryViewerStats, setErrorText, t }, full);
-    },
-    [activeStory?.id, activeStory?.isMine, activeStory?.pendingUpload, t],
-  );
+  const activeStoryId = activeStory?.id;
+  const activeStoryIsMine = activeStory?.isMine && !activeStory.pendingUpload;
+  useEffect(() => {
+    if (!selfId || !activeStoryId || !activeStoryIsMine) return;
+    const controller = new AbortController();
+    const full = storyViewerStatsOpen;
+    if (!full) setStoryViewerStatsFullLoading(false);
+    let inFlight = false;
+    let requested = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let viewerIds = new Set<string>();
+
+    const queueRefresh = () => {
+      if (controller.signal.aborted || document.hidden) return;
+      if (inFlight) { requested = true; return; }
+      if (timer === undefined) timer = setTimeout(() => {
+        timer = undefined;
+        void refresh(true);
+      }, 350);
+    };
+    const refresh = async (background: boolean) => {
+      inFlight = true;
+      try {
+        const stats = await loadActiveStoryViewersAction({
+          activeStory: { id: activeStoryId, isMine: true },
+          setStoryViewerStatsFullLoading, setStoryViewerStatsLoading, setStoryViewerStats, setErrorText, t,
+        }, full, controller.signal, background);
+        if (stats && full) viewerIds = new Set(stats.viewers.map(viewer => viewer.id));
+      } finally {
+        inFlight = false;
+        if (requested) { requested = false; queueRefresh(); }
+      }
+    };
+
+    const connection = acquireRealtime(selfId);
+    connection.bind("story:changed", queueRefresh);
+    connection.bind("resync", queueRefresh);
+    if (full) connection.bind("presence:update", payload => {
+      const subjectId = (payload as { subjectId?: string } | null)?.subjectId;
+      if (subjectId && viewerIds.has(subjectId)) queueRefresh();
+    });
+    const poll = window.setInterval(() => { if (currentRealtime()?.state !== "connected") queueRefresh(); }, STORY_FEED_POLL_INTERVAL_MS);
+    window.addEventListener("focus", queueRefresh);
+    void refresh(false);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      window.clearInterval(poll);
+      window.removeEventListener("focus", queueRefresh);
+      connection.disconnect();
+    };
+  }, [selfId, activeStoryId, activeStoryIsMine, storyViewerStatsOpen, setStoryViewerStatsFullLoading, setStoryViewerStatsLoading, setStoryViewerStats, setErrorText, t]);
 
   const holdStoryViewer = useCallback(() => {
     setStoryViewerPaused(true);
@@ -329,28 +383,22 @@ export function useChatStories(sources: ChatStoriesSources): ChatStoriesModel {
   }, [activeStory?.mediaType]);
 
   useEffect(() => {
-    if (!activeStory?.id || !storyViewer || activeStory.isMine) return;
-    if (viewedStoryIdsRef.current.has(activeStory.id)) return;
-    viewedStoryIdsRef.current.add(activeStory.id);
-    void apiRequest(`/api/stories/${encodeURIComponent(activeStory.id)}/view`, {
-      method: "POST",
-    }).catch(() => undefined);
-    setStoryFeed((prev) =>
-      prev.map((group, groupIndex) =>
-        groupIndex !== storyViewer.groupIndex
-          ? group
-          : {
-            ...group,
-            hasUnviewed: group.stories.some((story, storyIndex) =>
-              storyIndex === storyViewer.storyIndex ? false : !story.viewed,
-            ),
-            stories: group.stories.map((story, storyIndex) =>
-              storyIndex === storyViewer.storyIndex ? { ...story, viewed: true } : story,
-            ),
-          },
-      ),
-    );
-  }, [activeStory?.id, activeStory?.isMine, storyViewer?.groupIndex, storyViewer?.storyIndex]);
+    if (!activeStoryId || activeStory?.isMine || !storyMediaReady) return;
+    const viewed = viewedStoryIdsRef.current;
+    if (!viewed.has(activeStoryId)) {
+      viewed.add(activeStoryId);
+      void apiRequest(`/api/stories/${encodeURIComponent(activeStoryId)}/view`, {
+        method: "POST",
+      }).catch(() => viewed.delete(activeStoryId));
+    }
+    if (activeStory?.viewed) return;
+    setStoryFeed(prev => prev.map(group => {
+      if (!group.stories.some(story => story.id === activeStoryId)) return group;
+      const stories = group.stories.map(story =>
+        story.id === activeStoryId ? { ...story, viewed: true } : story);
+      return { ...group, stories, hasUnviewed: stories.some(story => !story.viewed) };
+    }));
+  }, [activeStoryId, activeStory?.isMine, activeStory?.viewed, storyMediaReady]);
 
   useEffect(() => {
     return runStoryPlayback({ storyProgressRafRef, activeStory, storyViewer, storyAdvanceTimerRef, storyViewerPaused, storyViewerInteractionLocked, storyImageProgressStoryIdRef, storyImageProgressElapsedRef, storyMediaReady, storyViewerProgressRef, stepStoryViewer });
@@ -383,21 +431,13 @@ export function useChatStories(sources: ChatStoriesSources): ChatStoriesModel {
     return bindStoryVideoPlayback({ activeStory, storyViewerVideoRef, storyViewerProgressRef });
   }, [activeStory?.id, activeStory?.mediaType]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setStoryViewerMoreOpen(false);
     setStoryViewerStatsOpen(false);
-    setStoryViewerStats(
-      activeStory?.isMine
-        ? {
-          storyId: activeStory.id,
-          viewsCount: activeStory.viewsCount,
-          viewers: activeStory.viewersPreview,
-        }
-        : null,
-    );
+    setStoryViewerStats(null);
     setStoryViewerStatsLoading(false);
     setStoryViewerStatsFullLoading(false);
-  }, [activeStory]);
+  }, [activeStoryId, setStoryViewerMoreOpen, setStoryViewerStatsOpen, setStoryViewerStats, setStoryViewerStatsLoading, setStoryViewerStatsFullLoading]);
 
   useEffect(() => {
     return () => {
@@ -428,7 +468,6 @@ export function useChatStories(sources: ChatStoriesSources): ChatStoriesModel {
     stepStoryViewer,
     openStoryAuthorDirect,
     toggleActiveStoryLike,
-    loadActiveStoryViewers,
     holdStoryViewer,
     releaseStoryViewer,
     closeStoryDraft

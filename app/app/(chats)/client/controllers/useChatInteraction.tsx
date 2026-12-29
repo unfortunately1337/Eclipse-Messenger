@@ -1,17 +1,23 @@
 "use client";
 
-import { type UIEvent, useCallback, useEffect } from "react";
+import { removeFailedConversation } from "@/lib/client/failed-message-store";
+import { publishDeletion } from "../deletion-events";
+
+import { type UIEvent, useCallback, useEffect, useRef } from "react";
 
 import { apiRequest } from "@/lib/client/http";
+import { showAppToast } from "@/lib/client/app-toast";
+import { ECLIPSE_DIALOG_LINK } from "@/lib/eclipse-system";
 
 import { loadMutedChatIds, saveMutedChatIds } from "@/lib/client/realtime/notifications";
 
-import { type ChatUiSettings } from "../../types";
+import { type ChatSummary, type ChatUiSettings, type ConversationResponse, type DecryptedMessage } from "../../types";
 import { DEFAULT_CHAT_UI_SETTINGS } from "../../constants";
 
-import { loadReadMarkers, loadPinnedChatLinks, savePinnedChatLinks, saveReadMarkers, saveReadReceipts, loadReadReceipts, getChatUiSettingsKey } from "../chat-cache";
+import { clearConversationCaches, removeChatFromListCaches, loadReadMarkers, loadPinnedChatLinks, savePinnedChatLinks, saveReadMarkers, saveReadReceipts, loadReadReceipts, getChatUiSettingsKey } from "../chat-cache";
+import { animateRestoredElements, scheduleUndoDelete } from "../delete-confirm-store";
 
-import { SCROLL_TO_BOTTOM_BUTTON_THRESHOLD, MESSAGE_HISTORY_LOAD_THRESHOLD, MAX_PINNED_CHATS } from "../config";
+import { SCROLL_TO_BOTTOM_BUTTON_THRESHOLD, MAX_PINNED_CHATS } from "../config";
 
 import { handleMessagesScrollAction, removeDirectChatLocallyAction } from "../chat-lifecycle";
 
@@ -50,9 +56,9 @@ export interface ChatInteractionModel {
   toggleChatMutedState: (link: string) => void;
   toggleChatPinnedState: (link: string) => void;
   removeDirectChatLocally: (link: string) => void;
-  deleteDirectChat: (link: string) => Promise<void>;
+  deleteDirectChat: (link: string, mode?: "mine" | "everyone") => Promise<void>;
   setReadMarker: (link: string, isoTime: string) => void;
-  setReadReceiptMarker: (link: string, isoTime: string) => void;
+  setReadReceiptMarker: (link: string, isoTime: string | null) => void;
 }
 
 /** Owns this stage of the chat lifecycle; cleanup and hook order match the page. */
@@ -87,20 +93,34 @@ export function useChatInteraction(sources: ChatInteractionSources): ChatInterac
     if (chatScrollRef.current) chatScrollRef.current.initial = false;
   }, []);
 
+  const readingRow = useRef<WeakRef<HTMLElement> | null>(null);
   const saveChatReadingPosition = useCallback((viewport: HTMLDivElement) => {
     const chat = chatScrollRef.current;
     if (!chat || chat.initial || chat.link !== selectedLinkRef.current) return;
     const viewportTop = viewport.getBoundingClientRect().top;
-    const row = Array.from(viewport.querySelectorAll<HTMLElement>("[data-message-id]")).find(node =>
-      node.getBoundingClientRect().bottom > viewportTop + 1,
-    );
+    // Positioned rows are consecutive siblings. Reuse the anchor while it is mounted.
+    const previous = readingRow.current?.deref();
+    let row = previous ?? null;
+    if (!row || !viewport.contains(row)) row = viewport.querySelector<HTMLElement>("[data-message-position]");
+    if (!row) return;
+    let rect = row.getBoundingClientRect();
+    while (rect.top > viewportTop + 1 && row.previousElementSibling?.hasAttribute("data-message-position")) {
+      row = row.previousElementSibling as HTMLElement;
+      rect = row.getBoundingClientRect();
+    }
+    while (rect.bottom <= viewportTop + 1 && row.nextElementSibling?.hasAttribute("data-message-position")) {
+      row = row.nextElementSibling as HTMLElement;
+      rect = row.getBoundingClientRect();
+    }
+    if (previous !== row && typeof WeakRef !== "undefined") readingRow.current = new WeakRef(row);
+    if (rect.bottom <= viewportTop + 1) return;
     if (!row?.dataset.messageId || !row.dataset.messageDate) return;
     const positions = chatReadingPositionsRef.current;
     positions.delete(chat.key);
     positions.set(chat.key, {
       messageId: row.dataset.messageId,
       createdAt: row.dataset.messageDate,
-      offset: row.getBoundingClientRect().top - viewportTop,
+      offset: rect.top - viewportTop,
       top: viewport.scrollTop,
     });
     if (positions.size > 80) {
@@ -114,7 +134,6 @@ export function useChatInteraction(sources: ChatInteractionSources): ChatInterac
   }, [
     activeUnreadCount,
     showScrollToBottomButton,
-    MESSAGE_HISTORY_LOAD_THRESHOLD,
     SCROLL_TO_BOTTOM_BUTTON_THRESHOLD,
     hasMoreMessagesBefore,
     loadingOlderMessages,
@@ -277,18 +296,125 @@ export function useChatInteraction(sources: ChatInteractionSources): ChatInterac
     return removeDirectChatLocallyAction({ setChats, setUnreadByLink, setMutedChatLinkSet, selfId, setPinnedChatLinkSet, setChatListHelper, readMarkersRef, setReadMarkersVersion, readReceiptsRef, setReadReceiptsVersion, selectedLink, setSelectedLink, setActiveConversation, setMessages, setReadMessageIds }, link);
   }, [selectedLink, selfId]);
 
-  const deleteDirectChat = useCallback(async (link: string) => {
+  const deleteDirectChat = useCallback(async (link: string, mode: "mine" | "everyone" = "everyone") => {
     if (!link) return;
-    try {
-      await apiRequest(`/api/chats/${encodeURIComponent(link)}?chatType=direct&scope=chat`, {
-        method: "DELETE",
+    const chatType: "direct" | "eclipse" = link === ECLIPSE_DIALOG_LINK ? "eclipse" : "direct";
+    let removedChat: ChatSummary | null = null;
+    let removedIndex = -1;
+    let removedUnread: number | undefined;
+    let hadUnread = false;
+    let savedConversation: ConversationResponse | null = null;
+    let savedMessages: DecryptedMessage[] = [];
+    let savedReadIds = new Set<string>();
+    const wasSelected = selectedLinkRef.current === link;
+
+    setChats((prev) => {
+      const index = prev.findIndex((chat) => chat.chatType === chatType && chat.link === link);
+      if (index === -1) return prev;
+      removedIndex = index;
+      removedChat = prev[index];
+      return prev.filter((_, i) => i !== index);
+    });
+    setUnreadByLink((prev) => {
+      if (!(link in prev)) return prev;
+      hadUnread = true;
+      removedUnread = prev[link];
+      const next = { ...prev };
+      delete next[link];
+      return next;
+    });
+    setChatListHelper((current) => (current?.chatType === chatType && current.link === link ? null : current));
+    if (wasSelected) {
+      setActiveConversation((prev) => {
+        savedConversation = prev;
+        return null;
       });
-      removeDirectChatLocally(link);
-    } catch (error) {
-      setErrorText(error instanceof Error ? error.message : t("Не удалось удалить чат"));
-      throw error;
+      setMessages((prev) => {
+        savedMessages = prev;
+        return [];
+      });
+      setReadMessageIds((prev) => {
+        savedReadIds = prev;
+        return new Set();
+      });
+      setSelectedLink(null);
     }
-  }, [removeDirectChatLocally, t]);
+
+    const restore = () => {
+      const snapshot = removedChat;
+      if (snapshot) {
+        setChats((prev) => {
+          if (prev.some((chat) => chat.chatType === chatType && chat.link === link)) return prev;
+          const next = [...prev];
+          const insertAt = removedIndex >= 0 ? Math.min(removedIndex, next.length) : 0;
+          next.splice(insertAt, 0, snapshot);
+          return next;
+        });
+      }
+      if (hadUnread && removedUnread !== undefined) {
+        setUnreadByLink((prev) => (link in prev ? prev : { ...prev, [link]: removedUnread! }));
+      }
+      if (wasSelected && !selectedLinkRef.current) {
+        setSelectedLink(link);
+        if (savedConversation) setActiveConversation(savedConversation);
+        if (savedMessages.length > 0) setMessages(savedMessages);
+        if (savedReadIds.size > 0) setReadMessageIds(savedReadIds);
+      }
+      const key = `${chatType}:${link}`;
+      const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(key) : key.replace(/"/g, '\\"');
+      animateRestoredElements([`[data-chat-row-key="${escaped}"]`]);
+    };
+
+    scheduleUndoDelete({
+      key: `chat:${chatType}:${link}`,
+      title: t("Чат удалён"),
+      durationMs: 5000,
+      onUndo: restore,
+      onCommit: async () => {
+        try {
+          const query =
+            chatType === "eclipse"
+              ? "chatType=eclipse&scope=chat"
+              : `chatType=direct&scope=chat&mode=${mode}`;
+          await apiRequest(`/api/chats/${encodeURIComponent(link)}?${query}`, {
+            method: "DELETE", keepalive: true,
+          });
+          if (selfId) await removeFailedConversation(selfId, chatType + ":" + link);
+          publishDeletion(selfId, { type: chatType, link, ids: null });
+          if (chatType === "eclipse") {
+            clearConversationCaches(selfId ?? null, link, "eclipse");
+            removeChatFromListCaches(selfId ?? null, link, "eclipse");
+          } else {
+            removeDirectChatLocallyAction(
+              {
+                setChats,
+                setUnreadByLink,
+                setMutedChatLinkSet,
+                selfId,
+                setPinnedChatLinkSet,
+                setChatListHelper,
+                readMarkersRef,
+                setReadMarkersVersion,
+                readReceiptsRef,
+                setReadReceiptsVersion,
+                selectedLink: selectedLinkRef.current,
+                setSelectedLink,
+                setActiveConversation,
+                setMessages,
+                setReadMessageIds,
+              },
+              link,
+            );
+          }
+        } catch (error) {
+          restore();
+          const message = error instanceof Error ? error.message : t("Не удалось удалить чат");
+          setErrorText(message);
+          showAppToast({ type: "error", title: message });
+        }
+      },
+    });
+  }, [selfId, setErrorText, t]);
 
   const setReadMarker = useCallback((link: string, isoTime: string) => {
     if (!link || !isoTime) return;
@@ -306,13 +432,15 @@ export function useChatInteraction(sources: ChatInteractionSources): ChatInterac
     setReadReceiptsVersion((prev) => prev + 1);
   }, [selfId]);
 
-  const setReadReceiptMarker = useCallback((link: string, isoTime: string) => {
-    if (!link || !isoTime) return;
+  const setReadReceiptMarker = useCallback((link: string, isoTime: string | null) => {
+    if (!link) return;
     const prev = readReceiptsRef.current[link];
-    if (prev && Date.parse(prev) >= Date.parse(isoTime)) {
+    if (isoTime === null ? !prev : !Number.isFinite(Date.parse(isoTime)) || (prev && Date.parse(prev) >= Date.parse(isoTime))) {
       return;
     }
-    const next = { ...readReceiptsRef.current, [link]: isoTime };
+    const next = { ...readReceiptsRef.current };
+    if (isoTime === null) delete next[link];
+    else next[link] = isoTime;
     readReceiptsRef.current = next;
     if (selfId) {
       saveReadReceipts(selfId, next);

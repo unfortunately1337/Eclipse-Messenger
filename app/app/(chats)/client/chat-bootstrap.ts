@@ -1,15 +1,18 @@
 "use client";
+import { directV3Context } from "@/lib/client/e2ee-v3-context";
+import { getActiveE2EUserId } from "@/lib/client/e2e";
 
 import { type ChatSummary, type StoryFeedGroup, type DecryptedMessage, type ConversationResponse, type EditTarget, type GroupModalData, type ChannelModalData, type SelfProfile, type StoryReplyTarget, type ProfilePreview, type ProfileBatchItem, type ConversationChatType, type AppBootstrapResponse, type ChatsListCacheSnapshot, type StoryFeedCacheSnapshot } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type CryptoDiagnosticLogger, decryptDirectPayloadDeterministic } from "@/lib/client/e2e-decrypt-pipeline";
 import { directChatProfileLink } from "@/lib/client/direct-chat-summary";
 import { apiRequest } from "@/lib/client/http";
+import { deferCacheWrite } from "@/lib/client/deferred-cache-write";
 import { subscribeProfileUpdated } from "@/lib/client/local-updates";
 import { type E2EIdentity, setActiveE2EUserId } from "@/lib/client/e2e";
 import { deduplicateChatSummaries } from "../chat-realtime-chatlist";
 import { PERSISTENT_LAST_SELF_PROFILE_KEY, CHAT_PAGE_SIZE, CHAT_PREVIEW_DECRYPT_LIMIT } from "./config";
-import { clearChatMemoryCaches, chatMemory, saveSelfProfilePersistentCache, loadInitialStoryFeedSnapshot, saveChatListSessionCache, saveChatListPersistentCache, loadInitialChatListSnapshot, normalizeCachedChatsForSelf, storyFeedInMemoryCache, saveStoryFeedSessionCache, saveStoryFeedPersistentCache, readProfileDetailsMemoryCache, writeProfileDetailsMemoryCache, saveProfilePersistentCache, deleteProfileDetailsMemoryCache, profileByIdInMemoryCache, clearConversationCaches, canDecryptPayload, decryptWithTextCache, buildDirectDecryptCacheKey } from "./chat-cache";
+import { clearChatMemoryCaches, chatMemory, saveSelfProfilePersistentCache, loadInitialStoryFeedSnapshot, saveChatListCaches, loadInitialChatListSnapshot, normalizeCachedChatsForSelf, storyFeedInMemoryCache, saveStoryFeedSessionCache, saveStoryFeedPersistentCache, readProfileDetailsMemoryCache, writeProfileDetailsMemoryCache, saveProfilePersistentCache, deleteProfileDetailsMemoryCache, profileByIdInMemoryCache, clearConversationCaches, canDecryptPayload, decryptWithTextCache, buildDirectDecryptCacheKey, loadReadReceipts, saveReadReceipts } from "./chat-cache";
 import { normalizeChatSummaryPreview, mergeIncomingChatSummaries } from "./chat-previews";
 import { contactDisplayName } from "./profile-primitives";
 import { filterDeletedStories } from "./story-deletions";
@@ -54,7 +57,6 @@ export interface BootstrapChatIdentityContext {
   skipNextInitialStoriesReloadRef: React.RefObject<boolean>;
   setStoriesLoading: React.Dispatch<React.SetStateAction<boolean>>;
   selectedLink: string | null;
-  skipNextInitialChatReloadRef: React.RefObject<boolean>;
   setLoadingChats: React.Dispatch<React.SetStateAction<boolean>>;
   setChatListResolvedOnce: React.Dispatch<React.SetStateAction<boolean>>;
   setSyncing: React.Dispatch<React.SetStateAction<boolean>>;
@@ -65,8 +67,18 @@ export interface BootstrapChatIdentityContext {
   loadChatPage: (cursor: string | null, mode: "replace" | "append") => Promise<void>;
 }
 
-export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, setPrivateKey, setSelfPublicKey, setE2EIdentityReady, setE2EBootstrapCompleted, listCacheHydratedRef, setChats, setStoryFeed, setMessages, setUnreadByLink, setHasMoreChats, setChatsCursor, setActiveConversation, setMessageHelperId, setReplyToMessageId, setEditTarget, setSelectedLink, requestedChatLink, readMarkersRef, readReceiptsRef, sentReadReceiptIdsRef, profileFetchInFlightRef, profileDetailsInFlightRef, groupDetailsInFlightRef, channelDetailsInFlightRef, inflightHydrationRef, openConversationInFlightRef, reactionInFlightRef, sharedKeyWarmupAtRef, groupModalCacheRef, channelModalCacheRef, contactsForAddCacheRef, sharedKeyServerCacheRef, setSelfId, setSelfProfile, skipNextInitialStoriesReloadRef, setStoriesLoading, selectedLink, skipNextInitialChatReloadRef, setLoadingChats, setChatListResolvedOnce, setSyncing, resolveAndSyncOwnE2EIdentity, setErrorText, ensureCreateChatContacts, t, loadChatPage }: BootstrapChatIdentityContext): () => void {
+export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, setPrivateKey, setSelfPublicKey, setE2EIdentityReady, setE2EBootstrapCompleted, listCacheHydratedRef, setChats, setStoryFeed, setMessages, setUnreadByLink, setHasMoreChats, setChatsCursor, setActiveConversation, setMessageHelperId, setReplyToMessageId, setEditTarget, setSelectedLink, requestedChatLink, readMarkersRef, readReceiptsRef, sentReadReceiptIdsRef, profileFetchInFlightRef, profileDetailsInFlightRef, groupDetailsInFlightRef, channelDetailsInFlightRef, inflightHydrationRef, openConversationInFlightRef, reactionInFlightRef, sharedKeyWarmupAtRef, groupModalCacheRef, channelModalCacheRef, contactsForAddCacheRef, sharedKeyServerCacheRef, setSelfId, setSelfProfile, skipNextInitialStoriesReloadRef, setStoriesLoading, selectedLink, setLoadingChats, setChatListResolvedOnce, setSyncing, resolveAndSyncOwnE2EIdentity, setErrorText, ensureCreateChatContacts, t, loadChatPage }: BootstrapChatIdentityContext): () => void {
+  const controller = new AbortController();
   let mounted = true;
+  let cancelEmptySnapshot: (() => void) | undefined;
+
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let delay = 2000;
+  function retryBootstrap() {
+    clearTimeout(reconnectTimer);
+    window.removeEventListener("online", retryBootstrap);
+    if (mounted) void bootstrapKeys();
+  }
 
   async function bootstrapKeys() {
     try {
@@ -76,13 +88,13 @@ export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, s
           : 20;
       const bootstrap = await apiRequest<AppBootstrapResponse>(
         `/api/app/bootstrap?stage=critical&chatLimit=${bootstrapLimit}`,
-        { method: "GET" },
+        { method: "GET", signal: controller.signal },
       );
+      if (!mounted) return;
       if (bootstrap.sessionId) {
         currentSessionIdRef.current = bootstrap.sessionId;
       }
       const me = bootstrap.me;
-      if (!mounted) return;
       setActiveE2EUserId(me.id);
       const previousUserId =
         currentUserIdRef.current ||
@@ -142,6 +154,22 @@ export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, s
       setStoriesLoading(false);
       if (Array.isArray(bootstrap.chats)) {
         const normalizedBootstrapChats = bootstrap.chats.map((chat) => normalizeChatSummaryPreview(chat));
+        const receipts = { ...loadReadReceipts(me.id), ...readReceiptsRef.current };
+        let changedReceipts = false;
+        for (const chat of normalizedBootstrapChats) {
+          if (chat.chatType && chat.chatType !== "direct") continue;
+          if (chat.peerReadAt === null && receipts[chat.link]) {
+            delete receipts[chat.link];
+            changedReceipts = true;
+          }
+          if (!chat.peerReadAt) continue;
+          const previous = receipts[chat.link];
+          if (previous && Date.parse(previous) >= Date.parse(chat.peerReadAt)) continue;
+          receipts[chat.link] = chat.peerReadAt;
+          changedReceipts = true;
+        }
+        readReceiptsRef.current = receipts;
+        if (changedReceipts) saveReadReceipts(me.id, receipts);
         const nextSelectedLink = requestedChatLink ?? selectedLink ?? null;
         const bootstrapUnreadByLink = Object.fromEntries(
           bootstrap.chats
@@ -158,8 +186,12 @@ export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, s
           selfId: me.id,
         };
         chatMemory.chatsListInMemoryCache = chatSnapshot;
-        saveChatListSessionCache(me.id, chatSnapshot);
-        saveChatListPersistentCache(me.id, chatSnapshot);
+        // The list effect persists nonempty snapshots once the UI settles.
+        if (normalizedBootstrapChats.length === 0) {
+          cancelEmptySnapshot = deferCacheWrite(() => {
+            if (chatMemory.chatsListInMemoryCache === chatSnapshot) saveChatListCaches(me.id, chatSnapshot);
+          });
+        }
         if (switchedUser) {
           setChats(normalizedBootstrapChats);
         } else {
@@ -176,23 +208,25 @@ export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, s
         });
         setHasMoreChats(Boolean(bootstrap.hasMoreChats));
         setChatsCursor(bootstrap.chatsCursor ?? null);
-        skipNextInitialChatReloadRef.current = true;
         setLoadingChats(false);
         setChatListResolvedOnce(true);
         listCacheHydratedRef.current = true;
-      } else if (!listCacheHydratedRef.current) {
-        const cached = loadInitialChatListSnapshot(me.id);
-        if (cached) {
-          const normalizedChats = normalizeCachedChatsForSelf(cached.chats, me.id);
-          setChats(normalizedChats);
-          setUnreadByLink(cached.unreadByLink);
-          setHasMoreChats(cached.hasMoreChats);
-          setChatsCursor(cached.chatsCursor);
-          if (chatMemory.chatsListInMemoryCache?.selfId !== me.id) {
-            chatMemory.chatsListInMemoryCache = { ...cached, chats: normalizedChats, selfId: me.id };
+      } else {
+        if (!listCacheHydratedRef.current) {
+          const cached = loadInitialChatListSnapshot(me.id);
+          if (cached) {
+            const normalizedChats = normalizeCachedChatsForSelf(cached.chats, me.id);
+            setChats(normalizedChats);
+            setUnreadByLink(cached.unreadByLink);
+            setHasMoreChats(cached.hasMoreChats);
+            setChatsCursor(cached.chatsCursor);
+            if (chatMemory.chatsListInMemoryCache?.selfId !== me.id) {
+              chatMemory.chatsListInMemoryCache = { ...cached, chats: normalizedChats, selfId: me.id };
+            }
           }
+          listCacheHydratedRef.current = true;
         }
-        listCacheHydratedRef.current = true;
+        void loadChatPage(null, "replace");
       }
 
       // Deferred payload: non-critical data that can safely arrive after first paint.
@@ -201,6 +235,7 @@ export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, s
           const deferred = await apiRequest<AppBootstrapResponse>("/api/app/bootstrap?stage=deferred", {
             method: "GET",
             cache: "no-store",
+            signal: controller.signal,
           });
           if (!mounted) return;
           if (Array.isArray(deferred.stories)) {
@@ -244,6 +279,7 @@ export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, s
           let resolved = false;
           let lastError: unknown = null;
           for (let attempt = 0; attempt < 3; attempt += 1) {
+            if (!mounted) return;
             try {
               await resolveAndSyncOwnE2EIdentity();
               resolved = true;
@@ -269,6 +305,16 @@ export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, s
         })();
       });
     } catch (error) {
+      if (mounted && (!navigator.onLine || error instanceof TypeError ||
+          (error instanceof Error && /Нестабильное соединение|HTTP 5\d\d/.test(error.message)))) {
+        setLoadingChats(false);
+        setChatListResolvedOnce(true);
+        setSyncing(false);
+        window.addEventListener("online", retryBootstrap, { once: true });
+        if (navigator.onLine) reconnectTimer = setTimeout(retryBootstrap, delay);
+        delay = Math.min(60000, delay * 2);
+        return;
+      }
       if (mounted) {
         setE2EIdentityReady(false);
         setErrorText(error instanceof Error ? error.message : t("Ошибка инициализации профиля"));
@@ -285,6 +331,10 @@ export function bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, s
 
   return () => {
     mounted = false;
+    window.removeEventListener("online", retryBootstrap);
+    clearTimeout(reconnectTimer);
+    controller.abort();
+    cancelEmptySnapshot?.();
   };
   // resolveAndSyncOwnE2EIdentity is declared later in this component.
 
@@ -296,8 +346,8 @@ export interface LoadChatPageActionContext {
   chatsRef: React.RefObject<ChatSummary[]>;
   setLoadingChats: React.Dispatch<React.SetStateAction<boolean>>;
   isDesktop: boolean;
-  inflightChatListRequestKeyRef: React.RefObject<string | null>;
-  setReadReceiptMarker: (link: string, isoTime: string) => void;
+  inflightChatListRequestsRef: React.RefObject<Map<string, Promise<void>>>;
+  setReadReceiptMarker: (link: string, isoTime: string | null) => void;
   setChats: React.Dispatch<React.SetStateAction<ChatSummary[]>>;
   setUnreadByLink: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   setHasMoreChats: React.Dispatch<React.SetStateAction<boolean>>;
@@ -310,7 +360,23 @@ export interface LoadChatPageActionContext {
   setChatListResolvedOnce: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-export async function loadChatPageAction({ loadingMoreChatsRef, setLoadingMoreChats, chatsRef, setLoadingChats, isDesktop, inflightChatListRequestKeyRef, setReadReceiptMarker, setChats, setUnreadByLink, setHasMoreChats, setChatsCursor, prewarmSharedKeysForChatPreviews, selectedLink, setStoryReplyTarget, setErrorText, t, setChatListResolvedOnce }: LoadChatPageActionContext, cursor: string | null, mode: "replace" | "append"): Promise<void> {
+export async function loadChatPageAction(context: LoadChatPageActionContext, cursor: string | null, mode: "replace" | "append", requireSuccess = false): Promise<void> {
+  const { inflightChatListRequestsRef, isDesktop, setErrorText, t } = context;
+  const key = `${mode}:${cursor ?? "root"}:${isDesktop ? "desktop" : "mobile"}`;
+  const requests = inflightChatListRequestsRef.current;
+  let request = requests.get(key);
+  if (!request) {
+    request = fetchChatPage(context, cursor, mode).catch(error => {
+      setErrorText(error instanceof Error ? error.message : t("Ошибка инициализации профиля"));
+      throw error;
+    }).finally(() => requests.delete(key));
+    requests.set(key, request);
+  }
+  if (requireSuccess) await request;
+  else await request.catch(() => {});
+}
+
+async function fetchChatPage({ loadingMoreChatsRef, setLoadingMoreChats, chatsRef, setLoadingChats, isDesktop, setReadReceiptMarker, setChats, setUnreadByLink, setHasMoreChats, setChatsCursor, prewarmSharedKeysForChatPreviews, selectedLink, setStoryReplyTarget, setChatListResolvedOnce }: LoadChatPageActionContext, cursor: string | null, mode: "replace" | "append") {
   if (mode === "append") {
     if (loadingMoreChatsRef.current) return;
     loadingMoreChatsRef.current = true;
@@ -319,18 +385,6 @@ export async function loadChatPageAction({ loadingMoreChatsRef, setLoadingMoreCh
     const shouldShowLoading = chatsRef.current.length === 0;
     setLoadingChats(shouldShowLoading);
   }
-  const requestKey = `${mode}:${cursor ?? "root"}:${isDesktop ? "desktop" : "mobile"}`;
-  if (inflightChatListRequestKeyRef.current === requestKey) {
-    if (mode === "append") {
-      loadingMoreChatsRef.current = false;
-      setLoadingMoreChats(false);
-    } else {
-      setLoadingChats(false);
-    }
-    return;
-  }
-  inflightChatListRequestKeyRef.current = requestKey;
-
   try {
     const replaceLimit = isDesktop ? 28 : 18;
     const query = new URLSearchParams({
@@ -352,7 +406,7 @@ export async function loadChatPageAction({ loadingMoreChatsRef, setLoadingMoreCh
         .map((chat) => [chat.link, Math.min(99, chat.unreadCount ?? 0)]),
     ) as Record<string, number>;
     incoming.forEach((chat) => {
-      if ((chat.chatType === "direct" || !chat.chatType) && chat.peerReadAt) {
+      if ((chat.chatType === "direct" || !chat.chatType) && chat.peerReadAt !== undefined) {
         setReadReceiptMarker(chat.link, chat.peerReadAt);
       }
     });
@@ -387,13 +441,8 @@ export async function loadChatPageAction({ loadingMoreChatsRef, setLoadingMoreCh
     if (mode === "replace" && selectedLink && !incoming.some((chat) => chat.link === selectedLink)) {
       setStoryReplyTarget(null);
     }
-  } catch (error) {
-    setErrorText(error instanceof Error ? error.message : t("Ошибка инициализации профиля"));
   } finally {
     setChatListResolvedOnce(true);
-    if (inflightChatListRequestKeyRef.current === requestKey) {
-      inflightChatListRequestKeyRef.current = null;
-    }
     if (mode === "append") {
       loadingMoreChatsRef.current = false;
       setLoadingMoreChats(false);
@@ -611,45 +660,20 @@ export function subscribeProfileChanges({ setSelfProfile, setChats, setUnreadByL
 
 
 export function restoreThemeWallpaperPreviews(): () => void {
-  const onVisibilityChange = () => {
-    if (document.visibilityState === "hidden") {
-      clearChatMemoryCaches();
-    }
+  // Hidden tabs and BFCache navigation retain their bounded media/history caches.
+  // Logout and account changes still clear them through the identity lifecycle.
+  const onPageHide = (event: PageTransitionEvent) => {
+    if (!event.persisted) clearChatMemoryCaches();
   };
-
-  const onPageHide = () => {
-    clearChatMemoryCaches();
-  };
-
-  const memoryGuardTimer = window.setInterval(() => {
-    const perf = performance as Performance & {
-      memory?: {
-        usedJSHeapSize: number;
-        jsHeapSizeLimit: number;
-      };
-    };
-    const mem = perf.memory;
-    if (!mem || !mem.jsHeapSizeLimit) return;
-    const pressure = mem.usedJSHeapSize / mem.jsHeapSizeLimit;
-    if (pressure >= 0.72) {
-      clearChatMemoryCaches();
-    }
-  }, 30000);
-
-  document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("pagehide", onPageHide);
-  return () => {
-    clearInterval(memoryGuardTimer);
-    document.removeEventListener("visibilitychange", onVisibilityChange);
-    window.removeEventListener("pagehide", onPageHide);
-  };
+  return () => window.removeEventListener("pagehide", onPageHide);
 }
 
 export interface DecryptChatListPreviewsContext {
   privateKey: CryptoKey | null;
   chats: ChatSummary[];
   decryptedPreviewFingerprintRef: React.RefObject<Record<string, string>>;
-  decryptMessageWithRecovery: (params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; }) => Promise<string>;
+  decryptMessageWithRecovery: (params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext; }) => Promise<string>;
   cryptoDiagnosticRef: React.RefObject<CryptoDiagnosticLogger>;
   setChats: React.Dispatch<React.SetStateAction<ChatSummary[]>>;
 }
@@ -696,11 +720,13 @@ export function decryptChatListPreviews({ privateKey, chats, decryptedPreviewFin
                   cipherText: payload.cipherText,
                   iv: payload.iv,
                   encryptedKey: payload.encryptedKey,
+                  expected: directV3Context(getActiveE2EUserId() ?? "", chat.peerId, chat.link, chat.lastMessageSenderId ?? (chat.lastMessageMine ? getActiveE2EUserId() ?? "" : chat.peerId), undefined, undefined, "preview"),
                 }),
               fallbackText: "Сообщение",
               chatLink: chat.link,
               logger: cryptoDiagnosticRef.current,
             }),
+          directV3Context(getActiveE2EUserId() ?? "", chat.peerId, chat.link, chat.lastMessageSenderId ?? (chat.lastMessageMine ? getActiveE2EUserId() ?? "" : chat.peerId), undefined, undefined, "preview"),
         );
         return {
           link: chat.link,

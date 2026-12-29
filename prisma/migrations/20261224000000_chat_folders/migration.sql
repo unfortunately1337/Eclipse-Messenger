@@ -1,0 +1,5 @@
+CREATE TABLE "ChatFolderSettings" (
+  "userId" TEXT PRIMARY KEY REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "folders" JSONB NOT NULL,
+  "version" INTEGER NOT NULL DEFAULT 1
+);

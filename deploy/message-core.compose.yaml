@@ -1,0 +1,35 @@
+# Merge after compose.yaml and compose.app.yaml. Internal service: no Caddy route.
+# MESSAGE_CORE_DATABASE_URL must point to the same database as the application,
+# using a PostgreSQL URL without Prisma-only parameters (e.g. ?schema=public).
+services:
+  app:
+    environment:
+      MESSAGE_CORE_URL: http://message-core:3012
+      MESSAGE_CORE_AUTH_KEY: ${MESSAGE_CORE_AUTH_KEY:?Generate a dedicated 32-byte hex secret}
+    depends_on:
+      message-core:
+        condition: service_healthy
+  message-core:
+    image: eclipse-message-core:latest
+    build:
+      context: ./app/services/message-core
+    restart: unless-stopped
+    environment:
+      REDIS_URL: ${REDIS_URL:?Redis is required}
+      MESSAGE_CORE_DATABASE_URL: ${MESSAGE_CORE_DATABASE_URL:?Configure an internal PostgreSQL connection}
+      MESSAGE_CORE_AUTH_KEY: ${MESSAGE_CORE_AUTH_KEY:?Generate a dedicated 32-byte hex secret}
+      RUST_LOG: warn
+    expose: ["3012"]
+    healthcheck:
+      test: ["CMD", "eclipse-message-core", "--healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+    init: true
+    stop_grace_period: 15s
+    mem_limit: 192m
+    cpus: 1
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    cap_drop: ["ALL"]

@@ -30,7 +30,6 @@ export function useStoryDraftState() {
   const viewedStoryIdsRef = useRef<Set<string>>(new Set());
   const storyFeedLoadPromiseRef = useRef<Promise<void> | null>(null);
   const storyFeedLoadIsForceRef = useRef(false);
-  const skipNextInitialChatReloadRef = useRef(false);
   const skipNextInitialStoriesReloadRef = useRef(false);
   return {
     publishedStoryFeed,
@@ -76,7 +75,6 @@ export function useStoryDraftState() {
     viewedStoryIdsRef,
     storyFeedLoadPromiseRef,
     storyFeedLoadIsForceRef,
-    skipNextInitialChatReloadRef,
     skipNextInitialStoriesReloadRef
   };
 }

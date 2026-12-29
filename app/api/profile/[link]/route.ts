@@ -4,8 +4,9 @@ import { prisma } from "@/lib/server/prisma";
 import { redis } from "@/lib/server/redis";
 import { getSessionFromRequest } from "@/lib/server/session";
 import { normalizeLink } from "@/lib/server/validation";
-import { canViewerSeeLastSeen, canViewerSeePresence, getPrivacyDisplayName, getPrivacySettings, shouldHideUsername } from "@/lib/server/privacy-settings";
+import { canViewerSeeLastSeen, canViewerSeePresence, getPrivacyDisplayName, getPrivacySettings, getPublishedMoonBalance, shouldHideUsername } from "@/lib/server/privacy-settings";
 import { getMediaUploadedAt } from "@/lib/server/media-meta";
+import { findDirectConversation } from "@/lib/server/chat";
 
 type Params = {
   params: Promise<{ link: string }>;
@@ -169,12 +170,33 @@ export async function GET(req: NextRequest, { params }: Params) {
     }
 
     const privacySettings = await getPrivacySettings(profile.id);
+    if (viewerUserId !== profile.id && !privacySettings.allowProfileLink) {
+      // Turning off profile links does not remove access in an established direct chat.
+      const existingChat = viewerUserId ? await findDirectConversation(viewerUserId, profile.id) : null;
+      if (!existingChat) throw new HttpError(404, "Профиль не найден");
+    }
     const canSeePresence = canViewerSeePresence(viewerUserId, profile.id, privacySettings);
     const canSeeLastSeen = canViewerSeeLastSeen(viewerUserId, profile.id, privacySettings);
     const avatarUploadedAt = viewerUserId === profile.id ? await getMediaUploadedAt(profile.avatarUrl) : null;
     const isUsernameHidden = shouldHideUsername(viewerUserId, profile.id, privacySettings);
+    // Never use the discovery cache as a source of balances or wallet data.
+    const publicMoonBalance = req.nextUrl.searchParams.get("includeMoonBalance") === "1"
+      ? await getPublishedMoonBalance(viewerUserId, profile.id, privacySettings, normalized)
+      : null;
     const res = jsonOk({
-      ...profile,
+      id: profile.id,
+      link: profile.link,
+      isBot: profile.isBot,
+      description: profile.description,
+      avatarUrl: profile.avatarUrl,
+      backgroundUrl: profile.backgroundUrl,
+      musicUrl: profile.musicUrl,
+      musicTitle: profile.musicTitle,
+      musicAuthor: profile.musicAuthor,
+      musicCoverUrl: profile.musicCoverUrl,
+      createdAt: profile.createdAt,
+      updatedAt: profile.updatedAt,
+      ...(publicMoonBalance !== null ? { publicMoonBalance } : {}),
       secondaryLinks: isUsernameHidden ? [] : profile.secondaryLinks,
       avatarUploadedAt: avatarUploadedAt ? avatarUploadedAt.toISOString() : null,
       displayName: getPrivacyDisplayName(viewerUserId, profile.id, profile.displayName, privacySettings),

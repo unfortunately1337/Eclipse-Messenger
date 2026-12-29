@@ -437,6 +437,31 @@ export interface HandleApplyPeerWallpaperActionContext {
   t: (source: string, values?: TranslationValues | undefined) => string;
 }
 
+export async function handleRemoveWallpaperAction({ link, previousWallpaper, setActiveConversation, setChats, setUploadingWallpaper, t }: Pick<HandleWallpaperUploadActionContext, "setActiveConversation" | "setChats" | "setUploadingWallpaper" | "t"> & {
+  link: string;
+  previousWallpaper: { wallpaperUrl: string | null; wallpaperPosY: number | null };
+}): Promise<void> {
+  const isTarget = (conversation: ConversationResponse) => conversation.peer?.link === link || conversation.peer?.secondaryLinks?.includes(link);
+  const apply = (wallpaper: typeof previousWallpaper) => {
+    setActiveConversation(prev => prev && isTarget(prev) ? { ...prev, ...wallpaper } : prev);
+    setChats(prev => prev.map(chat => chat.link === link ? { ...chat, ...wallpaper } : chat));
+  };
+  setUploadingWallpaper(true);
+  apply({ wallpaperUrl: null, wallpaperPosY: null });
+  try {
+    await apiRequest(`/api/chats/${encodeURIComponent(link)}/wallpaper`, {
+      method: "POST",
+      body: JSON.stringify({ wallpaperUrl: null, wallpaperPosY: null, notifyPeer: false }),
+    });
+    showAppToast({ type: "success", title: t("Обои убраны") });
+  } catch (error) {
+    apply(previousWallpaper);
+    showAppToast({ type: "error", title: error instanceof Error ? error.message : t("Не удалось убрать обои") });
+  } finally {
+    setUploadingWallpaper(false);
+  }
+}
+
 export async function handleApplyPeerWallpaperAction({ activeChat, profileData, setActiveConversation, setChats, setApplyingWallpaper, t }: HandleApplyPeerWallpaperActionContext, url: string, posY?: number): Promise<void> {
   const currentLink = activeChat?.link || profileData?.link;
   if (!currentLink) return;

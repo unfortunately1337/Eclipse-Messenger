@@ -21,10 +21,10 @@ export function BotInlineKeyboard({ markup, link, messageId }: { markup: BotRepl
     finally { setBusy(false); }
   }
   return <SmoothContentUpdate revision={JSON.stringify(markup.inline_keyboard)}><BotInlineActions keyboard>
-    {markup.inline_keyboard.map((row, index) => <div className="flex min-w-0 gap-1.5" key={index}>
+    {markup.inline_keyboard.map((row, index) => <div className="grid min-w-0 gap-1.5" style={{ gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))` }} key={index}>
       {row.map((button, column) => button.url
-        ? <a key={column} href={button.url} target="_blank" rel="noopener noreferrer" className={`${BOT_INLINE_ACTION_CLASS_NAME} flex-1`}>{button.text}</a>
-        : <button key={column} type="button" disabled={busy} className={`${BOT_INLINE_ACTION_CLASS_NAME} flex-1 disabled:opacity-50`} onClick={() => void click(button.callback_data!)}>{button.text}</button>)}
+        ? <a key={column} href={button.url} target="_blank" rel="noopener noreferrer" className={BOT_INLINE_ACTION_CLASS_NAME} title={button.text}><span className="line-clamp-2">{button.text}</span></a>
+        : <button key={column} type="button" disabled={busy} className={BOT_INLINE_ACTION_CLASS_NAME} title={button.text} onClick={() => void click(button.callback_data!)}><span className="line-clamp-2">{button.text}</span></button>)}
     </div>)}
   </BotInlineActions></SmoothContentUpdate>;
 }

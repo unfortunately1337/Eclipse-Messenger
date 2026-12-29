@@ -9,15 +9,25 @@ import {
 } from "@/lib/client/e2e";
 import { resolveE2EIdentity } from "@/lib/client/e2e-identity";
 import { ensureE2EOwnerScope } from "@/lib/client/e2e-server-sync";
+import { exportV3Trust, importV3Trust, v3TrustSnapshotSchema } from "./e2ee-v3-store";
+import { exportPeerTrust, importPeerTrust } from "./peer-key-trust";
 
 const base64 = (bytes: Uint8Array) => btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
 const bytes = (value: string) => Uint8Array.from(atob(value), char => char.charCodeAt(0));
 const secretSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const keySchema = z.object({ publicKeyBase64: z.string().min(20).max(20000), privateKeyBase64: z.string().min(20).max(20000) });
+const candidateSchema = z.object({ publicKey: z.string().min(20).max(20000), fingerprint: z.string().regex(/^[0-9a-f]{64}$/) });
+const trustSchema = z.object({
+  version: z.literal(1), ownerId: z.string().min(1).max(200), recoveryRequired: z.boolean().optional(),
+  peers: z.array(candidateSchema.extend({ id: z.string().max(500), ownerId: z.string().max(200), peerId: z.string().min(1).max(200), firstSeenAt: z.number().finite(), verifiedAt: z.number().finite().nullable(), pending: candidateSchema.nullable(), previousKeys: z.array(candidateSchema).max(64).optional() })).max(2000),
+  aliases: z.array(z.object({ link: z.string().max(200), peerId: z.string().min(1).max(200) })).max(4000),
+});
 const bundleSchema = z.object({
   version: z.literal(1), userId: z.string().min(1).max(200), activePublicKey: z.string().min(20).max(20000),
   keys: z.array(keySchema).min(1).max(64),
   passwordMaster: z.string().optional(), backupSecret: z.string().optional(),
+  trust: trustSchema.optional(),
+  v3Trust: v3TrustSnapshotSchema.optional(),
 });
 
 export function createQrKeySecret() {
@@ -38,6 +48,8 @@ export async function encryptQrKeyTransfer(token: string, secret: string): Promi
     version: 1, userId, activePublicKey: identity.publicKeyBase64,
     keys: loadStoredE2EKeyPairs(), passwordMaster: loadPasswordMasterKey() ?? undefined,
     backupSecret: loadBackupSecret() ?? undefined,
+    trust: await exportPeerTrust(userId),
+    v3Trust: await exportV3Trust(userId),
   });
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipherText = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(`eclipse:qr-keys:v1:${token}`) }, await importTransferKey(secret), new TextEncoder().encode(JSON.stringify(payload)));
@@ -60,6 +72,9 @@ export async function restoreQrKeyTransfer(token: string, secret: string, transf
   }
   if (generation !== getE2EScopeGeneration()) throw new Error("Account changed during QR key transfer");
   setActiveE2EUserId(userId);
+  // The QR fragment authenticates this directory. Conflicts never overwrite local pins.
+  if (payload.trust) await importPeerTrust(userId, payload.trust);
+  if (payload.v3Trust) await importV3Trust(userId, payload.v3Trust);
   for (const pair of payload.keys) storeE2EKeyPairToKeyring({ ...pair, makeActive: false });
   if (payload.passwordMaster) storePasswordMasterKey(payload.passwordMaster);
   if (payload.backupSecret) storeBackupSecret(payload.backupSecret);

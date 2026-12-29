@@ -37,3 +37,4 @@ export function MemberActionMenu({ menu, onClose }: { menu: Menu; onClose: () =>
   </motion.div>
  </>;
 }
+

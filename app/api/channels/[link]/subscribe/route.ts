@@ -1,3 +1,4 @@
+import { notifyCommunityMembership } from "@/lib/server/community-realtime";
 import { NextRequest } from "next/server";
 import { randomUUID } from "crypto";
 import { requireUserFromRequest } from "@/lib/server/auth";
@@ -45,11 +46,10 @@ export async function POST(req: NextRequest, { params }: Params) {
     `;
 
     const countRows = await prisma.$queryRaw<Array<{ value: bigint | number }>>`
-      SELECT COUNT(*)::bigint AS value
-      FROM "ChannelSubscriber"
-      WHERE "channelId" = ${channel.id}
+      SELECT (SELECT COUNT(*) FROM "ChannelSubscriber" WHERE "channelId" = ${channel.id}) + "subscriberCountOffset" AS value FROM "Channel" WHERE "id" = ${channel.id}
     `;
 
+    await notifyCommunityMembership("channel",channel.id,link).catch(()=>{});
     const res = jsonOk({
       subscribed: true,
       subscribersCount: String(Number(countRows[0]?.value ?? 0)),
@@ -92,11 +92,10 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     await revokeChannelSharedKeysForMember(channel.id, user.id);
 
     const countRows = await prisma.$queryRaw<Array<{ value: bigint | number }>>`
-      SELECT COUNT(*)::bigint AS value
-      FROM "ChannelSubscriber"
-      WHERE "channelId" = ${channel.id}
+      SELECT (SELECT COUNT(*) FROM "ChannelSubscriber" WHERE "channelId" = ${channel.id}) + "subscriberCountOffset" AS value FROM "Channel" WHERE "id" = ${channel.id}
     `;
 
+    await notifyCommunityMembership("channel",channel.id,link,[user.id]).catch(()=>{});
     const res = jsonOk({
       subscribed: false,
       subscribersCount: String(Number(countRows[0]?.value ?? 0)),

@@ -7,10 +7,68 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model MoonOperation {
+  id        BigInt   @id @default(autoincrement())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount    Int
+  reason    String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, id])
+}
+
+// A gift belongs to the recipient independently of its direct chat receipt.
+model MoonGiftIssue {
+  kind     String @id
+  issued   Int
+  upgraded Int    @default(0)
+}
+
+model MoonGift {
+  id          String   @id @default(uuid()) @db.Uuid
+  senderId    String?
+  sender      User?    @relation("GiftSender", fields: [senderId], references: [id], onDelete: SetNull)
+  recipientId String
+  recipient   User     @relation("GiftRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  requestId   String   @db.Uuid
+  kind        String
+  price       Int
+  greeting    String?
+  hideSender  Boolean  @default(true)
+  selfPurchase Boolean @default(false)
+  displayed   Boolean  @default(false)
+  pinned      Boolean  @default(false)
+  exchangedMoons Int?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  serialNumber    Int?
+  upgradedVariant String?
+  upgradedAt      DateTime? @db.Timestamptz(3)
+  upgradedNumber  Int?
+
+  @@unique([kind, serialNumber])
+  @@unique([kind, upgradedNumber])
+  @@unique([senderId, requestId])
+  @@index([recipientId, createdAt, id])
+  @@index([recipientId, displayed, createdAt, id])
+}
+
+model ChatFolderSettings {
+  userId  String @id
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folders Json
+  version Int    @default(1)
+}
+
 model User {
+  chatFolderSettings ChatFolderSettings?
+  mediaPlayed MediaPlayback[] @relation("MediaViewer")
+  mediaSent MediaPlayback[] @relation("MediaSender")
   id           String   @id @default(cuid())
   musskId      String?  @unique
   email        String?  @unique
+  emailChangedAt DateTime?
   verified     Boolean  @default(false)
   link         String   @unique
   link2        String?  @unique
@@ -38,6 +96,10 @@ model User {
   isSystemAccount Boolean @default(false)
   presenceVisibility String @default("all")
   avatarUrl    String?
+  moonBalance  Int      @default(0)
+  moonOperations MoonOperation[]
+  sentGifts     MoonGift[] @relation("GiftSender")
+  receivedGifts MoonGift[] @relation("GiftRecipient")
   backgroundUrl String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -61,6 +123,7 @@ model User {
   storyViews  StoryView[]
   storyLikes  StoryLike[]
   e2eKeys     UserE2EKey[]
+  signingCertificates E2EESigningCertificate[]
   groupE2EKeysCreated GroupE2EKey[]
   groupE2EKeyMembers GroupE2EKeyMember[]
   channelE2EKeysCreated ChannelE2EKey[]
@@ -73,6 +136,31 @@ model User {
   packImportJobs PackImportJob[]
   packImporterState PackImporterState?
   telegramImportTickets TelegramImportTicket[]
+  welcomeGiftClaims WelcomeGiftClaim[]
+}
+
+model WelcomeGiftClaim {
+  userId        String   @id
+  campaign      String
+  moonsCredited Int
+  giftIds       String[] @default([])
+  claimedAt     DateTime @default(now()) @db.Timestamptz(3)
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, campaign])
+}
+
+model E2EESigningCertificate {
+  userId String
+  rsaFingerprint String
+  signingFingerprint String
+  rsaPublicKey String
+  signingPublicKey String
+  signature String
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, rsaFingerprint, signingFingerprint])
 }
 
 model ImportedPack {
@@ -311,6 +399,7 @@ model ConversationParticipant {
 }
 
 model Message {
+  pollRules Json?
   id                      String       @id @default(cuid())
   conversationId          String
   senderId                String
@@ -336,6 +425,18 @@ model Message {
   @@index([conversationId, createdAt])
   @@index([conversationId, pinnedAt])
   @@index([senderId])
+}
+
+model MediaPlayback {
+  viewer User @relation("MediaViewer", fields: [viewerId], references: [id], onDelete: Cascade)
+  sender User @relation("MediaSender", fields: [senderId], references: [id], onDelete: Cascade)
+  messageId String
+  viewerId String
+  senderId String
+  playedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([messageId, viewerId])
+  @@index([senderId, messageId])
 }
 
 model HiddenChatMessage {
@@ -439,6 +540,7 @@ model GroupMember {
 }
 
 model GroupMessage {
+  pollRules Json?
   id        String   @id @default(cuid())
   groupId   String
   senderId  String
@@ -494,6 +596,7 @@ model GroupE2EKeyMember {
 }
 
 model Channel {
+  subscriberCountOffset Int @default(0)
   isVerified Boolean @default(false)
   id         String              @id @default(cuid())
   ownerId    String
@@ -565,6 +668,7 @@ model ChannelSubscriber {
 }
 
 model ChannelPost {
+  pollRules Json?
   id         String            @id @default(cuid())
   channelId  String
   authorId   String

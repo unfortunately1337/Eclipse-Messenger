@@ -5,7 +5,7 @@ import { InlineEmoji } from "./InlineEmoji";
 
 const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
 const emojiPattern = /[\p{Emoji_Presentation}\p{Extended_Pictographic}]|\u20E3/u;
-export function renderEmojiText(text: string, options?: {size?:number;className?:string}): React.ReactNode[] {
+export function renderEmojiText(text: string, options?: {size?:number;className?:string;messageId?:string}): React.ReactNode[] {
   // Most messages contain no emoji. Avoid walking every grapheme in ordinary text.
   if (!text.includes("\uE000") && !emojiPattern.test(text)) return [text];
   const result: React.ReactNode[]=[];

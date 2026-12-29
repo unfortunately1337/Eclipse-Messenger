@@ -2,14 +2,13 @@
 import { reconcileAccountSummaries } from "@/lib/client/account-summaries";
 
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
-import { type GroupModalData, type ChannelModalData, type ChatSearchUser, type ChatSearchGroup, type ChatSearchChannel, type ChatSearchSaved, type ChatSearchEclipse, type ConversationResponse, type ChatSummary, type DecryptedMessage, type ProfilePreview } from "../types";
+import type { ConversationResponse, ChatSummary, DecryptedMessage, ProfilePreview } from "../types";
 import { ACTIVE_SECRET_CHAT_NOTICE, hasActiveSecretChatWithPeer } from "@/lib/secret-chat-state";
-import { bindSecretDeviceKey, createSecretDeviceKey } from "@/lib/client/secret-device-keys";
-import { apiRequest } from "@/lib/client/http";
+import { bindSecretDeviceKey, createSecretDeviceKey, requireSecretV2 } from "@/lib/client/secret-device-keys";
+import { apiRequest, beginAccountHandoff } from "@/lib/client/http";
 import { showAppToast, appToast as toast } from "@/lib/client/app-toast";
-import { setActiveE2EUserId } from "@/lib/client/e2e";
 import { deduplicateChatSummaries } from "../chat-realtime-chatlist";
-import { clearChatMemoryCaches } from "./chat-cache";
+import { clearChatMemoryCaches, getActiveCookieUserId } from "./chat-cache";
 import { PERSISTENT_LAST_SELF_PROFILE_KEY } from "./config";
 
 export interface SavePublicLinkChangeActionContext {
@@ -103,64 +102,56 @@ export interface HandleSwitchAccountActionContext {
   switchingAccountId: string | null;
   setSwitchingAccountId: React.Dispatch<React.SetStateAction<string | null>>;
   connectedAccounts: { id: string; displayName: string; link: string; avatarUrl: string | null; isActive: boolean; unreadCount?: number | undefined; }[];
-  contactsForAddCacheRef: React.RefObject<{ savedAt: number; contacts: { id: string; link: string; alias: string; avatarUrl?: string | null | undefined; displayName?: string | undefined; }[]; } | null>;
-  groupModalCacheRef: React.RefObject<Map<string, { savedAt: number; data: GroupModalData; }>>;
-  channelModalCacheRef: React.RefObject<Map<string, { savedAt: number; data: ChannelModalData; }>>;
-  sharedKeyServerCacheRef: React.RefObject<Map<string, { expiresAt: number; value: { version: number; keyBase64: string; createdAt: number; } | null; }>>;
-  setChatSearchOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setChatSearchQuery: React.Dispatch<React.SetStateAction<string>>;
-  setChatSearchUsers: React.Dispatch<React.SetStateAction<ChatSearchUser[]>>;
-  setChatSearchGroups: React.Dispatch<React.SetStateAction<ChatSearchGroup[]>>;
-  setChatSearchChannels: React.Dispatch<React.SetStateAction<ChatSearchChannel[]>>;
-  setChatSearchSaved: React.Dispatch<React.SetStateAction<ChatSearchSaved[]>>;
-  setChatSearchEclipse: React.Dispatch<React.SetStateAction<ChatSearchEclipse[]>>;
-  setContactsForAdd: React.Dispatch<React.SetStateAction<{ id: string; link: string; alias: string; avatarUrl?: string | null | undefined; displayName?: string | undefined; }[]>>;
+  accountSwitchPending: React.RefObject<boolean>;
   t: (source: string, values?: TranslationValues | undefined) => string;
 }
 
-export async function handleSwitchAccountAction({ switchingAccountId, setSwitchingAccountId, connectedAccounts, contactsForAddCacheRef, groupModalCacheRef, channelModalCacheRef, sharedKeyServerCacheRef, setChatSearchOpen, setChatSearchQuery, setChatSearchUsers, setChatSearchGroups, setChatSearchChannels, setChatSearchSaved, setChatSearchEclipse, setContactsForAdd, t }: HandleSwitchAccountActionContext, targetUserId: string): Promise<void> {
-  if (switchingAccountId) return;
+export async function handleSwitchAccountAction({
+  accountSwitchPending, switchingAccountId, setSwitchingAccountId, connectedAccounts, t,
+}: HandleSwitchAccountActionContext, targetUserId: string): Promise<void> {
+  if (accountSwitchPending.current || switchingAccountId || !targetUserId) return;
+  accountSwitchPending.current = true;
   setSwitchingAccountId(targetUserId);
   try {
-    await apiRequest("/api/auth/accounts/switch", {
+    const result = await apiRequest<{ activeUserId: string }>("/api/auth/accounts/switch", {
       method: "POST",
       body: JSON.stringify({ targetUserId }),
+      timeoutMs: 12000,
+      priority: "high",
     });
-    clearChatMemoryCaches();
-    try {
-      window.sessionStorage.clear();
-      window.localStorage.setItem(PERSISTENT_LAST_SELF_PROFILE_KEY, targetUserId);
-      window.localStorage.setItem("eclipse:active-user-id", targetUserId);
-      document.cookie = `eclipse.active_user_id=${encodeURIComponent(targetUserId)}; path=/; max-age=2592000; SameSite=Lax`;
-      const updatedCache = connectedAccounts
-        .map((a) => ({ ...a, isActive: a.id === targetUserId }))
-        .sort((a, b) => (a.isActive ? -1 : b.isActive ? 1 : 0));
-      window.localStorage.setItem("eclipse:connected-accounts", JSON.stringify(updatedCache));
-    } catch {
-      // Ignore
-    }
-    setActiveE2EUserId(targetUserId);
-    contactsForAddCacheRef.current = null;
-    groupModalCacheRef.current.clear();
-    channelModalCacheRef.current.clear();
-    sharedKeyServerCacheRef.current.clear();
-    setChatSearchOpen(false);
-    setChatSearchQuery("");
-    setChatSearchUsers([]);
-    setChatSearchGroups([]);
-    setChatSearchChannels([]);
-    setChatSearchSaved([]);
-    setChatSearchEclipse([]);
-    setContactsForAdd([]);
-
-    window.location.assign("/app");
+    if (result.activeUserId !== targetUserId) throw new Error(t("Не удалось переключить аккаунт"));
   } catch (err) {
-    setSwitchingAccountId(null);
-    showAppToast({
-      title: t("Ошибка"),
-      description: err instanceof Error ? err.message : t("Не удалось переключить аккаунт"),
-      type: "error",
-    });
+    // Headers may have committed the session before a network interruption.
+    if (getActiveCookieUserId() !== targetUserId) {
+      accountSwitchPending.current = false;
+      setSwitchingAccountId(null);
+      showAppToast({
+        title: t("Ошибка"),
+        description: err instanceof Error ? err.message : t("Не удалось переключить аккаунт"),
+        type: "error",
+      });
+      return;
+    }
+  }
+
+  // The server sets both cookies. A second tab may have switched again.
+  const activeId = getActiveCookieUserId() || targetUserId;
+  beginAccountHandoff();
+  try {
+    try { window.sessionStorage.clear(); } catch { /* Storage can be blocked. */ }
+    try {
+      window.localStorage.setItem("eclipse:active-user-id", activeId);
+      window.localStorage.setItem(PERSISTENT_LAST_SELF_PROFILE_KEY, activeId);
+      const updatedCache = connectedAccounts
+        .map(a => ({ ...a, isActive: a.id === activeId }))
+        .sort((a, b) => Number(b.isActive) - Number(a.isActive));
+      window.localStorage.setItem("eclipse:connected-accounts", JSON.stringify(updatedCache));
+    } catch { /* The new document also reads the server cookie. */ }
+    clearChatMemoryCaches();
+  } finally {
+    // The new document initializes its own keys and UI. Never rebind the old
+    // conversation to the next user while navigation is in progress.
+    window.location.replace("/app");
   }
 }
 
@@ -184,6 +175,7 @@ export async function acceptSecretChatAction({ activeConversation, setAcceptingS
   setAcceptingSecretChat(true);
   try {
     const secretInfo = activeConversation.secretCrypto;
+    requireSecretV2(secretInfo);
     const deviceKey = secretInfo?.version === 2 ? await createSecretDeviceKey(selfId ?? "") : undefined;
     if (deviceKey) {
       await bindSecretDeviceKey(selfId ?? "", secretChatId, { version: 2, ownKeyId: deviceKey.deviceKeyId, ownPublicKey: deviceKey.devicePublicKey }, activeConversation.peer?.publicKey ?? null);

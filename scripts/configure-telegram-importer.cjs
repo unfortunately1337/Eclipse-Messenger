@@ -1,4 +1,4 @@
-/* Run after deploying the receiver: node scripts/configure-telegram-importer.cjs https://eclpse.ru */
+/* Run after deploying the receiver: node scripts/configure-telegram-importer.cjs https://eclip.su */
 const path = require("node:path");
 require("dotenv").config({ path: path.resolve(__dirname, "../.env"), quiet: true });
 require("dotenv").config({ path: path.resolve(__dirname, "../.env.local"), override: true, quiet: true });

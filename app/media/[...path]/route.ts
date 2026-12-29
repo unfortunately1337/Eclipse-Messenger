@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireMediaAccess } from "@/lib/server/media-access";
-import { getMediaObjectStream, MediaRangeNotSatisfiableError } from "@/lib/server/media-storage";
+import { getMediaObjectInfo, getMediaObjectStream, MediaRangeNotSatisfiableError } from "@/lib/server/media-storage";
+import { matchesMediaEtag } from "@/lib/server/http-etag";
 import { getMediaStorageConfig } from "@/lib/server/media-config";
 import { getMediaUploadedAt } from "@/lib/server/media-meta";
 import { getSessionFromRequest } from "@/lib/server/session";
@@ -23,7 +24,9 @@ function mediaHeaders(headers: Headers, contentType: string, objectKey: string) 
   headers.set("Cross-Origin-Resource-Policy", "same-origin");
   headers.set("Vary", "Cookie");
   headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-  if (!/^(image|video|audio)\//i.test(contentType)) {
+  const normalizedType = contentType.split(";", 1)[0]?.trim() || "";
+  const isSafeInline = !/^image\/svg\+xml$/i.test(normalizedType) && /^(image|video|audio)\//i.test(normalizedType);
+  if (!isSafeInline) {
     const filename = objectKey.split("/").pop()?.replace(/["\r\n]/g, "") || "download";
     headers.set("Content-Disposition", `attachment; filename="${filename}"`);
   } else {
@@ -45,6 +48,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
       bucket = getMediaStorageConfig().bucket;
     } catch {}
 
+    const ifNoneMatch = req.headers.get("if-none-match");
+    if (ifNoneMatch) {
+      const info = await getMediaObjectInfo(bucket, objectKey);
+      if (matchesMediaEtag(ifNoneMatch, info.etag)) {
+        const headers = new Headers({ ETag: info.etag!, "Cache-Control": "private, no-store" });
+        mediaHeaders(headers, info.contentType, objectKey);
+        return new Response(null, { status: 304, headers });
+      }
+    }
     const rangeHeader = req.headers.get("range");
     const { body, contentType, contentLength, etag, contentRange, acceptRanges, statusCode } =
       await getMediaObjectStream(bucket, objectKey, rangeHeader);
@@ -52,14 +64,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
     const headers = new Headers();
     headers.set("Content-Type", contentType);
     headers.set("Accept-Ranges", acceptRanges);
-    if (contentLength) headers.set("Content-Length", String(contentLength));
+    if (contentLength !== undefined) headers.set("Content-Length", String(contentLength));
     if (contentRange) headers.set("Content-Range", contentRange);
     if (etag) headers.set("ETag", etag);
     headers.set("Cache-Control", "private, no-store");
     mediaHeaders(headers, contentType, objectKey);
 
-    const ifNoneMatch = req.headers.get("if-none-match");
-    if (ifNoneMatch && etag && (ifNoneMatch === etag || ifNoneMatch === `"${etag}"` || ifNoneMatch === `W/"${etag}"` || ifNoneMatch.includes(etag))) {
+    if (matchesMediaEtag(ifNoneMatch, etag)) {
+      await body.cancel().catch(() => {});
       return new Response(null, { status: 304, headers });
     }
 
@@ -98,17 +110,17 @@ export async function HEAD(req: NextRequest, { params }: { params: Promise<{ pat
     } catch {}
 
     const { contentType, contentLength, etag, acceptRanges, statusCode } =
-      await getMediaObjectStream(bucket, objectKey);
+      await getMediaObjectInfo(bucket, objectKey);
 
     const headers = new Headers();
     headers.set("Content-Type", contentType);
     headers.set("Accept-Ranges", acceptRanges);
-    if (contentLength) headers.set("Content-Length", String(contentLength));
+    if (contentLength !== undefined) headers.set("Content-Length", String(contentLength));
     if (etag) headers.set("ETag", etag);
     headers.set("Cache-Control", "private, no-store");
     mediaHeaders(headers, contentType, objectKey);
     const ifNoneMatch = req.headers.get("if-none-match");
-    if (ifNoneMatch && etag && (ifNoneMatch === etag || ifNoneMatch === `"${etag}"` || ifNoneMatch === `W/"${etag}"` || ifNoneMatch.includes(etag))) {
+    if (matchesMediaEtag(ifNoneMatch, etag)) {
       return new Response(null, { status: 304, headers });
     }
 

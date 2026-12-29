@@ -12,7 +12,7 @@ export function p2pEncoding(quality: P2PQuality, screen: boolean, simultaneous =
     low: { maxBitrate: 800_000, maxFramerate: 12, scaleResolutionDownBy: 1.5 },
   }[quality];
   const profile = {
-    high: { maxBitrate: 2_500_000, maxFramerate: 30, scaleResolutionDownBy: 1 },
+    high: { maxBitrate: 4_500_000, maxFramerate: 30, scaleResolutionDownBy: 1 },
     medium: { maxBitrate: 1_200_000, maxFramerate: 24, scaleResolutionDownBy: 1.5 },
     low: { maxBitrate: 350_000, maxFramerate: 18, scaleResolutionDownBy: 2.5 },
   }[quality];

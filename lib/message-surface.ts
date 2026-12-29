@@ -5,6 +5,7 @@ export function getMessageTailColor(surface?: CSSProperties): string {
   if (!surface) return "#ffffff";
   if (surface.backgroundColor) return String(surface.backgroundColor);
   const background = String(surface.backgroundImage || surface.background || "");
+  if (background.includes("--default-message-gradient")) return "var(--default-message-tail, #7c4edc)";
   if (background.includes("gradient(")) {
     const colors = background.match(/#[\da-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/gi);
     if (colors?.length) return colors[colors.length - 1]!;

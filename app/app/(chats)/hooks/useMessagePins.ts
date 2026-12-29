@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/client/http";
+import { currentRealtime } from "@/lib/client/realtime/connection";
 import { PINS_UPDATED_EVENT, pinScopeKey, type MessagePins, type PinScope, type PinnedMessage } from "@/lib/message-pins";
 
 const empty: MessagePins = { pins: [], canManage: false };
@@ -29,14 +30,16 @@ export function useMessagePins(scope: PinScope | null, onError: (error: unknown)
     const updated = (event: Event) => { if (pinScopeKey((event as CustomEvent<PinScope>).detail) === key) reload(); };
     reload();
     // Focus/visibility recovery also covers a temporarily disconnected realtime transport.
-    const timer = window.setInterval(reload, 20_000);
+    const timer = window.setInterval(()=>{if(currentRealtime()?.state!=="connected")reload();},20_000);
     window.addEventListener("focus", reload);
+    window.addEventListener("eclipse:realtime-resync", reload);
     document.addEventListener("visibilitychange", reload);
     window.addEventListener(PINS_UPDATED_EVENT, updated);
     return () => {
       active = false;
       clearInterval(timer);
       window.removeEventListener("focus", reload);
+      window.removeEventListener("eclipse:realtime-resync", reload);
       document.removeEventListener("visibilitychange", reload);
       window.removeEventListener(PINS_UPDATED_EVENT, updated);
     };

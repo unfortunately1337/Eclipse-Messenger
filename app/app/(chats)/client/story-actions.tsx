@@ -1,4 +1,6 @@
 "use client";
+import type { ArtworkSelection } from "@/lib/artwork-crop";
+import { ArtworkFileInput } from "../components/common/ArtworkFileInput";
 
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type StoryFeedGroup, type StoryFeedItem, type StoryReplyTarget, type ChatSummary, type ConversationChatType, type StoryViewerStats, type StoryDraft, type SelfProfile, type GroupModalData, type ChannelModalData } from "../types";
@@ -7,7 +9,7 @@ import { CommunitySettingsPanel } from "../components/common/CommunitySettingsPa
 import { ChangeEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { FaLink } from "react-icons/fa";
-import { Spinner } from "@/components/ui/spinner";
+import { SecretChatSetupWizard } from "../components/common/SecretChatSetupWizard";
 import { apiRequest } from "@/lib/client/http";
 import { showAppToast } from "@/lib/client/app-toast";
 import { type EmojiComposerHandle } from "@/components/EmojiComposer";
@@ -15,7 +17,7 @@ import { makeMediaPreview, makeMediaPreviewDetails } from "@/lib/client/media-pr
 import { normalizeStoryOverlay } from "@/lib/story-overlay";
 import { STORY_MAX_DURATION_MS, STORY_MAX_DURATION_SECONDS, STORY_MAX_FILE_BYTES, STORY_MAX_FILE_MB } from "@/lib/story-limits";
 import { encryptMediaBlob } from "@/lib/client/media-crypto";
-import { cacheMediaBlobUrl } from "@/lib/client/media-cache";
+import { cacheMediaBlobUrl, getMediaBlobCacheGeneration } from "@/lib/client/media-cache";
 import { cacheStoryFeedSnapshot, loadInitialStoryFeedSnapshot, buildStoryFeedSignature, withOwnStory } from "./chat-cache";
 import { filterDeletedStories, forgetDeletedStory, rememberDeletedStory } from "./story-deletions";
 import { STORY_FEED_CACHE_TTL_MS } from "./config";
@@ -27,43 +29,23 @@ export interface RenderSecretChatPanelContentViewContext {
   secretChatLifetimeHours: number;
   secretChatLifetimeMinutes: number;
   renderSecretChatTimerControls: (isCompact?: boolean) => React.JSX.Element;
-  submitCreateSecretChat: () => Promise<void>;
+  submitCreateSecretChat: (options?: { codeword?: string }) => Promise<void>;
+  secretChatCodeword: string;
+  setSecretChatLifetimeDays: (value: number) => void;
+  setSecretChatLifetimeHours: (value: number) => void;
+  setSecretChatLifetimeMinutes: (value: number) => void;
   secretChatCreating: boolean;
   secretChatSelectedUserIds: Set<string>;
   t: (source: string, values?: TranslationValues | undefined) => string;
   setSecretChatInfoOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-export function renderSecretChatPanelContentView({ secretChatLifetimeDays, secretChatLifetimeHours, secretChatLifetimeMinutes, renderSecretChatTimerControls, submitCreateSecretChat, secretChatCreating, secretChatSelectedUserIds, t, setSecretChatInfoOpen }: RenderSecretChatPanelContentViewContext): React.JSX.Element {
-  const totalLifetimeSeconds =
-    (secretChatLifetimeDays * 86400) +
-    (secretChatLifetimeHours * 3600) +
-    (secretChatLifetimeMinutes * 60);
-
-  return (
-    <div data-secret-chat-setup className="relative flex h-full min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar px-4 py-4">
-        {renderSecretChatTimerControls()}
-      </div>
-
-      {/* Action button */}
-      <div data-secret-chat-setup-actions className="shrink-0 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-        <button
-          type="button"
-          onClick={() => void submitCreateSecretChat()}
-          disabled={secretChatCreating || secretChatSelectedUserIds.size === 0 || totalLifetimeSeconds <= 0}
-          className="w-full flex h-12 items-center justify-center rounded-[18px] bg-[var(--ui-accent-solid,#38bdf8)] text-[color:var(--ui-accent-contrast,#ffffff)] text-[15px] font-semibold transition-transform active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-        >
-          {secretChatCreating ? (
-            <Spinner className="h-5 w-5" />
-          ) : (
-            <span>{t("Начать секретный чат")}</span>
-          )}
-        </button>
-        <button type="button" onClick={() => setSecretChatInfoOpen(true)} className="mx-auto mt-3 block cursor-pointer bg-transparent px-2 py-1 text-[13px] font-medium text-zinc-400 transition-colors hover:text-zinc-100">{t("Как это работает?")}</button>
-      </div>
-    </div>
-  );
+export function renderSecretChatPanelContentView(context: RenderSecretChatPanelContentViewContext): React.JSX.Element {
+  return <SecretChatSetupWizard key={[...context.secretChatSelectedUserIds].sort().join(":")}
+    days={context.secretChatLifetimeDays} hours={context.secretChatLifetimeHours} minutes={context.secretChatLifetimeMinutes}
+    onDaysChange={context.setSecretChatLifetimeDays} onHoursChange={context.setSecretChatLifetimeHours} onMinutesChange={context.setSecretChatLifetimeMinutes}
+    initialCodeword={context.secretChatCodeword} busy={context.secretChatCreating} canCreate={context.secretChatSelectedUserIds.size > 0}
+    onCreate={codeword => context.submitCreateSecretChat({ codeword })} onInfo={() => context.setSecretChatInfoOpen(true)} />;
 }
 
 export interface UploadMediaFileActionContext {
@@ -72,6 +54,7 @@ export interface UploadMediaFileActionContext {
 }
 
 export async function uploadMediaFileAction({ voiceRecordedMimeTypeRef, videoRecordedMimeTypeRef }: UploadMediaFileActionContext, file: Blob, kind: "image" | "video" | "voice" | "video_note" | "audio" | "file", durationMs?: number, scope?: { scopeType: string; scopeId: string; bot?: boolean }): Promise<{ id: string; url: string; expiresAt?: string | null | undefined; }> {
+  const mediaCacheGeneration = getMediaBlobCacheGeneration();
   const isAppleWebKit =
     typeof navigator !== "undefined" &&
     /AppleWebKit/i.test(navigator.userAgent) &&
@@ -130,7 +113,10 @@ export async function uploadMediaFileAction({ voiceRecordedMimeTypeRef, videoRec
     // let fetch set multipart boundary
     skipCsrf: false,
   });
-  return encrypted && scope ? { ...res, url: encrypted.protectUrl(res.url, `${scope.scopeType}:${scope.scopeId}`, res.expiresAt, { cacheOriginal: true, ...await previewPromise }) } : res;
+  if (!encrypted && mediaCacheGeneration === getMediaBlobCacheGeneration() && (kind === "image" || kind === "video")) {
+    cacheMediaBlobUrl(res.url, URL.createObjectURL(payloadBlob), payloadBlob.size);
+  }
+  return encrypted && scope ? { ...res, url: encrypted.protectUrl(res.url, `${scope.scopeType}:${scope.scopeId}`, res.expiresAt, { assetId: res.id, cacheOriginal: true, ...await previewPromise }) } : res;
 }
 
 export interface LoadStoriesActionContext {
@@ -328,7 +314,7 @@ export async function openStoryAuthorDirectAction({ activeStoryGroup, selfId, ac
     isOwn: activeStoryGroup?.author.id === selfId,
   };
   setReplyToMessageId(null);
-  setMessageText(prefill);
+  if (prefill && selectedLink === link) setMessageText(prefill);
   setStoryReplyTarget(nextStoryReplyTarget);
   const alreadyOpenDirect =
     activeChat?.chatType === "direct" &&
@@ -438,7 +424,7 @@ export async function toggleActiveStoryLikeAction({ activeStory, storyLikePendin
 }
 
 export interface LoadActiveStoryViewersActionContext {
-  activeStory: StoryFeedItem | null;
+  activeStory: Pick<StoryFeedItem, "id" | "isMine" | "pendingUpload">;
   setStoryViewerStatsFullLoading: React.Dispatch<React.SetStateAction<boolean>>;
   setStoryViewerStatsLoading: React.Dispatch<React.SetStateAction<boolean>>;
   setStoryViewerStats: React.Dispatch<React.SetStateAction<StoryViewerStats | null>>;
@@ -446,27 +432,26 @@ export interface LoadActiveStoryViewersActionContext {
   t: (source: string, values?: TranslationValues | undefined) => string;
 }
 
-export async function loadActiveStoryViewersAction({ activeStory, setStoryViewerStatsFullLoading, setStoryViewerStatsLoading, setStoryViewerStats, setErrorText, t }: LoadActiveStoryViewersActionContext, full = false): Promise<void> {
+export async function loadActiveStoryViewersAction({ activeStory, setStoryViewerStatsFullLoading, setStoryViewerStatsLoading, setStoryViewerStats, setErrorText, t }: LoadActiveStoryViewersActionContext, full: boolean, signal: AbortSignal, background: boolean): Promise<StoryViewerStats | undefined> {
   if (!activeStory?.id || !activeStory.isMine || activeStory.pendingUpload) return;
-  if (full) {
-    setStoryViewerStatsFullLoading(true);
-  } else {
-    setStoryViewerStatsLoading(true);
-  }
+  if (!background) (full ? setStoryViewerStatsFullLoading : setStoryViewerStatsLoading)(true);
   try {
     const query = full ? "" : "?limit=3";
     const data = await apiRequest<StoryViewerStats>(
       `/api/stories/${encodeURIComponent(activeStory.id)}/viewers${query}`,
-      { method: "GET" },
+      { method: "GET", signal, cache: "no-store" },
     );
-    setStoryViewerStats(data);
+    if (signal.aborted) return;
+    setStoryViewerStats(previous => !full && previous?.storyId === data.storyId
+      ? { ...data, viewers: previous.viewers }
+      : data);
+    return data;
   } catch (error) {
-    if (full) {
+    if (full && !background && !signal.aborted) {
       setErrorText(error instanceof Error ? error.message : t("Не удалось загрузить просмотры истории"));
     }
   } finally {
-    setStoryViewerStatsLoading(false);
-    setStoryViewerStatsFullLoading(false);
+    if (!signal.aborted && !background) (full ? setStoryViewerStatsFullLoading : setStoryViewerStatsLoading)(false);
   }
 }
 
@@ -755,8 +740,8 @@ export interface RenderCommunitySettingsViewContext {
   setGroupSubView: React.Dispatch<React.SetStateAction<"type" | "members" | "settings" | "qrcode" | "reactions" | "admins" | "add_members" | null>>;
   channelMembersReturnViewRef: React.RefObject<"settings" | null>;
   setChannelSubView: React.Dispatch<React.SetStateAction<"type" | "subscribers" | "settings" | "qrcode" | "reactions" | "admins" | "add_subscribers" | null>>;
-  onGroupAvatarSelected: (event: React.ChangeEvent<HTMLInputElement, Element>) => Promise<void>;
-  onChannelAvatarSelected: (event: React.ChangeEvent<HTMLInputElement, Element>) => Promise<void>;
+  onGroupAvatarSelected: (selection: ArtworkSelection) => Promise<void>;
+  onChannelAvatarSelected: (selection: ArtworkSelection) => Promise<void>;
 }
 
 export function renderCommunitySettingsView({ groupModalData, channelModalData, selfId, openInviteModal, t, groupNameDraft, channelNameDraft, groupDescriptionDraft, channelDescriptionDraft, groupAvatarDraft, channelAvatarDraft, openCommunityReactions, setGroupNameDraft, setChannelNameDraft, setGroupDescriptionDraft, setChannelDescriptionDraft, groupAvatarInputRef, channelAvatarInputRef, openCommunityType, groupMembersReturnViewRef, setGroupSubView, channelMembersReturnViewRef, setChannelSubView, onGroupAvatarSelected, onChannelAvatarSelected }: RenderCommunitySettingsViewContext, kind: "group" | "channel"): React.JSX.Element | null {
@@ -783,6 +768,11 @@ export function renderCommunitySettingsView({ groupModalData, channelModalData, 
     onType={() => openCommunityType(kind)}
     onMembers={() => { if (group) { groupMembersReturnViewRef.current = "settings"; setGroupSubView("members"); } else { channelMembersReturnViewRef.current = "settings"; setChannelSubView("subscribers"); } }}
     onAdmins={() => { if (group) { groupMembersReturnViewRef.current = "settings"; setGroupSubView("admins"); } else { channelMembersReturnViewRef.current = "settings"; setChannelSubView("admins"); } }}
-    avatarInput={<input ref={group ? groupAvatarInputRef : channelAvatarInputRef} type="file" accept="image/*,video/*" className="hidden" onChange={event => void (group ? onGroupAvatarSelected(event) : onChannelAvatarSelected(event))} />}
+    avatarInput={onBusy => <ArtworkFileInput inputRef={group ? groupAvatarInputRef : channelAvatarInputRef} accept="image/*,video/*,.heic,.heif"
+      onSelect={async selection => {
+        onBusy(true);
+        try { await (group ? onGroupAvatarSelected(selection) : onChannelAvatarSelected(selection)); }
+        finally { onBusy(false); }
+      }} />}
   />;
 }

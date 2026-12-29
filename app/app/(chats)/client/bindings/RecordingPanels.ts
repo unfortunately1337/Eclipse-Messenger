@@ -78,7 +78,7 @@ export function bindRecordingPanels(sources: RecordingPanelsSources): React.Comp
     "setStoryReplyTarget": setStoryReplyTarget,
     "setReplyToMessageId": setReplyToMessageId,
     "helperCanCopy": helperCanCopy,
-    "helperCanRetractVote": Boolean(helperMessage && helperParsed?.kind === "poll" && !helperParsed.quizMode && (!helperParsed.expiresAt || Date.parse(helperParsed.expiresAt) > Date.now()) && pollResults[helperMessage.id]?.userVotedOptionIdx != null),
+    "helperCanRetractVote": Boolean(helperMessage && helperParsed?.kind === "poll" && helperParsed.allowChange && (!helperParsed.expiresAt || Date.parse(helperParsed.expiresAt) > Date.now()) && pollResults[helperMessage.id]?.userVotedOptionIdx != null),
     "retractPollVote": () => { if (helperMessage) void handlePollVote(helperMessage.id, null).catch(error => console.error("Failed to retract poll vote:", error)); },
     "copyMessageText": copyMessageText,
     "helperCopyValue": helperCopyValue,

@@ -29,5 +29,5 @@ it("keeps a pending voice row instead of making it appear only after decryption"
   const state = context([payload({ type: "voice", src: "/media/pending-voice.webm", durationMs: 5000 })], "voice");
   const items = chatSharedVoiceListAction(state as unknown as ChatSharedVoiceListActionContext);
   expect(items).toHaveLength(1);
-  expect(items[0]).toMatchObject({ id: "message-0-voice", durationMs: 5000, src: "" });
+  expect(items[0]).toMatchObject({ id: "message-0-voice", durationMs: 5000, src: "/media/pending-voice.webm" });
 });

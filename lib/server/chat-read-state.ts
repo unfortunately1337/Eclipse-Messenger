@@ -4,6 +4,46 @@ type SharedChatType = "group" | "channel";
 
 const READ_MARKER_TTL_SECONDS = 180 * 24 * 60 * 60;
 
+type ReadReceiptChatType = "direct" | "group";
+type ReceiptAddress = { chatId: string; readerId: string; enabled: boolean };
+
+function publicReadReceiptKey(chatType: ReadReceiptChatType, address: ReceiptAddress) {
+  return `chat:receipt:v1:${chatType}:${encodeURIComponent(address.readerId)}:${encodeURIComponent(address.chatId)}`;
+}
+
+async function advanceMarker(key: string, at: Date, refreshOnRepeat = false): Promise<"advanced" | "unchanged" | "unavailable"> {
+  const value = at.toISOString();
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const current = await redis.get(key);
+      if (current && Date.parse(current) >= at.getTime()) {
+        if (refreshOnRepeat) await redis.expire(key, READ_MARKER_TTL_SECONDS);
+        return "unchanged";
+      }
+      const written = current === null
+        ? await redis.setIfAbsent(key, value, READ_MARKER_TTL_SECONDS)
+        : await redis.compareAndSet(key, current, value, READ_MARKER_TTL_SECONDS);
+      if (written) return "advanced";
+    }
+  } catch {
+    // Transport failures must not convert private information into public data.
+  }
+  return "unavailable";
+}
+
+/** Separate from unread state: never reconstruct a receipt from a private cursor. */
+export async function publishReadReceiptMarker(chatType: ReadReceiptChatType, address: ReceiptAddress, at: Date): Promise<boolean> {
+  if (!address.enabled) return false;
+  return await advanceMarker(publicReadReceiptKey(chatType, address), at) !== "unavailable";
+}
+
+export async function getPublishedReadReceipts(chatType: ReadReceiptChatType, addresses: readonly ReceiptAddress[]): Promise<Array<string | null>> {
+  const keys = addresses.filter(address => address.enabled).map(address => publicReadReceiptKey(chatType, address));
+  const values = keys.length ? await redis.mget(...keys).catch(() => []) : [];
+  let index = 0;
+  return addresses.map(address => address.enabled ? normalizeReadMarker(values[index++] ?? null)?.toISOString() ?? null : null);
+}
+
 function buildReadMarkerKey(chatType: SharedChatType, userId: string, chatId: string) {
   return `chat:read:${chatType}:${userId}:${chatId}`;
 }
@@ -92,8 +132,8 @@ export function getChannelReadMarkersForUsers(userIds: string[], channelId: stri
   return getSharedChatReadMarkersForUsers("channel", userIds, channelId);
 }
 
-export function setGroupReadMarker(userId: string, groupId: string, readAt: Date) {
-  return setSharedChatReadMarker("group", userId, groupId, readAt);
+export async function setGroupReadMarker(userId: string, groupId: string, readAt: Date) {
+  return await advanceMarker(buildReadMarkerKey("group", userId, groupId), readAt, true) === "advanced";
 }
 
 export function setChannelReadMarker(userId: string, channelId: string, readAt: Date) {

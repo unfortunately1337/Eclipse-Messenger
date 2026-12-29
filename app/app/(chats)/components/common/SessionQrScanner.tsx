@@ -1,184 +1,122 @@
 "use client";
-import { translate as t } from "@/lib/i18n/translate";
+
 import { useTranslation } from "@/components/LocaleProvider";
-
-
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Camera, ImagePlus, SwitchCamera, Check, RefreshCw } from "lucide-react";
-import type { Html5Qrcode } from "html5-qrcode";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, Check, RefreshCw } from "lucide-react";
 import { useIsPresent } from "framer-motion";
 import { apiRequest } from "@/lib/client/http";
 import { extractLoginQrToken, extractLoginQrSecret } from "@/lib/client/login-qr-token";
 import { encryptQrKeyTransfer } from "@/lib/client/e2e-qr-transfer";
-import { createInvertedQrReader } from "@/lib/client/inverted-qr-reader";
-import { Spinner } from "@/components/ui/spinner";
+import { createQrFrameReader } from "@/lib/client/inverted-qr-reader";
+import { parseProfileQrUrl } from "@/lib/client/profile-qr";
 
-type ScannerState = "starting" | "scanning" | "reading" | "approving" | "success" | "error";
-export default function SessionQrScanner({ onSuccess }: { onSuccess: () => void; onCancel?: () => void }) {
+type ScannerState = "starting" | "scanning" | "approving" | "success" | "error";
+export default function SessionQrScanner({ onSuccess, onCancel, allowProfileCodes = false }: {
+  onSuccess: () => void;
+  onCancel?: () => void;
+  allowProfileCodes?: boolean;
+}) {
   const t = useTranslation();
-  const id = `session-qr-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const present = useIsPresent();
+  const video = useRef<HTMLVideoElement>(null);
+  const stream = useRef<MediaStream | null>(null);
   const [state, setState] = useState<ScannerState>("starting");
   const [error, setError] = useState("");
-  const [cameras, setCameras] = useState<Array<{ id: string; label: string }>>([]);
-  const [cameraIndex, setCameraIndex] = useState(0);
-  const scanner = useRef<Html5Qrcode | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const mounted = useRef(false);
-  const generation = useRef(0);
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  const approving = useRef(false);
-  const successTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const onSuccessRef = useRef(onSuccess);
   useEffect(() => { onSuccessRef.current = onSuccess; }, [onSuccess]);
-
-  // Camera start, stop and file decoding cannot run on the same decoder at once.
-  const enqueue = useCallback((work: () => Promise<void>) => {
-    queue.current = queue.current.catch(() => {}).then(work);
-    return queue.current;
+  const stop = useCallback(() => {
+    stream.current?.getTracks().forEach(track => track.stop());
+    stream.current = null;
   }, []);
-  const stop = useCallback(async () => {
-    const current = scanner.current;
-    scanner.current = null;
-    if (!current) return;
-    try { if (current.isScanning) await current.stop(); } catch { /* track may already be closed */ }
-    try { current.clear(); } catch { /* container may have unmounted */ }
-  }, []);
-
-  const decoded = useCallback((raw: string) => {
-    if (!mounted.current || approving.current) return;
-    const token = extractLoginQrToken(raw, window.location.origin);
-    if (!token) { setError(t("Это не код входа. Отсканируйте QR-код на экране входа Eclipse.")); return; }
-    approving.current = true;
-    setState("approving"); setError("");
-    void enqueue(async () => {
-      await stop();
-      if (!mounted.current) return;
-      try {
-        const secret = extractLoginQrSecret(raw, window.location.origin);
-        const keyTransfer = secret ? await encryptQrKeyTransfer(token, secret) : undefined;
-        const result = await apiRequest<{ success: boolean }>("/api/auth/qr/approve", { method: "POST", body: JSON.stringify({ qrToken: token, keyTransfer }) });
-        if (!mounted.current) return;
-        if (!result.success) throw new Error(t("Не удалось подключить устройство"));
-        setState("success");
-        successTimer.current = setTimeout(() => { if (mounted.current) onSuccessRef.current(); }, 650);
-      } catch (reason) {
-        if (mounted.current) { setState("error"); setError(reason instanceof Error ? reason.message : t("Не удалось подключить устройство")); }
-        approving.current = false;
-      }
-    });
-  }, [enqueue, stop, t]);
-
-  const start = useCallback((camera?: string) => {
-    const sequence = ++generation.current;
-    setState("starting"); setError(""); approving.current = false;
-    void enqueue(async () => {
-      await stop();
-      if (!mounted.current || sequence !== generation.current) return;
-      try {
-        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
-        if (!mounted.current || sequence !== generation.current) return;
-        const current = new Html5Qrcode(id, { verbose: false, formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE] });
-        scanner.current = current;
-        let invertedReader: Awaited<ReturnType<typeof createInvertedQrReader>> | undefined;
-        let inversionBusy = false, lastInversion = 0;
-        const tryInvertedFrame = () => {
-          if (!mounted.current || sequence !== generation.current || approving.current || inversionBusy || performance.now() - lastInversion < 500) return;
-          const video = document.getElementById(id)?.querySelector("video");
-          if (!video || video.readyState < 2) return;
-          inversionBusy = true; lastInversion = performance.now();
-          void (async () => {
-            try {
-              invertedReader ??= await createInvertedQrReader();
-              if (!mounted.current || sequence !== generation.current || approving.current) return;
-              const raw = await invertedReader.scanVideo(video);
-              if (mounted.current && sequence === generation.current) decoded(raw);
-            } catch { /* No inverted code in this frame. The normal scanner keeps running. */ }
-            finally { inversionBusy = false; }
-          })();
-        };
-        await current.start(camera || { facingMode: "environment" }, { fps: 10, aspectRatio: 1 }, raw => { if (sequence === generation.current) decoded(raw); }, tryInvertedFrame);
-        if (!mounted.current || sequence !== generation.current) { await stop(); return; }
-        if (approving.current) return;
-        setState("scanning");
-        const deviceId = current.getRunningTrackSettings().deviceId;
-        const available = await Html5Qrcode.getCameras().catch(() => []);
-        if (mounted.current && sequence === generation.current) {
-          setCameras(available);
-          const index = available.findIndex(device => device.id === deviceId);
-          if (index >= 0) setCameraIndex(index);
-        }
-      } catch (reason) {
-        await stop();
-        if (!mounted.current || sequence !== generation.current) return;
-        const message = String(reason);
-        setState("error");
-        setError(/NotAllowed|Permission|denied/i.test(message) ? t("Разрешите доступ к камере в настройках браузера или выберите фото QR-кода.")
-          : /NotFound|NotReadable|Overconstrained/i.test(message) ? t("Камера недоступна. Выберите фото QR-кода или попробуйте снова.")
-          : t("Не удалось запустить камеру. Выберите фото QR-кода или попробуйте снова."));
-      }
-    });
-  }, [decoded, enqueue, id, stop, t]);
 
   useEffect(() => {
     if (!present) return;
-    mounted.current = true; start();
-    return () => {
-      mounted.current = false; generation.current++;
-      if (successTimer.current) clearTimeout(successTimer.current);
-      void enqueue(stop);
-    };
-  }, [present, start, enqueue, stop]);
-
-  const readImage = (file?: File) => {
-    if (!file || approving.current) return;
-    const sequence = ++generation.current;
-    setError(""); setState("reading");
-    void enqueue(async () => {
-      await stop();
-      if (!mounted.current || sequence !== generation.current) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastRejected = "";
+    const wait = (callback: () => void, delay: number) => { if (active) timer = setTimeout(callback, delay); };
+    const run = async () => {
       try {
-        if (!file.type.startsWith("image/") || file.size > 20 * 1024 * 1024) throw new Error(t("Выберите изображение QR-кода до 20 МБ."));
-        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
-        if (!mounted.current || sequence !== generation.current) return;
-        const current = new Html5Qrcode(id, { verbose: false, formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE] });
-        scanner.current = current;
-        let raw: string;
-        try { raw = await current.scanFile(file, false); }
-        catch {
-          if (!mounted.current || sequence !== generation.current) return;
-          raw = await (await createInvertedQrReader()).scanFile(file);
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera unavailable");
+        const media = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { exact: "environment" }, width: { ideal: 1280 } } });
+        if (!active) { media.getTracks().forEach(track => track.stop()); return; }
+        stream.current = media;
+        const track = media.getVideoTracks()[0];
+        const capabilities = track?.getCapabilities?.() as (MediaTrackCapabilities & { zoom?: { min: number; max: number } }) | undefined;
+        if (capabilities?.zoom) {
+          const zoom = Math.max(capabilities.zoom.min, Math.min(1, capabilities.zoom.max));
+          await track.applyConstraints({ advanced: [{ zoom } as MediaTrackConstraintSet] }).catch(() => {});
         }
-        if (!mounted.current || sequence !== generation.current) return;
-        const token = extractLoginQrToken(raw, window.location.origin);
-        if (!token) throw new Error(t("На изображении нет QR-кода входа Eclipse."));
-        decoded(raw);
+        if (!active || !video.current) return;
+        video.current.srcObject = media;
+        await video.current.play();
+        const reader = await createQrFrameReader();
+        if (!active) return;
+        setState("scanning");
+        const scan = async () => {
+          if (!active || !video.current) return;
+          let raw: string;
+          try { raw = await reader.scanVideo(video.current); }
+          catch { wait(() => void scan(), 180); return; }
+          if (!active) return;
+          if (raw === lastRejected) { wait(() => void scan(), 250); return; }
+          const token = extractLoginQrToken(raw, window.location.origin);
+          if (!token) {
+            const url = allowProfileCodes ? parseProfileQrUrl(raw, window.location.origin) : null;
+            if (url) { stop(); window.location.assign(url); return; }
+            lastRejected = raw;
+            setError(t(allowProfileCodes ? "Поддерживаются только QR-коды Eclipse." : "Это не код входа. Отсканируйте QR-код на экране входа Eclipse."));
+            wait(() => void scan(), 250);
+            return;
+          }
+          setState("approving"); setError("");
+          try {
+            const secret = extractLoginQrSecret(raw, window.location.origin);
+            const keyTransfer = secret ? await encryptQrKeyTransfer(token, secret) : undefined;
+            if (!active) return;
+            const result = await apiRequest<{ success: boolean }>("/api/auth/qr/approve", { method: "POST", body: JSON.stringify({ qrToken: token, keyTransfer }) });
+            if (!active) return;
+            if (!result.success) throw new Error(t("Не удалось подключить устройство"));
+            stop(); setState("success");
+            wait(() => onSuccessRef.current(), 350);
+          } catch (reason) {
+            if (!active) return;
+            lastRejected = raw;
+            setError(reason instanceof Error ? reason.message : t("Не удалось подключить устройство"));
+            setState("scanning");
+            wait(() => void scan(), 250);
+          }
+        };
+        void scan();
       } catch (reason) {
-        if (!mounted.current || sequence !== generation.current) return;
-        setState("error"); setError(reason instanceof Error ? reason.message : t("QR-код не найден. Выберите более чёткое изображение."));
+        if (!active) return;
+        console.error("QR camera initialization failed", reason);
+        stop(); setState("error");
+        setError(t(/NotAllowed|Permission|denied/i.test(String(reason)) ? "Разрешите доступ к камере в настройках браузера." : "Не удалось открыть заднюю камеру. Проверьте доступ к камере и попробуйте снова."));
       }
-    });
-  };
-  const busy = state === "starting" || state === "reading" || state === "approving" || state === "success";
-  return <div data-session-qr-scanner className="flex min-h-0 flex-col items-center gap-5 px-5 py-6 text-center">
-    <div className="max-w-[280px]">
-      <h3 className="text-[17px] font-semibold text-white">{t("Подключить устройство")}</h3>
-      <p className="mt-2 text-[13px] leading-5 text-zinc-400">{t("Откройте Eclipse на другом устройстве и наведите камеру на QR-код на экране входа.")}</p>
+    };
+    void run();
+    return () => { active = false; if (timer) clearTimeout(timer); stop(); };
+  }, [allowProfileCodes, attempt, present, stop, t]);
+
+  return <div data-session-qr-scanner data-qr-scanner-state={state} className="relative h-full min-h-0 w-full flex-1 overflow-hidden bg-black">
+    <video ref={video} data-session-qr-video autoPlay playsInline muted className="absolute inset-0 h-full w-full object-contain" />
+    <div className="pointer-events-none absolute inset-x-0 top-0 h-[38%] bg-gradient-to-b from-black/50 to-transparent" />
+    <button type="button" onClick={onCancel} aria-label={t("Назад")} className="profile-qr-control absolute left-4 top-4 z-20 grid size-11 cursor-pointer place-items-center rounded-full"><ArrowLeft size={22} /></button>
+    <div data-qr-camera-copy className="pointer-events-none absolute inset-x-5 top-20 z-10 text-center text-white drop-shadow-[0_2px_5px_rgba(0,0,0,.6)]">
+      <h3 className="text-[27px] font-semibold leading-tight">{t(allowProfileCodes ? "Сканировать QR-код" : "Подключить устройство")}</h3>
+      <p className="mx-auto mt-3 max-w-[360px] text-[15px] leading-6">{t(allowProfileCodes ? "Наведите камеру на QR-код Eclipse, чтобы открыть профиль, группу или канал." : "Откройте eclip.su на компьютере или другом устройстве и наведите камеру на QR-код на странице входа.")}</p>
     </div>
-    <div data-session-qr-camera className="relative aspect-square w-full max-w-[280px] overflow-hidden rounded-[26px] bg-black/35">
-      <div id={id} data-session-qr-mount className="absolute inset-0" />
-      <div className="pointer-events-none absolute inset-4 rounded-[20px] border-2 border-white/65" />
-      {state !== "scanning" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#18181c]/95 px-5">
-        {state === "success" ? <Check size={36} className="text-white" /> : busy ? <Spinner className="h-7 w-7 text-zinc-200" /> : <Camera size={34} className="text-zinc-400" />}
-        <p className="text-[13px] leading-5 text-zinc-300" role="status">{state === "success" ? t("Устройство подключено") : state === "approving" ? t("Подключаем устройство…") : state === "reading" ? t("Считываем QR-код…") : state === "starting" ? t("Включаем камеру…") : t("Можно сканировать камерой или выбрать фото")}</p>
-      </div>}
+    <div data-qr-camera-frame className="pointer-events-none absolute left-1/2 top-[52%] aspect-square w-[72%] max-w-[320px] -translate-x-1/2 -translate-y-1/2">
+      {["left-0 top-0 border-l-[3px] border-t-[3px] rounded-tl-xl", "right-0 top-0 border-r-[3px] border-t-[3px] rounded-tr-xl", "left-0 bottom-0 border-l-[3px] border-b-[3px] rounded-bl-xl", "right-0 bottom-0 border-r-[3px] border-b-[3px] rounded-br-xl"].map(corner => <span key={corner} className={`absolute h-7 w-7 border-white/90 ${corner}`} />)}
     </div>
-    {error && <p role="alert" className="max-w-[300px] text-[13px] leading-5 text-zinc-400">{t(error ?? "")}</p>}
-    <div className="flex w-full max-w-[300px] flex-col gap-2">
-      <input ref={fileInput} type="file" accept="image/*" className="hidden" aria-label={t("Фото QR-кода")} onChange={event => { readImage(event.target.files?.[0]); event.target.value = ""; }} />
-      <button type="button" disabled={busy} onClick={() => fileInput.current?.click()} className="flex h-11 items-center justify-center gap-2 rounded-full bg-transparent text-[14px] font-semibold text-white/90 transition-colors hover:text-white disabled:opacity-40 cursor-pointer"><ImagePlus size={18} />{t("Выбрать фото QR-кода")}</button>
-      {state === "error" && <button type="button" onClick={() => start(cameras[cameraIndex]?.id)} className="flex h-10 items-center justify-center gap-2 rounded-full bg-transparent text-[13px] text-zinc-300 hover:text-white cursor-pointer"><RefreshCw size={16} />{t("Запустить камеру снова")}</button>}
-      {cameras.length > 1 && <button type="button" disabled={busy} onClick={() => { const next = (cameraIndex + 1) % cameras.length; setCameraIndex(next); start(cameras[next].id); }} className="flex h-10 items-center justify-center gap-2 rounded-full bg-transparent text-[13px] text-zinc-300 hover:text-white disabled:opacity-40 cursor-pointer"><SwitchCamera size={17} />{t("Сменить камеру")}</button>}
-    </div>
+    {(state !== "scanning" || error) && <div data-qr-camera-copy className="absolute inset-x-5 bottom-8 z-10 text-center text-white">
+      <div role="status" className="mx-auto max-w-[360px] rounded-2xl bg-black/60 px-4 py-3 text-[14px] leading-5 backdrop-blur-md">
+        {state === "success" && <Check size={28} className="mx-auto mb-2" />}
+        {state === "success" ? t("Устройство подключено") : state === "approving" ? t("Подключаем устройство…") : state === "starting" ? t("Включаем камеру…") : error}
+      </div>
+      {state === "error" && <button type="button" onClick={() => { setError(""); setState("starting"); setAttempt(value => value + 1); }} className="profile-qr-control mx-auto mt-3 flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full px-5 text-[14px]"><RefreshCw size={17} />{t("Попробовать снова")}</button>}
+    </div>}
   </div>;
 }

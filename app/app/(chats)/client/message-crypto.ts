@@ -1,4 +1,8 @@
 "use client";
+import { directV3Context, sharedV3Context } from "@/lib/client/e2ee-v3-context";
+import { V3AuthenticationError } from "@/lib/e2ee-v3-envelope";
+import { getActiveE2EUserId } from "@/lib/client/e2e";
+import { trustedSharedKeyRecipients } from "@/lib/client/trusted-recipients";
 
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type CryptoDiagnosticLogger, decryptDirectPayloadDeterministic, decryptSharedPayloadDeterministic } from "@/lib/client/e2e-decrypt-pipeline";
@@ -8,10 +12,10 @@ import { apiRequest } from "@/lib/client/http";
 import { rememberOutgoingMessage } from "@/lib/client/failed-message-store";
 import { type E2EIdentity, decryptMessageWithPrivateKey, decryptMessageWithPrivateKeyBase64, decryptSharedKeyWithPrivateKeyBase64, decryptSharedKeyWithKeyring, decryptWithSharedKey, encryptSharedKeyForUser, generateSharedKeyBase64, loadActiveSharedChatKey, loadStoredE2EKeyPairs, storeSharedChatKey } from "@/lib/client/e2e";
 import { ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT } from "../chat-message-transport";
-import { appendAndSortMessages, compareMessagesByTime } from "../chat-message-state";
+import { appendAndSortMessages } from "../chat-message-state";
 import { shouldApplyChatPreviewByTimestamp } from "../chat-realtime-chatlist";
-import { SHARED_KEY_FETCH_SUCCESS_TTL_MS, SHARED_KEY_FETCH_MISS_TTL_MS, HISTORY_PAGE_SIZE_DESKTOP, HISTORY_PAGE_SIZE_MOBILE, CHAT_PREVIEW_DECRYPT_LIMIT } from "./config";
-import { decryptWithTextCache, buildSharedDecryptCacheKey, canDecryptPayload, buildDirectDecryptCacheKey, cacheConversationSnapshot, canDecryptSharedPayload } from "./chat-cache";
+import { SHARED_KEY_FETCH_SUCCESS_TTL_MS, SHARED_KEY_FETCH_MISS_TTL_MS, CHAT_PREVIEW_DECRYPT_LIMIT } from "./config";
+import { decryptWithTextCache, buildSharedDecryptCacheKey, canDecryptPayload, buildDirectDecryptCacheKey, canDecryptSharedPayload } from "./chat-cache";
 import { resolveSharedChatIdFromSummary, isSharedChat } from "./chat-previews";
 
 export interface DecryptMessageWithRecoveryActionContext {
@@ -23,7 +27,7 @@ export interface DecryptMessageWithRecoveryActionContext {
   t: (source: string, values?: TranslationValues | undefined) => string;
 }
 
-export async function decryptMessageWithRecoveryAction({ currentUserIdRef, resolveOwnE2EInFlightRef, lastForcedRestoreAtRef, FORCE_RESTORE_COOLDOWN_MS, resolveAndSyncOwnE2EIdentity, t }: DecryptMessageWithRecoveryActionContext, params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string }): Promise<string> {
+export async function decryptMessageWithRecoveryAction({ currentUserIdRef, resolveOwnE2EInFlightRef, lastForcedRestoreAtRef, FORCE_RESTORE_COOLDOWN_MS, resolveAndSyncOwnE2EIdentity, t }: DecryptMessageWithRecoveryActionContext, params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext }): Promise<string> {
   if (isSecretDeviceEnvelope(params.encryptedKey)) {
     return decryptSecretDeviceMessage(currentUserIdRef.current ?? "", params);
   }
@@ -31,6 +35,7 @@ export async function decryptMessageWithRecoveryAction({ currentUserIdRef, resol
   try {
     return await decryptMessageWithPrivateKey(params);
   } catch (e) {
+    if (e instanceof V3AuthenticationError) throw e;
     // ignore primary failure, proceed to keyring
   }
 
@@ -43,6 +48,7 @@ export async function decryptMessageWithRecoveryAction({ currentUserIdRef, resol
         cipherText: params.cipherText,
         iv: params.iv,
         encryptedKey: params.encryptedKey,
+        expected: params.expected,
       });
     } catch {
       // try next local key
@@ -86,6 +92,7 @@ export async function decryptMessageWithRecoveryAction({ currentUserIdRef, resol
               cipherText: params.cipherText,
               iv: params.iv,
               encryptedKey: params.encryptedKey,
+        expected: params.expected,
             });
           } catch {
             // try next key
@@ -175,7 +182,7 @@ export interface DecryptHistoryPageActionContext {
   ensureSharedKeyFromServer: (chatType: "group" | "channel", link: string, chatId: string, version?: number | null | undefined) => Promise<{ version: number; keyBase64: string; createdAt: number; } | null>;
   cryptoDiagnosticRef: React.RefObject<CryptoDiagnosticLogger>;
   privateKey: CryptoKey | null;
-  decryptMessageWithRecovery: (params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; }) => Promise<string>;
+  decryptMessageWithRecovery: (params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext; }) => Promise<string>;
 }
 
 export async function decryptHistoryPageAction({ buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, cryptoDiagnosticRef, privateKey, decryptMessageWithRecovery }: DecryptHistoryPageActionContext, data: ConversationResponse, link: string): Promise<DecryptedMessage[]> {
@@ -223,10 +230,12 @@ export async function decryptHistoryPageAction({ buildSharedChatKeyId, loadShare
                     cipherText: payload.cipherText,
                     iv: payload.iv,
                     keyBase64,
+                    expected: sharedV3Context("group", chatId, message.senderId, payload.keyVersion, message.id, message.replyToMessageId ?? null),
                   }),
                 fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
                 logger: cryptoDiagnosticRef.current,
               }),
+            sharedV3Context("group", chatId, message.senderId, payload.keyVersion, message.id, message.replyToMessageId ?? null),
           );
           return {
             id: message.id,
@@ -295,10 +304,12 @@ export async function decryptHistoryPageAction({ buildSharedChatKeyId, loadShare
                     cipherText: payload.cipherText,
                     iv: payload.iv,
                     keyBase64,
+                    expected: sharedV3Context("channel", chatId, message.senderId, payload.keyVersion, message.id, message.replyToMessageId ?? null),
                   }),
                 fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
                 logger: cryptoDiagnosticRef.current,
               }),
+            sharedV3Context("channel", chatId, message.senderId, payload.keyVersion, message.id, message.replyToMessageId ?? null),
           );
           return {
             id: message.id,
@@ -370,12 +381,14 @@ export async function decryptHistoryPageAction({ buildSharedChatKeyId, loadShare
                   cipherText: payload.cipherText,
                   iv: payload.iv,
                   encryptedKey: payload.encryptedKey,
+                  expected: directV3Context(getActiveE2EUserId() ?? "", data.peer?.id ?? "", link, message.senderId, message.id, message.replyToMessageId ?? null),
                 }),
               fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
               chatLink: link,
               messageId: message.id,
               logger: cryptoDiagnosticRef.current,
             }),
+          directV3Context(getActiveE2EUserId() ?? "", data.peer?.id ?? "", link, message.senderId, message.id, message.replyToMessageId ?? null),
         );
         return {
           id: message.id,
@@ -391,106 +404,6 @@ export async function decryptHistoryPageAction({ buildSharedChatKeyId, loadShare
   }
 
   return olderMessages;
-}
-
-export interface LoadOlderMessagesActionContext {
-  loadingOlderMessages: boolean;
-  hasMoreMessagesBefore: boolean;
-  selectedLink: string | null;
-  activeConversation: ConversationResponse | null;
-  messages: DecryptedMessage[];
-  setLoadingOlderMessages: React.Dispatch<React.SetStateAction<boolean>>;
-  isDesktop: boolean;
-  decryptHistoryPage: (data: ConversationResponse, link: string) => Promise<DecryptedMessage[]>;
-  selectedLinkRef: React.RefObject<string | null>;
-  activeConversationRef: React.RefObject<ConversationResponse | null>;
-  messagesViewportRef: React.RefObject<HTMLDivElement | null>;
-  setHasMoreMessagesBefore: React.Dispatch<React.SetStateAction<boolean>>;
-  setMessages: React.Dispatch<React.SetStateAction<DecryptedMessage[]>>;
-  sanitizeMessages: (items: DecryptedMessage[]) => DecryptedMessage[];
-  isMessageMarkedDeleted: (messageId: string) => boolean;
-  animatedMessageIdsRef: React.RefObject<Set<string>>;
-  preservingHistoryScrollRef: React.RefObject<boolean>;
-  messagesAtBottomRef: React.RefObject<boolean>;
-  setShowScrollToBottomButton: React.Dispatch<React.SetStateAction<boolean>>;
-  prependScrollSnapshotRef: React.RefObject<{ previousHeight: number; previousTop: number; } | null>;
-  selfId: string | null;
-}
-
-export async function loadOlderMessagesAction({ loadingOlderMessages, hasMoreMessagesBefore, selectedLink, activeConversation, messages, setLoadingOlderMessages, isDesktop, decryptHistoryPage, selectedLinkRef, activeConversationRef, messagesViewportRef, setHasMoreMessagesBefore, setMessages, sanitizeMessages, isMessageMarkedDeleted, animatedMessageIdsRef, preservingHistoryScrollRef, messagesAtBottomRef, setShowScrollToBottomButton, prependScrollSnapshotRef, selfId }: LoadOlderMessagesActionContext): Promise<void> {
-  if (loadingOlderMessages || !hasMoreMessagesBefore || !selectedLink || !activeConversation || messages.length === 0) {
-    return;
-  }
-
-  const oldestMessage = messages[0];
-  const chatType = activeConversation.chatType;
-  if (!oldestMessage?.createdAt || !chatType) return;
-
-  setLoadingOlderMessages(true);
-  try {
-    const pageLimit = isDesktop ? HISTORY_PAGE_SIZE_DESKTOP : HISTORY_PAGE_SIZE_MOBILE;
-    const query = new URLSearchParams({
-      limit: String(pageLimit),
-      before: oldestMessage.createdAt,
-      chatType,
-    });
-    const data = await apiRequest<ConversationResponse>(
-      `/api/chats/${encodeURIComponent(selectedLink)}?${query.toString()}`,
-      { method: "GET", cache: "no-store" },
-    );
-
-    const olderMessages = await decryptHistoryPage(data, selectedLink);
-    if (selectedLinkRef.current !== selectedLink || activeConversationRef.current?.conversationId !== activeConversation.conversationId) return;
-
-    const viewport = messagesViewportRef.current;
-    const previousHeight = viewport?.scrollHeight ?? 0;
-    const previousTop = viewport?.scrollTop ?? 0;
-    let appliedOlderMessages: DecryptedMessage[] = [];
-    let nextMessagesSnapshot: DecryptedMessage[] = messages;
-
-    setHasMoreMessagesBefore(Boolean(data.hasMoreBefore));
-    setMessages((prev) => {
-      const sanitizedPrev = sanitizeMessages(prev);
-      const uniqueOlderMessages = olderMessages.filter(
-        (message) => !isMessageMarkedDeleted(message.id) && !sanitizedPrev.some((current) => current.id === message.id),
-      );
-      appliedOlderMessages = uniqueOlderMessages;
-      nextMessagesSnapshot =
-        uniqueOlderMessages.length > 0
-          ? sanitizeMessages([...uniqueOlderMessages, ...sanitizedPrev].sort(compareMessagesByTime))
-          : sanitizedPrev;
-      return nextMessagesSnapshot;
-    });
-    if (appliedOlderMessages.length > 0) {
-      appliedOlderMessages.forEach((message) => {
-        animatedMessageIdsRef.current.add(message.id);
-      });
-      preservingHistoryScrollRef.current = true;
-      messagesAtBottomRef.current = false;
-      setShowScrollToBottomButton(true);
-      prependScrollSnapshotRef.current = { previousHeight, previousTop };
-    }
-
-    const currentConversation = activeConversationRef.current;
-    if (currentConversation && currentConversation.chatType === data.chatType) {
-      const nextConversation: ConversationResponse = {
-        ...currentConversation,
-        conversationId: currentConversation.conversationId ?? null,
-        chatType: currentConversation.chatType,
-        messages: currentConversation.messages ?? [],
-        hasMoreBefore: Boolean(data.hasMoreBefore),
-      };
-      cacheConversationSnapshot(selfId, selectedLink, {
-        savedAt: Date.now(),
-        conversation: nextConversation,
-        messages: nextMessagesSnapshot,
-      });
-    }
-  } catch {
-    // best-effort pagination
-  } finally {
-    setLoadingOlderMessages(false);
-  }
 }
 
 export interface RotateSharedKeyActionContext {
@@ -543,6 +456,8 @@ export async function rotateSharedKeyAction({ selfId, ensureOwnE2EReady, t, buil
     }
   }
   const nextVersion = (data.latestVersion ?? data.keyVersion ?? 0) + 1;
+  const own = await ensureOwnE2EReady();
+  membersWithKey = await trustedSharedKeyRecipients(selfId ?? "", own.publicKeyBase64, membersWithKey);
   const sharedKeyBase64 = await generateSharedKeyBase64();
   const encryptedKeys = await Promise.all(
     membersWithKey.map(async (member) => ({
@@ -679,10 +594,12 @@ export function decryptSharedChatPreviews({ chats, decryptedPreviewFingerprintRe
                   cipherText: payload.cipherText,
                   iv: payload.iv,
                   keyBase64,
+                    expected: sharedV3Context(chatType, chatId, chat.lastMessageSenderId ?? "", payload.keyVersion, undefined, undefined, "preview"),
                 }),
               fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
               logger: cryptoDiagnosticRef.current,
             }),
+          sharedV3Context(chatType, chatId, chat.lastMessageSenderId ?? "", payload.keyVersion, undefined, undefined, "preview"),
         );
         const prefix =
           chat.chatType === "group" && chat.lastMessageSenderAlias
@@ -740,7 +657,7 @@ export interface PushOptimisticMessageActionContext {
 export function pushOptimisticMessageAction({ selfId, selfProfile, currentUserIdRef, activeChat, messages, replyToMessageId, messagesAtBottomRef, userSentMessageRef, setShowScrollToBottomButton, setActiveUnreadCount, setMessages, sanitizeMessages, setChats }: PushOptimisticMessageActionContext, payloadText: string, options?: { replyToMessageId?: string | null; id?: string }): string | null {
   const effectiveSelfId = selfId ?? selfProfile?.id ?? currentUserIdRef.current ?? null;
   if (!effectiveSelfId || !activeChat || !payloadText || !payloadText.trim()) return null;
-  const optimisticId = options?.id ?? `optimistic:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  const optimisticId = options?.id ?? (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `optimistic:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`);
   const lastMsg = messages[messages.length - 1];
   const lastTs = lastMsg?.createdAt ? Date.parse(lastMsg.createdAt) : 0;
   const nowTs = Date.now();

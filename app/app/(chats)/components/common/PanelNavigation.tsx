@@ -26,7 +26,9 @@ export function PanelNavigation({ children, direction = "forward", className = "
   const reduced = useReducedMotion();
   return <div data-panel-navigation className={`relative grid min-w-0 grid-cols-1 ${className}`}>
     <MotionConfig reducedMotion="user">
-      {reduced ? children : <AnimatePresence mode="sync" custom={direction} initial={false}>
+      {reduced ? Children.map(children, child => isValidElement<{ initial?: false }>(child)
+        ? cloneElement(child, { initial: false })
+        : child) : <AnimatePresence mode="sync" custom={direction} initial={false}>
         {Children.map(children, (child, index) => isValidElement(child)
           ? <NavigationScreen key={child.key ?? index} direction={direction} element={child as ReactElement<{ inert?: boolean; "aria-hidden"?: boolean }>} />
           : child)}

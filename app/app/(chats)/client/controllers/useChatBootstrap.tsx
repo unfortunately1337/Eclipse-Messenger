@@ -1,14 +1,18 @@
 "use client";
+import { startV3ProofService, V3_TRUST_UPDATED } from "@/lib/client/e2ee-v3-runtime";
 
 import { useAccountNavigationRefs } from "../state/account-state";
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { apiRequest } from "@/lib/client/http";
+import { currentRealtime } from "@/lib/client/realtime/connection";
+import { readPeerTrust, subscribePeerTrust } from "@/lib/client/peer-key-trust";
 
 import { type ConversationChatType, type ChatSummary, type GroupModalData, type ChannelModalData, type ProfileBatchItem } from "../../types";
 
-import { profileByIdInMemoryCache, chatMemory, saveChatListSessionCache, saveChatListPersistentCache } from "../chat-cache";
+import { profileByIdInMemoryCache, chatMemory, saveChatListCaches } from "../chat-cache";
+import { deferCacheWrite } from "@/lib/client/deferred-cache-write";
 
 import { PROFILE_CACHE_TTL_MS } from "../config";
 
@@ -25,7 +29,7 @@ import {
   mergeProfilesToCacheAction,
   ensureProfilesBatchAction
 } from "../chat-bootstrap";
-import { openConversationAction } from "../open-conversation";
+import { openConversationAction, type OpenConversationOptions } from "../open-conversation";
 
 import type { ActiveConversationModel } from "./useActiveConversation";
 import type { ChatPageStateModel } from "./useChatPageState";
@@ -51,14 +55,14 @@ export interface ChatBootstrapSources {
     conversationRequest: Pick<ChatPageStateModel["conversationRequest"], "setDecryptingConversation" | "setLoadingChats" | "setChatListResolvedOnce" | "setSyncing" | "setLoadingConversation">;
     messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "loadingMoreChats" | "setUnreadByLink" | "setHasMoreChats" | "setChatsCursor" | "readMarkersRef" | "readReceiptsRef" | "setLoadingMoreChats" | "unreadByLink" | "hasMoreChats" | "chatsCursor">;
     identity: Pick<ChatPageStateModel["identity"], "e2eIdentityReady" | "setPrivateKey" | "setSelfPublicKey" | "setE2EIdentityReady" | "setE2EBootstrapCompleted" | "privateKey" | "cryptoDiagnosticRef" | "privateKeyRef">;
-    storyDraft: Pick<ChatPageStateModel["storyDraft"], "setStoryFeed" | "skipNextInitialStoriesReloadRef" | "setStoriesLoading" | "skipNextInitialChatReloadRef" | "setStoryReplyTarget">;
+    storyDraft: Pick<ChatPageStateModel["storyDraft"], "setStoryFeed" | "skipNextInitialStoriesReloadRef" | "setStoriesLoading" | "setStoryReplyTarget">;
     appearance: Pick<ChatPageStateModel["appearance"], "setMessageHelperId">;
     secretChatDraft: Pick<ChatPageStateModel["secretChatDraft"], "setSecretChatExpiresAt">;
 
   };
   elements: Pick<ChatElementStateModel, "sanitizeMessages"> & {
     conversationElement: Pick<ChatElementStateModel["conversationElement"], "profileDetailsInFlightRef" | "groupModalCacheRef" | "groupDetailsInFlightRef" | "channelModalCacheRef" | "channelDetailsInFlightRef" | "contactsForAddCacheRef" | "decryptedPreviewFingerprintRef" | "peerPublicKeyByLinkRef">;
-    conversationRequest: Pick<ChatElementStateModel["conversationRequest"], "loadingMoreChatsRef" | "listCacheHydratedRef" | "inflightHydrationRef" | "openConversationInFlightRef" | "inflightChatListRequestKeyRef" | "conversationRequestSeqRef" | "openConversationRef">;
+    conversationRequest: Pick<ChatElementStateModel["conversationRequest"], "loadingMoreChatsRef" | "listCacheHydratedRef" | "inflightHydrationRef" | "openConversationInFlightRef" | "inflightChatListRequestsRef" | "conversationRequestSeqRef" | "openConversationRef">;
     messageDelivery: Pick<ChatElementStateModel["messageDelivery"], "sentReadReceiptIdsRef" | "reactionInFlightRef">;
     storyAndViewport: Pick<ChatElementStateModel["storyAndViewport"], "setHasMoreMessagesBefore">;
 
@@ -86,7 +90,7 @@ export interface ChatBootstrapModel {
   } | null>) | null>;
   prewarmSharedKeysForChatPreviews: (chatItems: import("@/app/app/(chats)/types").ChatSummary[]) => Promise<void>;
   loadSecretChatsRef: React.RefObject<() => Promise<void>>;
-  loadChatPage: (cursor: string | null, mode: "replace" | "append") => Promise<void>;
+  loadChatPage: (cursor: string | null, mode: "replace" | "append", requireSuccess?: boolean) => Promise<void>;
   readProfileFromCache: (userId: string) => import("@/app/app/(chats)/types").ProfileBatchItem | null;
   ensureProfilesBatch: (userIds: string[]) => Promise<void>;
 }
@@ -108,16 +112,29 @@ export function useChatBootstrap(sources: ChatBootstrapSources, deferred: ChatBo
   const { setDecryptingConversation, setLoadingChats, setChatListResolvedOnce, setSyncing, setLoadingConversation } = sources.page.conversationRequest;
   const { loadingMoreChats, setUnreadByLink, setHasMoreChats, setChatsCursor, readMarkersRef, readReceiptsRef, setLoadingMoreChats, unreadByLink, hasMoreChats, chatsCursor } = sources.page.messageInteraction;
   const { e2eIdentityReady, setPrivateKey, setSelfPublicKey, setE2EIdentityReady, setE2EBootstrapCompleted, privateKey, cryptoDiagnosticRef, privateKeyRef } = sources.page.identity;
-  const { setStoryFeed, skipNextInitialStoriesReloadRef, setStoriesLoading, skipNextInitialChatReloadRef, setStoryReplyTarget } = sources.page.storyDraft;
+  const { setStoryFeed, skipNextInitialStoriesReloadRef, setStoriesLoading, setStoryReplyTarget } = sources.page.storyDraft;
   const { setMessageHelperId } = sources.page.appearance;
   const { setSecretChatExpiresAt } = sources.page.secretChatDraft;
   const { sanitizeMessages } = sources.elements;
   const { profileDetailsInFlightRef, groupModalCacheRef, groupDetailsInFlightRef, channelModalCacheRef, channelDetailsInFlightRef, contactsForAddCacheRef, decryptedPreviewFingerprintRef, peerPublicKeyByLinkRef } = sources.elements.conversationElement;
-  const { loadingMoreChatsRef, listCacheHydratedRef, inflightHydrationRef, openConversationInFlightRef, inflightChatListRequestKeyRef, conversationRequestSeqRef, openConversationRef } = sources.elements.conversationRequest;
+  const { loadingMoreChatsRef, listCacheHydratedRef, inflightHydrationRef, openConversationInFlightRef, inflightChatListRequestsRef, conversationRequestSeqRef, openConversationRef } = sources.elements.conversationRequest;
   const { sentReadReceiptIdsRef, reactionInFlightRef } = sources.elements.messageDelivery;
   const { setHasMoreMessagesBefore } = sources.elements.storyAndViewport;
   const { clearChatListLongPress, setReadReceiptMarker } = sources.interaction;
   const { ensureCreateChatContacts, sendReadReceipt } = sources.callbacks;
+
+  useEffect(() => {
+    if (!selfId || !e2eIdentityReady) return;
+    const stop = startV3ProofService(selfId);
+    const refresh = () => {
+      decryptedPreviewFingerprintRef.current = {};
+      setChats(previous => previous.map(chat => chat.lastMessage.startsWith("Подтверждаем подпись") ? { ...chat, lastMessage: "Сообщение" } : chat));
+      const link = selectedLinkRef.current, active = activeConversationRef.current;
+      if (link && active) void openConversationRef.current(link, { force: true, revalidate: true, chatType: active.chatType });
+    };
+    window.addEventListener(V3_TRUST_UPDATED, refresh);
+    return () => { stop(); window.removeEventListener(V3_TRUST_UPDATED, refresh); };
+  }, [selfId, e2eIdentityReady, activeConversationRef, selectedLinkRef, openConversationRef, decryptedPreviewFingerprintRef, setChats]);
 
   const activeGroupModalSeed = useMemo<GroupModalData | null>(() => {
     if (!activeChat || activeChat.chatType !== "group") return null;
@@ -315,7 +332,7 @@ export function useChatBootstrap(sources: ChatBootstrapSources, deferred: ChatBo
     void loadSecretChats();
 
     const interval = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      if (typeof document !== "undefined" && document.visibilityState === "visible" && currentRealtime()?.state !== "connected") {
         void loadSecretChats();
       }
     }, 8000);
@@ -334,24 +351,22 @@ export function useChatBootstrap(sources: ChatBootstrapSources, deferred: ChatBo
     };
   }, [selfId, loadSecretChats]);
 
-  useEffect(() => {
-    return bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, setPrivateKey, setSelfPublicKey, setE2EIdentityReady, setE2EBootstrapCompleted, listCacheHydratedRef, setChats, setStoryFeed, setMessages, setUnreadByLink, setHasMoreChats, setChatsCursor, setActiveConversation, setMessageHelperId, setReplyToMessageId, setEditTarget, setSelectedLink, requestedChatLink, readMarkersRef, readReceiptsRef, sentReadReceiptIdsRef, profileFetchInFlightRef, profileDetailsInFlightRef, groupDetailsInFlightRef, channelDetailsInFlightRef, inflightHydrationRef, openConversationInFlightRef, reactionInFlightRef, sharedKeyWarmupAtRef, groupModalCacheRef, channelModalCacheRef, contactsForAddCacheRef, sharedKeyServerCacheRef: deferred.history.sharedKeyServerCacheRef, setSelfId, setSelfProfile, skipNextInitialStoriesReloadRef, setStoriesLoading, selectedLink, skipNextInitialChatReloadRef, setLoadingChats, setChatListResolvedOnce, setSyncing, resolveAndSyncOwnE2EIdentity: deferred.history.resolveAndSyncOwnE2EIdentity, setErrorText, ensureCreateChatContacts, t, loadChatPage });
-  }, [t]);
-
   const loadChatPage = useCallback(
-    async (cursor: string | null, mode: "replace" | "append") => {
-      return loadChatPageAction({ loadingMoreChatsRef, setLoadingMoreChats, chatsRef, setLoadingChats, isDesktop, inflightChatListRequestKeyRef, setReadReceiptMarker, setChats, setUnreadByLink, setHasMoreChats, setChatsCursor, prewarmSharedKeysForChatPreviews, selectedLink, setStoryReplyTarget, setErrorText, t, setChatListResolvedOnce }, cursor, mode);
+    async (cursor: string | null, mode: "replace" | "append", requireSuccess?: boolean) => {
+      return loadChatPageAction({ loadingMoreChatsRef, setLoadingMoreChats, chatsRef, setLoadingChats, isDesktop, inflightChatListRequestsRef, setReadReceiptMarker, setChats, setUnreadByLink, setHasMoreChats, setChatsCursor, prewarmSharedKeysForChatPreviews, selectedLink, setStoryReplyTarget, setErrorText, t, setChatListResolvedOnce }, cursor, mode, requireSuccess);
     },
     [isDesktop, prewarmSharedKeysForChatPreviews, setReadReceiptMarker, t],
   );
+  const loadChatPageRef = useRef(loadChatPage);
+  loadChatPageRef.current = loadChatPage;
 
   useEffect(() => {
-    if (skipNextInitialChatReloadRef.current) {
-      skipNextInitialChatReloadRef.current = false;
-      return;
-    }
-    void loadChatPage(null, "replace");
-  }, [loadChatPage]);
+    return bootstrapChatIdentity({ currentSessionIdRef, currentUserIdRef, setPrivateKey, setSelfPublicKey, setE2EIdentityReady, setE2EBootstrapCompleted, listCacheHydratedRef, setChats, setStoryFeed, setMessages, setUnreadByLink, setHasMoreChats, setChatsCursor, setActiveConversation, setMessageHelperId, setReplyToMessageId, setEditTarget, setSelectedLink, requestedChatLink, readMarkersRef, readReceiptsRef, sentReadReceiptIdsRef, profileFetchInFlightRef, profileDetailsInFlightRef, groupDetailsInFlightRef, channelDetailsInFlightRef, inflightHydrationRef, openConversationInFlightRef, reactionInFlightRef, sharedKeyWarmupAtRef, groupModalCacheRef, channelModalCacheRef, contactsForAddCacheRef, sharedKeyServerCacheRef: deferred.history.sharedKeyServerCacheRef, setSelfId, setSelfProfile, skipNextInitialStoriesReloadRef, setStoriesLoading, selectedLink, setLoadingChats, setChatListResolvedOnce, setSyncing, resolveAndSyncOwnE2EIdentity: deferred.history.resolveAndSyncOwnE2EIdentity, setErrorText, ensureCreateChatContacts, t, loadChatPage: (...args) => loadChatPageRef.current(...args) });
+  }, [t]);
+
+  useEffect(() => {
+    if (selfId) void prewarmSharedKeysForChatPreviews(chatsRef.current);
+  }, [selfId, prewarmSharedKeysForChatPreviews, chatsRef]);
 
   useEffect(() => {
     if (chats.length === 0) {
@@ -367,8 +382,8 @@ export function useChatBootstrap(sources: ChatBootstrapSources, deferred: ChatBo
       selfId: selfId ?? undefined,
     };
     if (selfId) {
-      saveChatListSessionCache(selfId, chatMemory.chatsListInMemoryCache);
-      saveChatListPersistentCache(selfId, chatMemory.chatsListInMemoryCache);
+      const snapshot = chatMemory.chatsListInMemoryCache;
+      return deferCacheWrite(() => saveChatListCaches(selfId, snapshot));
     }
   }, [chats, unreadByLink, hasMoreChats, chatsCursor, selectedLink, selfId]);
 
@@ -429,13 +444,33 @@ export function useChatBootstrap(sources: ChatBootstrapSources, deferred: ChatBo
     [flushQueuedProfilesBatch, readProfileFromCache],
   );
 
-  const openConversation = useCallback(async (link: string, options?: {
-    force?: boolean;
-    revalidate?: boolean;
-    chatType?: ConversationChatType
+  useEffect(() => {
+    if (!selfId) return;
+    let cancelled = false;
+    const refreshTrustedPeer = () => {
+      const conversation = activeConversationRef.current;
+      if (conversation?.chatType !== "direct" || !conversation.peer || conversation.peer.isBot ||
+          conversation.conversationId?.startsWith("secret:") || selectedLinkRef.current?.startsWith("secret-")) return;
+      const peerId = conversation.peer.id;
+      void readPeerTrust(selfId, peerId).then(trust => {
+        if (cancelled || currentUserIdRef.current !== selfId || !trust || trust.pending) return;
+        setActiveConversation(previous => {
+          if (previous?.chatType !== "direct" || previous.peer?.id !== peerId || previous.conversationId?.startsWith("secret:")) return previous;
+          if (previous.peer.publicKey === trust.publicKey && previous.clientTrustedPeerFingerprint === trust.fingerprint) return previous;
+          return { ...previous, clientTrustedPeerFingerprint: trust.fingerprint, peer: { ...previous.peer, publicKey: trust.publicKey } };
+        });
+      }).catch(() => {}); // Sending independently fails closed if storage is unavailable.
+    };
+    refreshTrustedPeer();
+    const unsubscribe = subscribePeerTrust(refreshTrustedPeer);
+    return () => { cancelled = true; unsubscribe(); };
+  }, [selfId, activeConversation?.peer?.id, activeConversation?.peer?.publicKey, activeConversation?.clientTrustedPeerFingerprint, activeConversationRef, currentUserIdRef, selectedLinkRef, setActiveConversation]);
 
-  }) => {
-    return openConversationAction({ chats, selectedSearchTargetRef, openConversationInFlightRef, conversationRequestSeqRef, selectedLinkRef, activeConversationRef, setActiveConversation, setMessages, setHasMoreMessagesBefore, setDecryptingConversation, setInspectedDetailsEntity, setLoadingConversation, t, currentUserIdRef, selfId, setSecretChatExpiresAt, ensureOwnE2EReady: deferred.history.ensureOwnE2EReady, decryptMessageWithRecovery: deferred.history.decryptMessageWithRecovery, cryptoDiagnosticRef, unreadByLink, sanitizeMessages, ensureProfilesBatch, sendReadReceipt, setErrorText, isDesktop, setSelectedLink, router, setChats, setReadReceiptMarker, mergeProfilesToCache, peerPublicKeyByLinkRef, messagesRef: deferred.reactions.realtimeHandler.messagesRef, buildSharedChatKeyId: deferred.history.buildSharedChatKeyId, loadSharedKeyByVersion: deferred.history.loadSharedKeyByVersion, ensureSharedKeyFromServer: deferred.history.ensureSharedKeyFromServer, privateKeyRef, suppressRequestedChatSyncRef, setProfileData, setDesktopDetailsPanelOpen, setProfileModalOpen }, link, options);
+  const conversationFetchRef = useRef<AbortController | null>(null);
+  useIsomorphicLayoutEffect(() => () => conversationFetchRef.current?.abort(), [selfId]);
+
+  const openConversation = useCallback(async (link: string, options?: OpenConversationOptions) => {
+    return openConversationAction({ chats, selectedSearchTargetRef, openConversationInFlightRef, conversationRequestSeqRef, conversationFetchRef, selectedLinkRef, activeConversationRef, setActiveConversation, setMessages, setHasMoreMessagesBefore, setDecryptingConversation, setInspectedDetailsEntity, setLoadingConversation, t, currentUserIdRef, selfId, setSecretChatExpiresAt, ensureOwnE2EReady: deferred.history.ensureOwnE2EReady, decryptMessageWithRecovery: deferred.history.decryptMessageWithRecovery, cryptoDiagnosticRef, unreadByLink, sanitizeMessages, ensureProfilesBatch, sendReadReceipt, setErrorText, isDesktop, setSelectedLink, router, setChats, setReadReceiptMarker, mergeProfilesToCache, peerPublicKeyByLinkRef, messagesRef: deferred.reactions.realtimeHandler.messagesRef, buildSharedChatKeyId: deferred.history.buildSharedChatKeyId, loadSharedKeyByVersion: deferred.history.loadSharedKeyByVersion, ensureSharedKeyFromServer: deferred.history.ensureSharedKeyFromServer, privateKeyRef, suppressRequestedChatSyncRef, setProfileData, setDesktopDetailsPanelOpen, setProfileModalOpen }, link, options);
   }, [chats, ensureProfilesBatch, isDesktop, mergeProfilesToCache, privateKey, sanitizeMessages, selfId, t]);
 
   openConversationRef.current = openConversation;

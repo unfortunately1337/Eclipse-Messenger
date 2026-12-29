@@ -2,10 +2,13 @@
 
 import { SecretChatInfoDialog } from "../../components/common/SecretChatInfoDialog";
 
+import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { AnimatePresence, motion } from "framer-motion";
 import { isRealMediaAvatar } from "@/components/ui/media";
-import { AvatarMediaViewerModal } from "../../components/common/AvatarMediaViewerModal";
-import { CollectibleUsernameModal } from "../../components/common/CollectibleUsernameModal";
+
+const AvatarMediaViewerModal = dynamic(() => import("../../components/common/AvatarMediaViewerModal").then(module => module.AvatarMediaViewerModal), { ssr: false, loading: () => null });
+const CollectibleUsernameModal = dynamic(() => import("../../components/common/CollectibleUsernameModal").then(module => module.CollectibleUsernameModal), { ssr: false, loading: () => null });
 
 import { showAppToast } from "@/lib/client/app-toast";
 
@@ -27,7 +30,8 @@ import type { ChatStoriesModel } from "../controllers/useChatStories";
 import { bindProfileLinkEditor, type ProfileLinkEditorSources } from "../bindings/ProfileLinkEditor";
 
 export interface AccountOverlaysOwnSources {
-  readonly page: Pick<ChatPageStateModel, "settingsPanelOpen" | "settingsDrawerLoaded" | "liveBackgroundLayerSettings" | "setChatListMenuOpen" | "requestedSettingsParam" | "avatarViewerData" | "setAvatarViewerData" | "profileData" | "contactDraftDisplayName"> & {
+  readonly page: Pick<ChatPageStateModel, "ownProfileSurface" | "editingOwnProfile" | "settingsPanelOpen" | "settingsDrawerLoaded" | "liveBackgroundLayerSettings" | "setChatListMenuOpen" | "requestedSettingsParam" | "finishProfileMoonsExit" | "moonsFromProfile" | "walletOwnerId" | "avatarViewerData" | "setAvatarViewerData" | "profileData" | "contactDraftDisplayName"> & {
+    dataSaver: ChatPageStateModel["dataSaver"];
     profileNavigation: Pick<ChatPageStateModel["profileNavigation"], "qrModalProfile" | "setQrModalProfile">;
     account: Pick<ChatPageStateModel["account"], "selfProfile" | "setSelfProfile" | "selfId">;
     storyDraft: Pick<ChatPageStateModel["storyDraft"], "animateSelfStoryRing">;
@@ -46,7 +50,7 @@ export interface AccountOverlaysOwnSources {
 export type AccountOverlaysSources = AccountOverlaysOwnSources & ProfileLinkEditorSources;
 
 export function AccountOverlays({ sources }: { sources: AccountOverlaysSources }) {
-  const { settingsPanelOpen, settingsDrawerLoaded, liveBackgroundLayerSettings, setChatListMenuOpen, requestedSettingsParam, avatarViewerData, setAvatarViewerData, profileData, contactDraftDisplayName } = sources.page;
+  const { ownProfileSurface, settingsPanelOpen, settingsDrawerLoaded, liveBackgroundLayerSettings, setChatListMenuOpen, requestedSettingsParam, finishProfileMoonsExit, moonsFromProfile, walletOwnerId, avatarViewerData, setAvatarViewerData, profileData, contactDraftDisplayName } = sources.page;
   const { qrModalProfile, setQrModalProfile } = sources.page.profileNavigation;
   const { selfProfile, setSelfProfile, selfId } = sources.page.account;
   const { animateSelfStoryRing } = sources.page.storyDraft;
@@ -58,6 +62,12 @@ export function AccountOverlays({ sources }: { sources: AccountOverlaysSources }
   const { leftSidebarThemeStyle, chatProfileModalThemeStyle } = sources.active;
   const { mobileChatOpen } = sources.presentation;
   const { selfStoryGroup } = sources.stories;
+  const avatarViewerOpen = Boolean(avatarViewerData?.open && isRealMediaAvatar(avatarViewerData?.mediaUrl));
+  const collectibleOpen = Boolean(ownProfileSurface.collectibleUsername || collectibleModalUsername);
+  const [avatarViewerMounted, setAvatarViewerMounted] = useState(avatarViewerOpen);
+  const [collectibleMounted, setCollectibleMounted] = useState(collectibleOpen);
+  useEffect(() => { if (avatarViewerOpen) setAvatarViewerMounted(true); }, [avatarViewerOpen]);
+  useEffect(() => { if (collectibleOpen) setCollectibleMounted(true); }, [collectibleOpen]);
   return (
     <>
       <AnimatePresence>
@@ -87,11 +97,14 @@ export function AccountOverlays({ sources }: { sources: AccountOverlaysSources }
       </AnimatePresence>
       <ProfileLinkEditor {...bindProfileLinkEditor(sources)} />
       {(settingsPanelOpen || settingsDrawerLoaded) && <SettingsDrawer
+        fromProfile={sources.page.editingOwnProfile}
         isOpen={settingsPanelOpen}
+        isDesktop={isDesktop}
         onTransitionComplete={handleSettingsTransitionComplete}
         onClose={closeSettingsPanel}
         selfProfile={selfProfile}
         setSelfProfile={setSelfProfile}
+        dataSaver={sources.page.dataSaver}
         liveBackgroundSettings={liveBackgroundLayerSettings}
         onUpdateLiveBackgroundSettings={handleSettingsThemeUpdate}
         uiAccentStyle={uiAccentStyle}
@@ -101,12 +114,15 @@ export function AccountOverlays({ sources }: { sources: AccountOverlaysSources }
         clearChatMemoryCaches={clearChatMemoryCaches}
         setChatListMenuOpen={setChatListMenuOpen}
         requestedSettingsParam={requestedSettingsParam}
+        onProfileMoonsExit={finishProfileMoonsExit}
+        moonsFromProfile={moonsFromProfile}
+        walletOwnerId={walletOwnerId}
         selfStoryGroup={selfStoryGroup}
         animateStoryRing={animateSelfStoryRing}
         onOpenStory={openSettingsStory}
       />}
-      <AvatarMediaViewerModal
-        open={Boolean(avatarViewerData?.open && isRealMediaAvatar(avatarViewerData?.mediaUrl))}
+      {(avatarViewerOpen || avatarViewerMounted) ? <AvatarMediaViewerModal
+        open={avatarViewerOpen}
         onClose={() => setAvatarViewerData(null)}
         mediaUrl={avatarViewerData?.mediaUrl}
         title={avatarViewerData?.title ?? ""}
@@ -115,16 +131,18 @@ export function AccountOverlays({ sources }: { sources: AccountOverlaysSources }
         showUploadTimestamp={avatarViewerData?.showUploadTimestamp}
         fallbackText={avatarViewerData?.fallbackText}
         zIndex={350}
-      />
+      /> : null}
       <SecretChatInfoDialog open={secretChatInfoOpen} onOpenChange={setSecretChatInfoOpen} desktop={isDesktop} panelStyle={chatProfileModalThemeStyle} />
-      <CollectibleUsernameModal
-        isOpen={Boolean(collectibleModalUsername)}
-        username={collectibleModalUsername}
-        onClose={() => setCollectibleModalUsername(null)}
+      {(collectibleOpen || collectibleMounted) ? <CollectibleUsernameModal
+        isOpen={collectibleOpen}
+        username={ownProfileSurface.collectibleUsername ?? collectibleModalUsername}
+        onClose={() => ownProfileSurface.collectibleUsername ? ownProfileSurface.setCollectibleUsername(null) : setCollectibleModalUsername(null)}
         showToast={showAppToast}
-        isSelf={Boolean(profileData && profileData.id === selfId)}
-        ownerName={contactExists && contactDraftDisplayName ? contactDraftDisplayName : profileData?.displayName}
-      />
+        isSelf={Boolean(ownProfileSurface.collectibleUsername || (profileData && profileData.id === selfId))}
+        ownerName={ownProfileSurface.collectibleUsername ? ownProfileSurface.profile?.displayName : contactExists && contactDraftDisplayName ? contactDraftDisplayName : profileData?.displayName}
+        ownerAvatarUrl={ownProfileSurface.collectibleUsername ? ownProfileSurface.profile?.avatarUrl : profileData?.avatarUrl}
+        ownerLink={ownProfileSurface.collectibleUsername ? ownProfileSurface.profile?.link : profileData?.link}
+      /> : null}
     </>
   );
 }

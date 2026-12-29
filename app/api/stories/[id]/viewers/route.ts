@@ -3,6 +3,9 @@ import { requireUserFromRequest } from "@/lib/server/auth";
 import { ensureCsrfCookie } from "@/lib/server/csrf";
 import { applyCors, handleOptions, jsonError, jsonOk, HttpError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
+import { refreshPresenceSnapshot } from "@/lib/server/presence";
+
+const viewerFields = { id: true, link: true, displayName: true, avatarUrl: true } as const;
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -30,44 +33,49 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       }),
       prisma.storyView.findMany({
         where: { storyId: story.id },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit ?? undefined,
         select: {
           id: true,
           createdAt: true,
-          viewer: {
-            select: {
-              id: true,
-              link: true,
-              displayName: true,
-              avatarUrl: true,
-            },
-          },
+          viewer: { select: viewerFields },
         },
       }),
     ]);
 
-    const likedUserIds = new Set(
-      (
-        await prisma.storyLike.findMany({
-          where: { storyId: story.id, userId: { in: viewers.map((view) => view.viewer.id) } },
-          select: { userId: true },
-        })
-      ).map((like) => like.userId),
-    );
+    const likes = await prisma.storyLike.findMany({
+      where: { storyId: story.id, ...(limit === null ? {} : { userId: { in: viewers.map(view => view.viewer.id) } }) },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { userId: true, user: { select: viewerFields } },
+    });
+    const likedUserIds = new Set(likes.map(like => like.userId));
+    const recentViews = viewers.map(view => ({
+      ...view.viewer,
+      viewedAt: view.createdAt.toISOString(),
+      liked: likedUserIds.has(view.viewer.id),
+    }));
+    const viewedUserIds = new Set(recentViews.map(viewer => viewer.id));
+    const orderedViewers = limit === null ? [
+      ...recentViews.filter(viewer => viewer.liked),
+      ...likes.filter(like => !viewedUserIds.has(like.userId)).map(like => ({ ...like.user, viewedAt: null, liked: true })),
+      ...recentViews.filter(viewer => !viewer.liked),
+    ] : recentViews;
+    const startedAt = Date.now();
+    const presence = limit === null
+      ? await refreshPresenceSnapshot(user.id, orderedViewers.map(viewer => viewer.id)).catch(() => null)
+      : null;
 
     const res = jsonOk({
       storyId: story.id,
       viewsCount,
-      viewers: viewers.map((view) => ({
-        id: view.viewer.id,
-        link: view.viewer.link,
-        displayName: view.viewer.displayName,
-        avatarUrl: view.viewer.avatarUrl ?? null,
-        viewedAt: view.createdAt.toISOString(),
-        liked: likedUserIds.has(view.viewer.id),
+      recentViewers: recentViews.slice(0, 3),
+      viewers: orderedViewers.map(viewer => ({
+        ...viewer,
+        onlineUntil: presence?.onlineExpiresInMsByUserId[viewer.id]
+          ? startedAt + presence.onlineExpiresInMsByUserId[viewer.id] : undefined,
       })),
     });
+    res.headers.set("Cache-Control", "private, no-store");
     ensureCsrfCookie(req, res);
     return applyCors(req, res);
   } catch (error) {

@@ -1,6 +1,9 @@
 "use client";
+
+import { directV3Context, sharedV3Context } from "../e2ee-v3-context";
+import { getActiveE2EUserId } from "../e2e";
 import { translate as t } from "@/lib/i18n/translate";
-import { apiRequest } from "@/lib/client/http";
+import { realtimeApiRequest as apiRequest } from "@/lib/client/realtime/requests";
 import { messageNotificationPreview } from "@/lib/message-notification-preview";
 import { browserLocale } from "@/lib/i18n/locale";
 import { getEmojiStatus } from "@/lib/emoji-status";
@@ -164,6 +167,7 @@ async function tryDecryptClientMessage(message: MessageNotificationEvent): Promi
             cipherText: message.cipherText,
             iv: message.iv,
             encryptedKey: message.encryptedKey,
+            expected: directV3Context(getActiveE2EUserId() ?? "", message.senderId, message.chatId.startsWith("secret:") ? `secret-${message.chatId.slice(7)}` : message.chatId, message.senderId, message.messageId, undefined, "realtime"),
           });
           if (decrypted) return decrypted;
         } catch {
@@ -178,6 +182,7 @@ async function tryDecryptClientMessage(message: MessageNotificationEvent): Promi
           cipherText: message.cipherText,
           iv: message.iv,
           keyBase64: matchingKey.keyBase64,
+          expected: sharedV3Context(message.chatId.startsWith("channel:") ? "channel" : "group", message.chatId.replace(/^(group|channel):/, ""), message.senderId, message.keyVersion, message.messageId, undefined, "realtime"),
         });
         if (decrypted) return decrypted;
       }
@@ -185,7 +190,7 @@ async function tryDecryptClientMessage(message: MessageNotificationEvent): Promi
   } catch (e) {
     console.error("Client decryption failed", e);
   }
-  return defaultText;
+  return message.cipherText ? newMessageNotificationText() : defaultText;
 }
 
 export async function showMessageNotification(
@@ -201,7 +206,7 @@ export async function showMessageNotification(
 
   const url = (options.buildChatUrl ?? buildDefaultChatUrl)(message.chatId);
   const title = message.senderName || newMessageNotificationText();
-  const decrypted = await tryDecryptClientMessage(message);
+  const decrypted = message.messageId.startsWith("gift:") ? t("Подарок") : await tryDecryptClientMessage(message);
   const ids = typeof decrypted === "string" ? [...decrypted.matchAll(/\uE000(tg-[a-f0-9]{24})\uE001/g)].slice(0, 20).map(match => match[1]) : [];
   if (ids.length) await Promise.race([
     Promise.all(ids.filter(id => !getEmojiStatus(id)).map(id => resolvePackItem(id))),
@@ -403,7 +408,7 @@ export async function initMessageNotificationsRuntime(options: RuntimeOptions): 
     // Serialize changes so a slow old heartbeat cannot reopen a chat after leaving it.
     serverStateQueue = serverStateQueue.catch(() => {}).then(async () => {
       await apiRequest("/api/realtime/notification-state", {
-        method: "POST", body: JSON.stringify({ userId: options.currentUserId, tabId, chatId }),
+        method: "POST", body: JSON.stringify({ userId: options.currentUserId, tabId, chatId, mutedChatIds: [...loadMutedChatIds(options.currentUserId)] }),
         signal: AbortSignal.timeout(4_000), keepalive: true,
       });
     }).catch(() => { /* Push suppression remains available locally if the network is down. */ });
@@ -480,3 +485,4 @@ export async function initMessageNotificationsRuntime(options: RuntimeOptions): 
     },
   };
 }
+

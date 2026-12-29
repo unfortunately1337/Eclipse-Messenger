@@ -9,6 +9,7 @@ import { getStickerEmojiBySrc } from "@/lib/client/stickers";
 import { resolveMessageMedia } from "@/lib/client/media-crypto";
 import { type DecryptedMessage, type EditTarget, type ParsedMessageContent } from "../types";
 import { normalizeMediaPreview, normalizeMediaAspectRatio } from "@/lib/media-preview";
+import { pollAttachments } from "@/lib/poll";
 import { isImagePayload, isAudioPayload, isVideoPayload, isRenderableMediaUrl } from "../helpers";
 import { deriveMusicLabel, MAX_MEDIA_ALBUM_ITEMS, MEDIA_PREFIX, serializeMusicContent } from "../chat-message-transport";
 import { getAlbumPreviewLabel } from "./message-format";
@@ -98,7 +99,7 @@ export function parseMessageContent(value: string): ParsedMessageContent {
         previewText?: string;
         isOwn?: boolean;
         question?: string;
-        options?: string[];
+        options?: string[]; correctIndices?: number[]; multiple?: boolean; allowChange?: boolean;
         quizMode?: boolean;
         correctOptionIndex?: number | null;
         expiresAt?: string | null;
@@ -134,10 +135,15 @@ export function parseMessageContent(value: string): ParsedMessageContent {
       if (
         parsed.type === "poll" &&
         typeof parsed.question === "string" &&
-        Array.isArray(parsed.options)
+        Array.isArray(parsed.options) && parsed.options.length <= 10 && parsed.options.every(o => typeof o === "string")
       ) {
         return {
           kind: "poll",
+          items: pollAttachments(parsed.items, parsed.options.length),
+          multiple: parsed.multiple === true,
+          allowChange: parsed.allowChange ?? !parsed.quizMode,
+          correctIndices: Array.isArray(parsed.correctIndices) ? parsed.correctIndices.filter(Number.isInteger)
+            : typeof parsed.correctOptionIndex === "number" ? [parsed.correctOptionIndex] : [],
           question: parsed.question,
           options: parsed.options,
           quizMode: Boolean(parsed.quizMode),

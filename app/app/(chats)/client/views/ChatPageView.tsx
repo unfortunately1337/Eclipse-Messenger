@@ -1,10 +1,14 @@
 "use client";
+import { ChatFoldersContext } from "../ChatFolders";
+import type { ChatDirectoryModel } from "../controllers/useChatDirectory";
+import { ToastMotionFrame } from "@/components/ToastMotionFrame";
+import { ChatActionFeedback } from "@/components/ChatActionFeedback";
 
 import { PANEL_TRANSITION } from "@/lib/client/panel-motion";
 
-import { Check, CircleAlert, Copy, KeySquare } from "lucide-react";
 
-import { MdDelete } from "react-icons/md";
+
+
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 
 import { CallRoomPanel } from "../lazy-panels";
@@ -25,6 +29,7 @@ import { CreationDialogs, type CreationDialogsSources } from "./CreationDialogs"
 import { AccountOverlays, type AccountOverlaysSources } from "./AccountOverlays";
 
 export interface ChatPageViewOwnSources {
+  readonly directory: Pick<ChatDirectoryModel, "folders">;
   readonly view: Pick<ChatPagePresentationModel, "inviteArrivalRef">;
   readonly presentation: Pick<ConversationPresentationModel, "mobileChatOpen">;
   readonly appearance: Pick<ChatAppearanceModel, "uiAccentStyle" | "chatActionPanelThemeStyle">;
@@ -70,6 +75,7 @@ export function ChatPageView({ sources }: { sources: ChatPageViewSources }) {
         />
         {calls.presentation && selfId && <CallRoomPanel key={`${selfId}:${calls.presentationKey}`} call={calls.presentation} selfId={selfId} glass={transparentVisual} busy={calls.busy} onJoin={calls.join} onLeave={calls.leave} />}
         <GroupCallActivityProvider key={selfId ?? "anonymous"} activities={calls.groupCalls} controller={calls}>
+        <ChatFoldersContext.Provider value={sources.directory.folders}>
         <ChatWorkspace sources={sources} />
 
         <MediaOverlays sources={sources} />
@@ -83,7 +89,7 @@ export function ChatPageView({ sources }: { sources: ChatPageViewSources }) {
         {!activeChat && (
           <AnimatePresence>
             {chatActionPanel ? (
-              <motion.div
+              <ToastMotionFrame
                 key={chatActionPanel.id}
                 initial={{ opacity: 0, y: 18, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -91,43 +97,14 @@ export function ChatPageView({ sources }: { sources: ChatPageViewSources }) {
                 transition={PANEL_TRANSITION}
                 className="pointer-events-none fixed bottom-[max(env(safe-area-inset-bottom),20px)] left-1/2 z-[9999] w-full max-w-[420px] -translate-x-1/2 px-3"
               >
-                <div
-                  className={`pointer-events-auto mx-auto flex w-full items-center gap-2.5 rounded-[24px] border px-4 py-2 text-white shadow-[0_22px_52px_rgba(0,0,0,0.5)] backdrop-blur-md ${chatActionPanelThemeStyle ? "" : "border-white/4 bg-zinc-950/96"
-                    }`}
-                  style={chatActionPanelThemeStyle}
-                >
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center text-white/92">
-                    {chatActionPanel.icon === "copy" ? (
-                      <Copy size={15} />
-                    ) : chatActionPanel.icon === "trash" ? (
-                      <MdDelete size={17} />
-                    ) : chatActionPanel.icon === "error" ? (
-                      <CircleAlert size={15} />
-                    ) : chatActionPanel.icon === "success" ? (
-                      <Check size={15} className="text-emerald-400" />
-                    ) : (
-                      <KeySquare size={15} />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 text-[13px] font-medium leading-4 text-white/94">
-                    {t(chatActionPanel.message)}
-                  </div>
-                  {chatActionPanel.actionLabel && chatActionPanel.onAction ? (
-                    <button
-                      type="button"
-                      onClick={chatActionPanel.onAction}
-                      className="shrink-0 text-[12px] font-semibold text-white/92 transition-colors hover:text-white"
-                    >
-                      {chatActionPanel.actionLabel}
-                    </button>
-                  ) : null}
-                </div>
-              </motion.div>
+                {revealed => <ChatActionFeedback panel={chatActionPanel} style={chatActionPanelThemeStyle} translate={t} animationReady={revealed} />}
+              </ToastMotionFrame>
             ) : null}
           </AnimatePresence>
         )}
 
         <AccountOverlays sources={sources} />
+        </ChatFoldersContext.Provider>
 
         <style jsx global>{`
         @keyframes profile-music-bounce {

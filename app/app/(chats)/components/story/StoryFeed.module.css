@@ -1,0 +1,30 @@
+.rail {
+  height: 96px;
+  transition: height 220ms cubic-bezier(.22,.78,.22,1);
+}
+.rail[aria-hidden="true"] {
+  height: 0;
+  transition: height 190ms cubic-bezier(.42,0,.48,1) 40ms;
+  visibility: hidden;
+}
+.rail[data-story-flight] {
+  visibility: visible;
+  pointer-events: none;
+  z-index: 12;
+}
+/* Extend the scroll clip up to the search bar without moving the row. */
+.rail[data-story-flight] .scroller {
+  padding-top: 72px;
+  margin-top: -72px;
+}
+.rail [data-story-label] {
+  transition: opacity 110ms ease 90ms, transform 130ms ease 90ms;
+}
+.rail[aria-hidden="true"] [data-story-label] {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 65ms ease, transform 90ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail[aria-hidden], .rail[aria-hidden] [data-story-label] { transition: none; }
+}

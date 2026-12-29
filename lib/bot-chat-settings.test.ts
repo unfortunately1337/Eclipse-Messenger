@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { botChatSettingsSchema, DEFAULT_BOT_CHAT_SETTINGS, resolveBotChatSettings } from "./bot-chat-settings";
+import { botChatSettingsSchema, DEFAULT_BOT_CHAT_SETTINGS, hasBotCommandsMenu, resolveBotChatSettings } from "./bot-chat-settings";
 
 describe("bot chat customization", () => {
+  it("keeps a reply keyboard independent of the slash-command button", () => {
+    const keyboard = { type: "keyboard", keyboard: [[{ text: "Помощь" }]] };
+    expect(hasBotCommandsMenu(resolveBotChatSettings({ menu: keyboard }), 1)).toBe(false);
+    expect(hasBotCommandsMenu(resolveBotChatSettings({ menu: keyboard, commands_menu: true }), 0)).toBe(false);
+    expect(hasBotCommandsMenu(resolveBotChatSettings({ menu: keyboard, commands_menu: true }), 1)).toBe(true);
+    expect(hasBotCommandsMenu(resolveBotChatSettings({}, { commands_menu: false }), 1)).toBe(false);
+    expect(hasBotCommandsMenu(resolveBotChatSettings({}), 1)).toBe(true);
+  });
   it("inherits unspecified fields and allows deliberate removal of the panel or menu", () => {
     const global = { empty_text: "Музыкальный помощник", input_placeholder: "Название песни", menu: { type: "keyboard", keyboard: [[{ text: "Помощь", message: "/help" }]] } };
     expect(resolveBotChatSettings(global, { input_placeholder: "Выберите действие" })).toMatchObject({ empty_text: "Музыкальный помощник", input_placeholder: "Выберите действие", menu: global.menu });

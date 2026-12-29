@@ -51,7 +51,7 @@ export const THEME_DOODLE_GRADIENT_MAP: Record<LiveBackgroundNeatPreset, string>
 };
 
 export const THEME_SOLID_COLOR_MAP: Record<LiveBackgroundNeatPreset, string> = {
-  none: "#ffffff",
+  none: "var(--default-message-solid, #8b5cf6)",
   neon: "#8b5cf6",
   emerald: "#22c55e",
   ocean: "#0284c7",
@@ -81,15 +81,15 @@ export function TelegramDoodleWallpaper({
   className?: string;
 }) {
   const currentSvg = THEME_SVG_MAP[presetId] || "/chat-bg-official.svg";
-  const backdropGradient = backgroundOverride || THEME_BACKDROP_MAP[presetId] || THEME_BACKDROP_MAP.none;
-  const doodleGradient = STOCK_DOODLE_OVERLAY;
+  const backdropGradient = backgroundOverride || `var(--chat-wallpaper-${presetId}, ${THEME_BACKDROP_MAP[presetId] || THEME_BACKDROP_MAP.none})`;
+  const doodleGradient = `var(--chat-pattern-ink, ${STOCK_DOODLE_OVERLAY})`;
   const maskSize = presetId === "none" ? "480px auto" : "240px auto";
 
   return (
-    <div className={`fixed inset-0 pointer-events-none z-0 overflow-hidden select-none bg-[#07080a] ${className}`}>
+    <div data-chat-wallpaper className={`fixed inset-0 pointer-events-none z-0 overflow-hidden select-none bg-[#07080a] ${className}`}>
       {/* 1. Deep atmospheric ambient gradient backdrop matching the color theme */}
-      <div
-        className="absolute inset-0"
+      <div 
+        className="absolute inset-0" 
         style={{
           background: backdropGradient,
         }}
@@ -117,15 +117,16 @@ export function TelegramDoodleWallpaper({
           maskPosition: "center top",
           WebkitMaskSize: maskSize,
           maskSize: maskSize,
-          opacity: 0.38,
+          opacity: "var(--chat-pattern-opacity, 0.38)",
         }}
       />
 
       {/* 4. Soft edge vignette that smoothly dissolves tile boundaries toward the corners */}
       <div
-        className="absolute inset-0 pointer-events-none opacity-40"
+        className="absolute inset-0 pointer-events-none"
         style={{
           background: "radial-gradient(ellipse 90% 80% at 50% 40%, transparent 45%, rgba(0,0,0,0.6) 100%)",
+          opacity: "var(--chat-wallpaper-vignette-opacity, 0.4)",
         }}
       />
       </> : null}

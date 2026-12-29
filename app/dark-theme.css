@@ -1,0 +1,93 @@
+/* One restrained dark material for panels, floating controls and portal menus. */
+html.dark {
+  --glass-ink: #f3f5fa;
+  --glass-secondary-ink: #b3bac7;
+  --glass-muted-ink: #8c95a6;
+  --material-panel-solid: #1c1c1e;
+  --material-panel-glass: rgba(29,28,31,.82);
+  --material-floating-glass: rgba(35,33,37,.64);
+  --material-menu-glass: rgba(31,29,33,.88);
+  --material-menu-filter: blur(18px) saturate(1.12);
+  --material-floating-filter: blur(18px) saturate(1.18);
+  --material-glass-sheen: linear-gradient(165deg,rgba(0,0,0,0),rgba(0,0,0,.045));
+  --material-glass-filter: blur(12px) saturate(1.12);
+  --material-border: rgba(255,255,255,.09);
+  --material-highlight: inset 0 0 0 1px rgba(255,255,255,.055), inset 0 1px 0 rgba(255,255,255,.07), 0 3px 8px rgba(0,0,0,.18);
+  --material-menu-shadow: inset 0 0 0 1px rgba(255,255,255,.06), inset 0 1px 0 rgba(255,255,255,.045), 0 12px 30px rgba(0,0,0,.3);
+}
+html.dark[data-app-transparent-visual="true"],
+html.dark :is([data-app-toast], [data-chat-action-toast]) {
+  /* Shared panels and floating controls often overlap scrolling content or video.
+     Tint and specular highlights give them depth without a live backdrop layer. */
+  --material-panel-glass: rgba(29,28,31,.94);
+  --material-floating-glass: rgba(35,33,37,.9);
+  --material-glass-filter: none;
+  --material-floating-filter: none;
+  --material-menu-filter: var(--app-popover-filter, none);
+  --app-panel-background: var(--material-panel-glass);
+  --app-panel-sheen: var(--material-glass-sheen);
+  --app-panel-filter: var(--material-glass-filter);
+  --app-panel-border: var(--material-border);
+  --app-panel-highlight: var(--material-highlight);
+  --app-panel-card-background: rgba(214,226,248,.045);
+}
+html.dark[data-app-transparent-visual="true"] :is([data-app-panel], .app-panel-surface, [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-liquid-glass], [data-message-helper][class*="rounded"]:not([data-reaction-button]), [data-chat-context-menu], [data-profile-action-menu], [data-sonner-toast]) {
+  background-color: var(--app-panel-background) !important;
+  background-image: var(--app-panel-sheen) !important;
+  border-color: var(--app-panel-border) !important;
+  box-shadow: var(--app-panel-highlight) !important;
+  -webkit-backdrop-filter: var(--app-panel-filter) !important;
+  backdrop-filter: var(--app-panel-filter) !important;
+}
+html.dark[data-app-transparent-visual="true"] :is([data-verification-details], [data-story-pack-picker], .app-chat-menu-surface) {
+  --app-panel-background: rgba(30,30,31,.84);
+  --app-panel-filter: var(--material-glass-filter);
+  --app-panel-highlight: var(--material-menu-shadow);
+}
+html.dark[data-app-transparent-visual="true"] :is([data-liquid-glass]:not([data-app-panel], .app-panel-surface), [data-message-helper][class*="rounded"]:not([data-reaction-button]), [data-chat-context-menu], [data-profile-action-menu], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
+  --app-panel-background: var(--material-floating-glass);
+  --app-panel-filter: var(--material-floating-filter);
+  --app-panel-highlight: var(--material-menu-shadow);
+}
+/* Retain the opaque backing where a sliding panel hides the sidebar. */
+html.dark[data-app-transparent-visual="true"] [data-settings-drawer] { --app-panel-background: #1f1f20; }
+html.dark[data-app-transparent-visual="true"] :is([data-app-panel], .app-panel-surface) [data-liquid-glass]:not([role="menu"], .app-chat-menu-surface, [data-chat-list-menu], [data-chat-context-menu], [data-message-meta], [data-message-helper], [data-profile-action-menu], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+/* Reading menus need a denser material than small floating media controls.
+   Keep their blur even when the menu is mounted inside the sidebar panel. */
+html.dark[data-app-transparent-visual="true"] :is(.app-chat-menu-surface, [data-chat-list-menu], [data-chat-context-menu], [data-profile-action-menu], [data-message-helper][class*="rounded"]:not([data-reaction-button]), [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
+  --app-panel-background: var(--material-menu-glass);
+  --app-panel-filter: var(--material-menu-filter);
+  --app-panel-highlight: var(--material-menu-shadow);
+  -webkit-backdrop-filter: var(--material-menu-filter) !important;
+  backdrop-filter: var(--material-menu-filter) !important;
+}
+html.dark[data-app-transparent-visual="true"] [data-forward-picker] {
+  background-color: rgba(28, 28, 32, 0.96) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.dark[data-app-transparent-visual="true"] :is(.call-control-surface:not([aria-pressed="true"]), [data-call-emoji-panel][data-visual="glass"], [data-call-volume-menu]) {
+  background-color: var(--material-floating-glass) !important;
+  background-image: var(--material-glass-sheen) !important;
+  border-color: var(--material-border) !important;
+  box-shadow: var(--material-highlight) !important;
+  -webkit-backdrop-filter: var(--material-floating-filter) !important;
+  backdrop-filter: var(--material-floating-filter) !important;
+}
+@media (max-width: 767px) {
+  html.dark {
+    --material-panel-glass: rgba(29,28,31,.86);
+    --material-floating-glass: rgba(35,33,37,.7);
+    --material-menu-glass: rgba(31,29,33,.91);
+    --material-menu-filter: blur(12px) saturate(1.12);
+    --material-floating-filter: blur(12px) saturate(1.15);
+    --material-glass-filter: blur(8px) saturate(1.1);
+    --material-highlight: inset 0 0 0 1px rgba(255,255,255,.05), inset 0 1px 0 rgba(255,255,255,.06), 0 2px 5px rgba(0,0,0,.18);
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html.dark { --material-panel-glass: rgba(30,30,31,.97); --material-floating-glass: rgba(30,30,31,.97); --material-menu-glass: rgba(30,30,31,.98); }
+}

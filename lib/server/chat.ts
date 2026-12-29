@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/server/prisma";
 
 export const SAVED_DIALOG_TYPE = "saved";
@@ -39,61 +40,30 @@ export async function getOrCreateDirectConversation(userId: string, peerId: stri
 
   await ensureConversationSchema();
 
-  return prisma.$transaction(async (tx) => {
-    try {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${directPairLockKey(userId, peerId)}::bigint)`;
-    } catch {
-      // Ignore if advisory locks are restricted
-    }
+  return prisma.$transaction(tx => getOrCreateDirectConversationInTx(tx, userId, peerId));
+}
 
-    const existing = await tx.conversation.findFirst({
-      where: {
-        type: "direct",
-        AND: [
-          {
-            participants: {
-              every: {
-                userId: { in: [userId, peerId] },
-              },
-            },
-          },
-          {
-            participants: {
-              some: { userId },
-            },
-          },
-          {
-            participants: {
-              some: { userId: peerId },
-            },
-          },
-        ],
-      },
-      select: {
-        id: true,
-        participants: {
-          select: { userId: true },
-        },
-      },
-      orderBy: { updatedAt: "desc" },
-    });
-
-    if (existing && existing.participants.length === 2) {
-      return existing.id;
-    }
-
-    const created = await tx.conversation.create({
-      data: {
-        type: "direct",
-        participants: {
-          create: [{ userId }, { userId: peerId }],
-        },
-      },
-      select: { id: true },
-    });
-
-    return created.id;
+// Keep the pair lock until the caller has also committed the first message.
+export async function getOrCreateDirectConversationInTx(tx: Prisma.TransactionClient, userId: string, peerId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${directPairLockKey(userId, peerId)}::bigint)`;
+  const existing = await tx.conversation.findFirst({
+    where: {
+      type: "direct",
+      AND: [
+        { participants: { every: { userId: { in: [userId, peerId] } } } },
+        { participants: { some: { userId } } },
+        { participants: { some: { userId: peerId } } },
+      ],
+    },
+    select: { id: true },
+    orderBy: { updatedAt: "desc" },
   });
+  if (existing) return existing.id;
+  const created = await tx.conversation.create({
+    data: { type: "direct", participants: { create: [{ userId }, { userId: peerId }] } },
+    select: { id: true },
+  });
+  return created.id;
 }
 
 export async function findDirectConversation(userId: string, peerId: string) {
@@ -177,6 +147,59 @@ export async function findSavedDialog(userId: string) {
   });
 }
 
+/** Use the same canonical Saved dialog and lock as the ordinary message path. */
+export async function getOrCreateSavedDialogInTx(tx: Prisma.TransactionClient, userId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${savedDialogLockKey(userId)}::bigint)`;
+  return resolveSavedDialogInTx(tx, userId, true);
+}
+
+async function resolveSavedDialogInTx(tx: Prisma.TransactionClient, userId: string, strictOwner = false) {
+  const existing = await tx.conversation.findFirst({
+    where: {
+      type: SAVED_DIALOG_TYPE,
+      ownerUserId: userId,
+      isSystem: true,
+    },
+    select: {
+      id: true,
+      participants: {
+        select: { userId: true },
+      },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  if (existing) {
+    if (strictOwner && existing.participants.some(participant => participant.userId !== userId)) {
+      throw new Error("Saved dialog is not private to its owner");
+    }
+    if (!existing.participants.some((participant) => participant.userId === userId)) {
+      await tx.conversationParticipant.create({
+        data: {
+          conversationId: existing.id,
+          userId,
+        },
+      });
+    }
+    return existing.id;
+  }
+
+  const created = await tx.conversation.create({
+    data: {
+      type: SAVED_DIALOG_TYPE,
+      ownerUserId: userId,
+      title: SAVED_DIALOG_TITLE,
+      isSystem: true,
+      participants: {
+        create: [{ userId }],
+      },
+    },
+    select: { id: true },
+  });
+
+  return created.id;
+}
+
 export async function getOrCreateSavedDialog(userId: string) {
   await ensureConversationSchema();
 
@@ -188,47 +211,7 @@ export async function getOrCreateSavedDialog(userId: string) {
         // Ignore if advisory locks are restricted
       }
 
-      const existing = await tx.conversation.findFirst({
-        where: {
-          type: SAVED_DIALOG_TYPE,
-          ownerUserId: userId,
-          isSystem: true,
-        },
-        select: {
-          id: true,
-          participants: {
-            select: { userId: true },
-          },
-        },
-        orderBy: { createdAt: "asc" },
-      });
-
-      if (existing) {
-        if (!existing.participants.some((participant) => participant.userId === userId)) {
-          await tx.conversationParticipant.create({
-            data: {
-              conversationId: existing.id,
-              userId,
-            },
-          });
-        }
-        return existing.id;
-      }
-
-      const created = await tx.conversation.create({
-        data: {
-          type: SAVED_DIALOG_TYPE,
-          ownerUserId: userId,
-          title: SAVED_DIALOG_TITLE,
-          isSystem: true,
-          participants: {
-            create: [{ userId }],
-          },
-        },
-        select: { id: true },
-      });
-
-      return created.id;
+      return resolveSavedDialogInTx(tx, userId);
     });
   } catch (err) {
     const existing = await prisma.conversation.findFirst({

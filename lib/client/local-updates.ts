@@ -1,7 +1,12 @@
 "use client";
 
+export const GIFT_SENDER_PROFILE_EVENT = "eclipse:gift-sender-profile";
+
 export const SELF_PROFILE_UPDATED_EVENT = "eclipse:self-profile-updated";
 export const PROFILE_UPDATED_EVENT = "eclipse:profile-updated";
+export const GIFT_SENT_EVENT = "eclipse:gift-sent";
+export const GIFTS_UPDATED_EVENT = "eclipse:gifts-updated";
+export const MOONS_UPDATED_EVENT = "eclipse:moons-updated";
 
 export type SelfProfileUpdatedPayload = {
   emojiStatusId?: string | null;

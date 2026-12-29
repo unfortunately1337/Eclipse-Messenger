@@ -1,12 +1,16 @@
 import { prisma } from "@/lib/server/prisma";
 import { decryptPublicKeyFromDb, encryptE2ESecretForDb, encryptPublicKeyForDb } from "@/lib/server/e2e-storage";
 import { HttpError } from "@/lib/server/http";
+import { accountSecurityLockName, assertAccountSecurityWrite } from "./account-security-write";
 
 export async function updatePasswordAndE2EBackups(input: {
   userId: string; oldPasswordHash: string; passwordHash: string;
+  sessionId: string;
   backups?: { publicKey: string; privateKey: string }[];
 }) {
   await prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${accountSecurityLockName(input.userId)}))`;
+    await assertAccountSecurityWrite(input.userId, input.sessionId, true);
     const [user, keys] = await Promise.all([
       tx.user.findUnique({ where: { id: input.userId }, select: { publicKey: true } }),
       tx.userE2EKey.findMany({ where: { userId: input.userId }, select: { publicKey: true } }),

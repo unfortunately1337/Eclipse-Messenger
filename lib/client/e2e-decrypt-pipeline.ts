@@ -1,13 +1,14 @@
 "use client";
+import { V3AuthenticationError } from "@/lib/e2ee-v3-envelope";
 
 export const DIRECT_DECRYPT_LIMITS = {
-  cipherTextMaxChars: 1_200_000,
+  cipherTextMaxChars: 1_900_000,
   encryptedKeyMaxChars: 50_000,
   ivMaxChars: 1000,
 } as const;
 
 export const SHARED_DECRYPT_LIMITS = {
-  cipherTextMaxChars: 1_200_000,
+  cipherTextMaxChars: 1_900_000,
   ivMaxChars: 1000,
 } as const;
 
@@ -42,18 +43,10 @@ export type CryptoDiagnosticLogger = (event: CryptoDiagnosticEvent) => void;
 
 export function createCryptoDiagnosticLogger(scope: string): CryptoDiagnosticLogger {
   return (event) => {
-    const payload = {
-      scope,
-      at: new Date().toISOString(),
-      ...event,
-    };
-    if (event.ok) {
-      if (typeof process !== "undefined" && process.env.NODE_ENV !== "production") {
-        console.info("[crypto]", payload);
-      }
-      return;
-    }
-    console.warn("[crypto]", payload);
+    if (event.ok) return;
+    // Keep chat links and message identifiers out of browser and dev-server logs.
+    const { flow, chatType, reason } = event;
+    console.warn("[crypto]", { scope, flow, chatType, reason });
   };
 }
 
@@ -96,7 +89,8 @@ export async function decryptDirectPayloadDeterministic(input: {
       messageId: input.messageId,
     });
     return text;
-  } catch {
+  } catch (error) {
+    if (error instanceof V3AuthenticationError) return error.message;
     input.logger?.({
       flow: "direct.decrypt",
       ok: false,
@@ -118,7 +112,8 @@ export async function decryptDirectPayloadDeterministic(input: {
         messageId: input.messageId,
       });
       return text;
-    } catch {
+    } catch (error) {
+    if (error instanceof V3AuthenticationError) return error.message;
       input.logger?.({
         flow: "direct.decrypt.fallback",
         ok: false,
@@ -157,7 +152,8 @@ export async function decryptSharedPayloadDeterministic(input: {
         keyVersion: input.payload.keyVersion,
       });
       return text;
-    } catch {
+    } catch (error) {
+    if (error instanceof V3AuthenticationError) return error.message;
       input.logger?.({
         flow: "shared.decrypt",
         ok: false,
@@ -204,7 +200,8 @@ export async function decryptSharedPayloadDeterministic(input: {
         messageId: input.messageId,
         keyVersion: input.payload.keyVersion,
       });
-    } catch {
+    } catch (error) {
+    if (error instanceof V3AuthenticationError) return error.message;
       input.logger?.({
         flow: "shared.key.fetch",
         ok: false,

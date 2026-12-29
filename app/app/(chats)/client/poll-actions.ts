@@ -1,5 +1,6 @@
 "use client";
 
+import { unpackVote } from "@/lib/poll";
 import { apiRequest } from "@/lib/client/http";
 
 export type PollResult = { totalVotes: number; optionCounts: Record<number, number>; userVotedOptionIdx: number | null };
@@ -13,12 +14,11 @@ export async function handlePollVoteAction({ current, setPollResults, mutationQu
   const previous = current ?? { totalVotes: 0, optionCounts: {}, userVotedOptionIdx: null };
   if (previous.userVotedOptionIdx === optionIdx) return;
   const counts = { ...previous.optionCounts };
-  if (previous.userVotedOptionIdx !== null) {
-    const index = previous.userVotedOptionIdx;
+  for (const index of unpackVote(previous.userVotedOptionIdx)) {
     counts[index] = Math.max(0, (counts[index] ?? 0) - 1);
   }
-  if (optionIdx !== null) counts[optionIdx] = (counts[optionIdx] ?? 0) + 1;
-  const optimistic = { totalVotes: Object.values(counts).reduce((sum, count) => sum + count, 0), optionCounts: counts, userVotedOptionIdx: optionIdx };
+  for (const index of unpackVote(optionIdx)) counts[index] = (counts[index] ?? 0) + 1;
+  const optimistic = { totalVotes: previous.totalVotes + Number(optionIdx !== null) - Number(previous.userVotedOptionIdx !== null), optionCounts: counts, userVotedOptionIdx: optionIdx };
   setPollResults(prev => ({ ...prev, [messageId]: optimistic }));
   const send = () => apiRequest<PollResult>("/api/polls", { method: "POST", body: JSON.stringify({ messageId, optionIdx }) });
   const previousRequest = mutationQueue?.get(messageId);

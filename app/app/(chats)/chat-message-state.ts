@@ -17,13 +17,13 @@ export function compareMessagesByTime<T extends { id?: string; createdAt: string
   return 0;
 }
 
-export function appendAndSortMessages<T extends { id: string; createdAt: string; pending?: boolean; sendFailure?: unknown; text?: string | null; senderId?: string | null; localId?: string | null }>(prev: T[], nextMessage: T) {
+export function appendAndSortMessages<T extends { id: string; createdAt: string; pending?: boolean; sendFailure?: unknown; text?: string | null; senderId?: string | null; localId?: string | null }>(prev: T[], nextMessage: T, reconcilePendingText = true) {
   if (prev.some((message) => message.id === nextMessage.id || (message.localId && message.localId === nextMessage.id))) {
     return prev;
   }
 
   // If nextMessage is a confirmed message (not pending), check if an optimistic pending message matches it
-  if (!nextMessage.pending && !nextMessage.sendFailure && nextMessage.senderId && nextMessage.text) {
+  if (reconcilePendingText && !nextMessage.pending && !nextMessage.sendFailure && nextMessage.senderId && nextMessage.text) {
     const pendingIndex = prev.findIndex(
       (m) => m.pending && m.senderId === nextMessage.senderId && m.text === nextMessage.text,
     );
@@ -52,6 +52,10 @@ export function appendAndSortMessages<T extends { id: string; createdAt: string;
     return [...prev, nextMessage];
   }
 
+  // The message window is ordered; a live-tail send needs just one timestamp comparison.
+  const tailTs = Date.parse(prev[prev.length - 1].createdAt);
+  if (Number.isFinite(tailTs) && tailTs <= nextTs) return prev.concat([nextMessage]);
+
   let low = 0;
   let high = prev.length;
   while (low < high) {
@@ -65,7 +69,9 @@ export function appendAndSortMessages<T extends { id: string; createdAt: string;
     }
   }
 
-  return [...prev.slice(0, low), nextMessage, ...prev.slice(low)];
+  const next = prev.slice();
+  next.splice(low, 0, nextMessage);
+  return next;
 }
 
 export function finalizeOptimisticMessage<T extends { id: string; createdAt: string; pending?: boolean; localId?: string | null; sendFailure?: unknown }>(options: {
@@ -94,17 +100,16 @@ export function finalizeOptimisticMessage<T extends { id: string; createdAt: str
     sendFailure: undefined,
   };
 
-  const next = prev.filter(
-    (message, index) =>
-      index === optimisticIndex || (message.id !== nextMessage.id && message.id !== optimisticMessageId),
-  );
-  const nextOptimisticIndex = next.findIndex(
-    (message) => message.id === optimisticMessageId || message.localId === optimisticMessageId,
-  );
-  if (nextOptimisticIndex >= 0) {
-    next[nextOptimisticIndex] = updatedMessage;
-  } else {
-    next.push(updatedMessage);
+  // Replace at the matched row while dropping any earlier realtime/server echo.
+  const next: T[] = [];
+  for (let index = 0; index < prev.length; index++) {
+    const message = prev[index];
+    if (index === optimisticIndex) {
+      next.push(updatedMessage);
+      continue;
+    }
+    const id = message.id;
+    if (id !== nextMessage.id && id !== optimisticMessageId) next.push(message);
   }
   return next;
 }
@@ -124,20 +129,21 @@ export function getEcliStreamRevealIndex(elapsedMs: number, textLength: number, 
 
 export function mergeMessageWindow<T extends { id: string; createdAt: string; localId?: string | null; pending?: boolean; sendFailure?: unknown; text?: string | null; senderId?: string | null }>(baseMessages: T[], nextWindow: T[]) {
   if (baseMessages.length === 0) {
-    return nextWindow.slice().sort(compareMessagesByTime);
+    return sortMessageWindow(nextWindow);
   }
   if (nextWindow.length === 0) {
-    return baseMessages.slice().sort(compareMessagesByTime);
+    return sortMessageWindow(baseMessages);
   }
 
   const baseById = new Map(baseMessages.map((message) => [message.id, message]));
+  const pendingMessages = baseMessages.filter((message) => message.pending);
   const replacedPending = new Set<string>();
   const nextById = new Map(
     nextWindow.map((message) => {
       // Bot refreshes can arrive before the HTTP send response. Reconcile that
       // echo with one pending row instead of briefly displaying both bubbles.
       const pending = !baseById.has(message.id) && !message.pending && !message.sendFailure && message.senderId && message.text
-        ? baseMessages.find(value => value.pending && !replacedPending.has(value.id) && value.senderId === message.senderId && value.text === message.text && Math.abs(Date.parse(value.createdAt) - Date.parse(message.createdAt)) < 30_000)
+        ? pendingMessages.find(value => !replacedPending.has(value.id) && value.senderId === message.senderId && value.text === message.text && Math.abs(Date.parse(value.createdAt) - Date.parse(message.createdAt)) < 30_000)
         : undefined;
       if (pending) replacedPending.add(pending.id);
       const existing = baseById.get(message.id) ?? pending;
@@ -155,7 +161,15 @@ export function mergeMessageWindow<T extends { id: string; createdAt: string; lo
   );
   const merged = baseMessages.filter((message) => !nextById.has(message.id) && !replacedPending.has(message.id));
   merged.push(...nextById.values());
-  return merged.sort(compareMessagesByTime);
+  return sortMessageWindow(merged);
+}
+
+function sortMessageWindow<T extends { createdAt: string }>(messages: T[]): T[] {
+  const timed = messages.map(message => {
+    const time = Date.parse(message.createdAt);
+    return { message, time: Number.isNaN(time) ? Infinity : time };
+  });
+  return timed.sort((a, b) => a.time === b.time ? 0 : a.time - b.time).map(item => item.message);
 }
 
 /** The row index is absolute even when only a slice of the chat is mounted. */

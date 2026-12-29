@@ -6,3 +6,4 @@ it("rejects deeply nested glob patterns before exhausting the call stack", () =>
   expect(() => braces("{".repeat(4000) + "a,b" + "}".repeat(4000))).toThrow("nesting limit");
   expect(braces("src/{a,b}/*.ts")).toEqual(["src/(a|b)/*.ts"]);
 });
+

@@ -3,15 +3,15 @@
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type ProfileBatchItem } from "../types";
 import { VerifiedTitle } from "../components/common/VerifiedTitle";
-import { PANEL_TRANSITION } from "@/lib/client/panel-motion";
+import { panelOverlayMotion } from "@/lib/client/panel-motion";
 import { memo } from "react";
-import { ArrowLeft, Check, Info, Search } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { ArrowLeft, Search } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { MediaAvatar } from "@/components/ui/media";
 import { OnlineStatusDot } from "@/components/ui/online-status-dot";
 import { Spinner } from "@/components/ui/spinner";
 import { getPresenceStatusText } from "@/lib/client/presence-status";
-import { cn } from "@/lib/utils";
+import { SecretChatSetupWizard } from "../components/common/SecretChatSetupWizard";
 
 export interface CreateSecretChatPanelProps {
   secretChatCreateOpen: boolean;
@@ -38,12 +38,13 @@ export interface CreateSecretChatPanelProps {
   setSecretChatLifetimeHours: React.Dispatch<React.SetStateAction<number>>;
   secretChatLifetimeMinutes: number;
   setSecretChatLifetimeMinutes: React.Dispatch<React.SetStateAction<number>>;
-  submitCreateSecretChat: () => Promise<void>;
+  submitCreateSecretChat: (options?: { codeword?: string }) => Promise<void>;
   secretChatCreating: boolean;
   secretChatSelectedUserIds: Set<string>;
 }
 
 export const CreateSecretChatPanel = memo(function CreateSecretChatPanel({ secretChatCreateOpen, secretChatCreateStep, setSecretChatCreateOpen, t, secretChatSearchQuery, setSecretChatSearchQuery, createChatContactsLoading, contactsForAdd, readProfileFromCache, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, setSecretChatSelectedUserIds, setSecretChatTitle, setSecretChatCreateStep, handleSecretChatPresetSelect, secretChatLifetimePreset, secretChatLifetimeDays, setSecretChatLifetimeDays, secretChatLifetimeHours, setSecretChatLifetimeHours, secretChatLifetimeMinutes, setSecretChatLifetimeMinutes, submitCreateSecretChat, secretChatCreating, secretChatSelectedUserIds }: CreateSecretChatPanelProps) {
+  const reducedMotion = useReducedMotion();
   return (
     <AnimatePresence>
       {secretChatCreateOpen ? (
@@ -66,10 +67,7 @@ export const CreateSecretChatPanel = memo(function CreateSecretChatPanel({ secre
 
           <motion.div
             className="app-panel-surface relative flex h-full w-full flex-col overflow-hidden bg-[#1f1f1f] text-zinc-100 shadow-[18px_0_42px_rgba(0,0,0,0.30)] md:w-[350px] lg:w-[370px]"
-            initial={{ opacity: 0, x: -34 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -28 }}
-            transition={PANEL_TRANSITION}
+            {...panelOverlayMotion(reducedMotion, "left")}
           >
             {/* ---- STEP 1: Contact picker ---- */}
             {secretChatCreateStep === "members" && (
@@ -167,215 +165,17 @@ export const CreateSecretChatPanel = memo(function CreateSecretChatPanel({ secre
             )}
 
             {/* ---- STEP 2: Duration picker ---- */}
-            {secretChatCreateStep === "details" && (
-              <>
+            {secretChatCreateStep === "details" && <>
                 <div className="flex h-14 shrink-0 items-center gap-3 px-4">
-                  <button
-                    type="button"
-                    onClick={() => setSecretChatCreateStep("members")}
-                    className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
-                    aria-label={t("Назад")}
-                  >
-                    <ArrowLeft size={24} />
-                  </button>
-                  <h2 className="truncate text-[21px] font-semibold leading-none text-zinc-50">{t("Время жизни")}</h2>
+                  <button type="button" disabled={secretChatCreating} onClick={() => setSecretChatCreateStep("members")} aria-label={t("Назад")} className="grid size-10 shrink-0 place-items-center rounded-full text-zinc-400 hover:bg-white/5 disabled:opacity-40"><ArrowLeft size={22} /></button>
+                  <h2 className="text-[20px] font-semibold text-zinc-100">{t("Секретный чат")}</h2>
                 </div>
-
-                <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pb-28 px-4 py-4 space-y-4">
-                  {/* Time picker preset list */}
-                  <div className="space-y-4">
-                    <span className="text-[13px] font-semibold text-zinc-400 block px-1">
-                      {t("Выберите время жизни чата")}</span>
-
-                    <div className="overflow-hidden rounded-2xl bg-white/[0.045] flex flex-col">
-                      {/* Option 1: 1 Hour */}
-                      <button
-                        type="button"
-                        onClick={() => handleSecretChatPresetSelect('1h')}
-                        className="flex w-full items-center justify-between border-b border-white/[0.045] px-4 py-3.5 text-left transition-colors hover:bg-white/5 active:bg-white/[0.03]"
-                      >
-                        <div className="min-w-0 flex-1 pr-4">
-                          <span className="block text-[15px] font-semibold text-zinc-100">{t("1 час")}</span>
-                          <span className="block mt-0.5 text-[12.5px] text-zinc-400">
-                            {t("Чат автоматически удалится через 1 час.")}</span>
-                        </div>
-                        <span className={cn(
-                          "grid h-5.5 w-5.5 shrink-0 place-items-center rounded-full border-2 transition-colors",
-                          secretChatLifetimePreset === '1h' ? "border-[color:var(--ui-accent-solid)]" : "border-zinc-600"
-                        )}>
-                          <span className={cn(
-                            "h-2.5 w-2.5 rounded-full transition-transform",
-                            secretChatLifetimePreset === '1h' ? "scale-100 bg-[var(--ui-accent-solid)]" : "scale-0 bg-transparent"
-                          )} />
-                        </span>
-                      </button>
-
-                      {/* Option 2: 1 Day */}
-                      <button
-                        type="button"
-                        onClick={() => handleSecretChatPresetSelect('1d')}
-                        className="flex w-full items-center justify-between border-b border-white/[0.045] px-4 py-3.5 text-left transition-colors hover:bg-white/5 active:bg-white/[0.03]"
-                      >
-                        <div className="min-w-0 flex-1 pr-4">
-                          <span className="block text-[15px] font-semibold text-zinc-100">{t("1 день")}</span>
-                          <span className="block mt-0.5 text-[12.5px] text-zinc-400">
-                            {t("Чат автоматически удалится через 24 часа.")}</span>
-                        </div>
-                        <span className={cn(
-                          "grid h-5.5 w-5.5 shrink-0 place-items-center rounded-full border-2 transition-colors",
-                          secretChatLifetimePreset === '1d' ? "border-[color:var(--ui-accent-solid)]" : "border-zinc-600"
-                        )}>
-                          <span className={cn(
-                            "h-2.5 w-2.5 rounded-full transition-transform",
-                            secretChatLifetimePreset === '1d' ? "scale-100 bg-[var(--ui-accent-solid)]" : "scale-0 bg-transparent"
-                          )} />
-                        </span>
-                      </button>
-
-                      {/* Option 3: 1 Week */}
-                      <button
-                        type="button"
-                        onClick={() => handleSecretChatPresetSelect('1w')}
-                        className="flex w-full items-center justify-between border-b border-white/[0.045] px-4 py-3.5 text-left transition-colors hover:bg-white/5 active:bg-white/[0.03]"
-                      >
-                        <div className="min-w-0 flex-1 pr-4">
-                          <span className="block text-[15px] font-semibold text-zinc-100">{t("1 неделя")}</span>
-                          <span className="block mt-0.5 text-[12.5px] text-zinc-400">
-                            {t("Чат автоматически удалится через 7 дней.")}</span>
-                        </div>
-                        <span className={cn(
-                          "grid h-5.5 w-5.5 shrink-0 place-items-center rounded-full border-2 transition-colors",
-                          secretChatLifetimePreset === '1w' ? "border-[color:var(--ui-accent-solid)]" : "border-zinc-600"
-                        )}>
-                          <span className={cn(
-                            "h-2.5 w-2.5 rounded-full transition-transform",
-                            secretChatLifetimePreset === '1w' ? "scale-100 bg-[var(--ui-accent-solid)]" : "scale-0 bg-transparent"
-                          )} />
-                        </span>
-                      </button>
-
-                      {/* Option 4: 1 Month */}
-                      <button
-                        type="button"
-                        onClick={() => handleSecretChatPresetSelect('1m')}
-                        className="flex w-full items-center justify-between border-b border-white/[0.045] px-4 py-3.5 text-left transition-colors hover:bg-white/5 active:bg-white/[0.03]"
-                      >
-                        <div className="min-w-0 flex-1 pr-4">
-                          <span className="block text-[15px] font-semibold text-zinc-100">{t("1 месяц")}</span>
-                          <span className="block mt-0.5 text-[12.5px] text-zinc-400">
-                            {t("Чат автоматически удалится через 30 дней.")}</span>
-                        </div>
-                        <span className={cn(
-                          "grid h-5.5 w-5.5 shrink-0 place-items-center rounded-full border-2 transition-colors",
-                          secretChatLifetimePreset === '1m' ? "border-[color:var(--ui-accent-solid)]" : "border-zinc-600"
-                        )}>
-                          <span className={cn(
-                            "h-2.5 w-2.5 rounded-full transition-transform",
-                            secretChatLifetimePreset === '1m' ? "scale-100 bg-[var(--ui-accent-solid)]" : "scale-0 bg-transparent"
-                          )} />
-                        </span>
-                      </button>
-
-                      {/* Option 5: Custom */}
-                      <button
-                        type="button"
-                        onClick={() => handleSecretChatPresetSelect('custom')}
-                        className="flex w-full items-center justify-between px-4 py-3.5 text-left transition-colors hover:bg-white/5 active:bg-white/[0.03]"
-                      >
-                        <div className="min-w-0 flex-1 pr-4">
-                          <span className="block text-[15px] font-semibold text-zinc-100">{t("Свой вариант")}</span>
-                          <span className="block mt-0.5 text-[12.5px] text-zinc-400">
-                            {t("Настроить произвольный таймер жизни.")}</span>
-                        </div>
-                        <span className={cn(
-                          "grid h-5.5 w-5.5 shrink-0 place-items-center rounded-full border-2 transition-colors",
-                          secretChatLifetimePreset === 'custom' ? "border-[color:var(--ui-accent-solid)]" : "border-zinc-600"
-                        )}>
-                          <span className={cn(
-                            "h-2.5 w-2.5 rounded-full transition-transform",
-                            secretChatLifetimePreset === 'custom' ? "scale-100 bg-[var(--ui-accent-solid)]" : "scale-0 bg-transparent"
-                          )} />
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Custom time picker dropdown */}
-                  <AnimatePresence>
-                    {secretChatLifetimePreset === 'custom' && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0, scale: 0.96 }}
-                        animate={{ opacity: 1, height: "auto", scale: 1 }}
-                        exit={{ opacity: 0, height: 0, scale: 0.96 }}
-                        transition={{ duration: 0.2, ease: "easeInOut" }}
-                        className="overflow-hidden"
-                      >
-                        <div className="grid grid-cols-3 gap-3 rounded-2xl bg-white/[0.045] p-4">
-                          <div className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider pl-1">{t("Дни")}</span>
-                            <select
-                              value={secretChatLifetimeDays}
-                              onChange={(e) => setSecretChatLifetimeDays(Number(e.target.value))}
-                              className="h-10 rounded-xl bg-white/[0.05] border-0 px-3.5 text-sm font-semibold text-zinc-100 outline-none focus:ring-0 cursor-pointer"
-                            >
-                              {Array.from({ length: 31 }, (_, i) => (
-                                <option key={i} value={i} className="bg-[#18181b]">{i} {t(" д.")}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider pl-1">{t("Часы")}</span>
-                            <select
-                              value={secretChatLifetimeHours}
-                              onChange={(e) => setSecretChatLifetimeHours(Number(e.target.value))}
-                              className="h-10 rounded-xl bg-white/[0.05] border-0 px-3.5 text-sm font-semibold text-zinc-100 outline-none focus:ring-0 cursor-pointer"
-                            >
-                              {Array.from({ length: 24 }, (_, i) => (
-                                <option key={i} value={i} className="bg-[#18181b]">{i} {t(" ч.")}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider pl-1">{t("Минуты")}</span>
-                            <select
-                              value={secretChatLifetimeMinutes}
-                              onChange={(e) => setSecretChatLifetimeMinutes(Number(e.target.value))}
-                              className="h-10 rounded-xl bg-white/[0.05] border-0 px-3.5 text-sm font-semibold text-zinc-100 outline-none focus:ring-0 cursor-pointer"
-                            >
-                              {Array.from({ length: 60 }, (_, i) => (
-                                <option key={i} value={i} className="bg-[#18181b]">{i} {t(" мин.")}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  {/* Information about automatic deletion */}
-                  <div className="flex gap-2.5 rounded-xl bg-white/[0.03] px-3.5 py-3 text-zinc-400">
-                    <Info size={16} className="mt-0.5 shrink-0 text-zinc-400/80" />
-                    <p className="text-[12px] leading-relaxed font-medium">
-                      {t("Все сообщения, медиафайлы и ключи шифрования этого чата будут безвозвратно удалены по истечении таймера у обоих участников.")}</p>
-                  </div>
-                </div>
-
-                {/* Create button */}
-                <button
-                  type="button"
-                  onClick={() => void submitCreateSecretChat()}
-                  disabled={secretChatCreating || secretChatSelectedUserIds.size === 0}
-                  className="absolute bottom-8 right-6 z-10 grid h-14 w-14 place-items-center rounded-full bg-[var(--ui-accent-solid)] text-[color:var(--ui-accent-contrast)] shadow-[0_14px_34px_rgba(0,0,0,0.34)] transition-transform hover:scale-[1.03] active:scale-95 disabled:opacity-55"
-                  aria-label={t("Создать чат")}
-                >
-                  {secretChatCreating ? (
-                    <Spinner className="h-5 w-5" />
-                  ) : (
-                    <Check size={27} strokeWidth={2.5} />
-                  )}
-                </button>
-              </>
-            )}
+                <SecretChatSetupWizard key={[...secretChatSelectedUserIds].sort().join(":")}
+                  days={secretChatLifetimeDays} hours={secretChatLifetimeHours} minutes={secretChatLifetimeMinutes}
+                  onDaysChange={setSecretChatLifetimeDays} onHoursChange={setSecretChatLifetimeHours} onMinutesChange={setSecretChatLifetimeMinutes}
+                  busy={secretChatCreating} canCreate={secretChatSelectedUserIds.size > 0}
+                  onCreate={codeword => submitCreateSecretChat({ codeword })} />
+              </>}
           </motion.div>
         </motion.div>
       ) : null}

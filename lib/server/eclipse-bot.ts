@@ -11,6 +11,9 @@ import {
 import { prisma } from "@/lib/server/prisma";
 import { invalidateChatListPayloadCache } from "@/lib/server/chat-list";
 import { triggerRealtimeEvent, userPrivateChannel } from "@/lib/server/realtime";
+import { publicSessionId, publicSystemPayload } from "./session-identifiers";
+import { parseSessionDevice } from "@/lib/session-device";
+import { normalizeRecordedSessionIp } from "./session-metadata";
 
 export const ECLIPSE_DIALOG_TYPE = "eclipse";
 
@@ -22,18 +25,6 @@ export {
 function eclipseDialogLockKey(userId: string) {
   const digest = createHash("sha256").update(`eclipse:${userId}`).digest("hex").slice(0, 15);
   return BigInt(`0x${digest}`);
-}
-
-function deriveDeviceName(userAgent: string | null | undefined) {
-  const ua = (userAgent ?? "").toLowerCase();
-  if (!ua) return "Неизвестное устройство";
-  if (ua.includes("iphone")) return "iPhone";
-  if (ua.includes("ipad")) return "iPad";
-  if (ua.includes("android")) return "Android";
-  if (ua.includes("windows")) return "Windows PC";
-  if (ua.includes("mac os") || ua.includes("macintosh")) return "Mac";
-  if (ua.includes("linux")) return "Linux";
-  return "Новое устройство";
 }
 
 function formatDateTime(value?: string | Date | null) {
@@ -107,6 +98,15 @@ export async function findEclipseDialog(userId: string) {
 }
 
 export async function getOrCreateEclipseDialog(userId: string) {
+  const where = { type: ECLIPSE_DIALOG_TYPE, ownerUserId: userId, isSystem: true };
+  const orderBy = { createdAt: "asc" } as const;
+  const dialog = await prisma.conversation.findFirst({
+    where,
+    orderBy,
+    select: { id: true, participants: { where: { userId }, select: { userId: true } } },
+  }).catch(() => null);
+  if (dialog?.participants.length) return dialog.id;
+
   try {
     return await prisma.$transaction(async (tx) => {
       try {
@@ -116,16 +116,12 @@ export async function getOrCreateEclipseDialog(userId: string) {
       }
 
       const existing = await tx.conversation.findFirst({
-        where: {
-          type: ECLIPSE_DIALOG_TYPE,
-          ownerUserId: userId,
-          isSystem: true,
-        },
+        where,
         select: {
           id: true,
           participants: { select: { userId: true } },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy,
       });
 
       if (existing) {
@@ -197,6 +193,7 @@ export async function assertEclipseDialogForUser(userId: string, conversationId:
 type SendEclipseMessageInput = {
   userId: string;
   payload: EclipseSystemPayload;
+  messageId?: string;
 };
 
 export async function sendEclipseSystemMessage(input: SendEclipseMessageInput) {
@@ -205,12 +202,14 @@ export async function sendEclipseSystemMessage(input: SendEclipseMessageInput) {
     getOrCreateEclipseDialog(input.userId),
   ]);
 
+  let duplicate = false;
   const message = await prisma.message.create({
     data: {
+      ...(input.messageId ? { id: input.messageId } : {}),
       conversationId,
       senderId: bot.id,
       isSystemMessage: true,
-      systemPayload: input.payload,
+      systemPayload: publicSystemPayload(input.payload),
       cipherText: null,
       iv: null,
       encryptedKeyForSender: null,
@@ -222,8 +221,15 @@ export async function sendEclipseSystemMessage(input: SendEclipseMessageInput) {
       systemPayload: true,
       createdAt: true,
     },
+  }).catch(async error => {
+    if (input.messageId && (error as { code?: string }).code === "P2002") {
+      const existing = await prisma.message.findFirst({ where: { id: input.messageId, conversationId }, select: { id: true, senderId: true, systemPayload: true, createdAt: true } });
+      if (existing) { duplicate = true; return existing; }
+    }
+    throw error;
   });
 
+  if (duplicate) return message;
   await prisma.conversation.update({
     where: { id: conversationId },
     data: { updatedAt: new Date() },
@@ -231,7 +237,7 @@ export async function sendEclipseSystemMessage(input: SendEclipseMessageInput) {
 
   invalidateChatListPayloadCache(input.userId);
 
-  const systemPayload = message.systemPayload as EclipseSystemPayload;
+  const systemPayload = publicSystemPayload(message.systemPayload as EclipseSystemPayload);
   await triggerRealtimeEvent({
     channel: userPrivateChannel(input.userId),
     name: "message:new",
@@ -256,17 +262,20 @@ export async function notifyEclipseNewLogin(input: {
   ip?: string | null;
   createdAt?: string;
 }) {
-  const deviceName = deriveDeviceName(input.userAgent);
+  const deviceName = parseSessionDevice(input.userAgent).deviceName ?? "Неизвестное устройство";
+  const ip = normalizeRecordedSessionIp(input.ip);
   const occurredAt = input.createdAt ?? new Date().toISOString();
   const body = [
     `Дата и время: ${formatDateTime(occurredAt)}`,
     `Устройство: ${deviceName}`,
-    input.ip ? `IP: ${input.ip}` : "IP: неизвестен",
+    ip ? `IP: ${ip}` : "IP: неизвестен",
     "",
     "Мы заметили новый вход в ваш аккаунт Eclipse.",
-    "Если это были вы, ничего делать не нужно.",
+    "Если это были вы, нажмите «Это я» в списке чатов. Новое устройство сразу получит доступ к настройкам безопасности; без подтверждения — через 24 часа.",
     "",
-    "Если вход выглядит подозрительно, завершите другие сессии, смените пароль и включите 2FA.",
+    "Если вход был не вашим, нажмите «Завершить сессию», смените пароль и включите 2FA.",
+    "Сменить пароль: Настройки → Приватность и безопасность → Безопасность → Пароль.",
+    "Включить 2FA: Настройки → Приватность и безопасность → Безопасность → Двухфакторная защита.",
   ].join("\n");
 
   return sendEclipseSystemMessage({
@@ -276,16 +285,14 @@ export async function notifyEclipseNewLogin(input: {
       body,
       eventType: "new_login",
       metadata: {
-        sessionId: input.sessionId,
-        ip: input.ip ?? null,
+        sessionId: publicSessionId(input.sessionId),
+        ip,
         userAgent: input.userAgent ?? null,
         deviceName,
         occurredAt,
       },
       actions: [
-        outlineAction("Завершить все сессии", "terminate_sessions"),
-        outlineAction("Включить 2FA", "enable_2fa"),
-        outlineAction("Сменить пароль", "change_password"),
+        outlineAction("Завершить сессию", "terminate_session"),
       ],
     },
   });

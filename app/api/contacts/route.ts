@@ -3,7 +3,7 @@ import { requireUserFromRequest } from "@/lib/server/auth";
 import { getContactsMap } from "@/lib/server/contacts";
 import { applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
-import { canViewerSeeLastSeen, canViewerSeePresence, getPrivacyDisplayName, getPrivacySettings } from "@/lib/server/privacy-settings";
+import { canViewerSeeLastSeen, canViewerSeePresence, getPrivacyDisplayName, getPrivacySettings, shouldHideUsername } from "@/lib/server/privacy-settings";
 
 type ContactView = {
   id: string;
@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
             some: {},
           },
         },
-        include: {
+        select: {
           participants: {
             select: { userId: true },
           },
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
       const conversationUserIds = directConversations.flatMap((c) =>
         c.participants.map((p) => p.userId).filter((uid) => uid !== user.id)
       );
-      peerIds = Array.from(new Set([...peerIds, ...conversationUserIds]));
+      peerIds = Array.from(new Set([...peerIds.filter(id => id !== user.id), ...conversationUserIds]));
     }
 
     if (peerIds.length === 0) {
@@ -80,7 +80,7 @@ export async function GET(req: NextRequest) {
         const privacy = privacyByPeerId.get(peer.id);
         return {
           id: peer.id,
-          link: peer.link,
+          link: acquaintancesOnly && (!privacy || shouldHideUsername(user.id, peer.id, privacy)) ? "" : peer.link,
           avatarUrl: peer.avatarUrl,
           displayName: privacy ? getPrivacyDisplayName(user.id, peer.id, peer.displayName, privacy) : peer.displayName,
           alias: saved ? saved.alias : "",

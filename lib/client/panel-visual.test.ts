@@ -8,6 +8,6 @@ it("preserves the visual preference independently of the message theme", () => {
   expect(normalizeLiveBackgroundSettings({ messageThemeEnabled: false }).transparentVisual).toBe(true);
 });
 it("uses an opaque grey fill and disables both blur properties when turned off", () => {
-  expect(getPanelVisualStyle(false)).toMatchObject({ backgroundColor: "#1c1c1e", backdropFilter: "none", WebkitBackdropFilter: "none" });
-  expect(getPanelVisualStyle(true)).toMatchObject({ backgroundColor: "rgba(24, 24, 28, 0.92)", backdropFilter: "blur(8px) saturate(1.05)" });
+  expect(getPanelVisualStyle(false)).toMatchObject({ backgroundColor: "var(--material-panel-solid, #1c1c1e)", backgroundImage: "none", backdropFilter: "none", WebkitBackdropFilter: "none" });
+  expect(getPanelVisualStyle(true)).toMatchObject({ backgroundColor: "var(--material-panel-glass, rgba(24, 24, 28, 0.92))", backgroundImage: "var(--material-glass-sheen, none)", backdropFilter: "var(--material-glass-filter, blur(8px) saturate(1.05))" });
 });

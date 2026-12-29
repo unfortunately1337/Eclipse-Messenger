@@ -1,7 +1,8 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
-import { FiArrowDownLeft, FiArrowUpRight, FiPhone, FiVideo } from "react-icons/fi";
+import { FiArrowDownLeft, FiArrowUpRight, FiVideo } from "react-icons/fi";
+import { IoCall } from "react-icons/io5";
 import { useTranslation } from "@/components/LocaleProvider";
 import { callMessageTitle, formatCallDuration, type CallMessageData } from "@/lib/call-history";
 import { MessageBubbleTail } from "./MessageBubbles";
@@ -24,7 +25,7 @@ export default function CallMessageBubble({ call, selfId, timeText, className, h
   const arrowColor = call.status === "ended" && call.outcome === "missed" ? "text-zinc-400"
     : call.status === "ended" && (call.outcome === "cancelled" || call.outcome === "declined") ? "text-red-500" : "text-emerald-500";
   const Arrow = outgoing ? FiArrowUpRight : FiArrowDownLeft;
-  const Icon = call.mode === "video" ? FiVideo : FiPhone;
+  const Icon = call.mode === "video" ? FiVideo : IoCall;
   const detail = call.status === "ended" && call.outcome === "completed" ? formatCallDuration(call.durationSeconds) : "";
   const subtitle = detail ? `${timeText}, ${detail}` : timeText;
 

@@ -1,5 +1,7 @@
 import { communityUrl, profileChatUrl } from "./deployment-url";
 
+export const PROFILE_QR_LABEL_FONT = '"Nunito", "Arial Rounded MT Bold", Arial, sans-serif';
+
 export const PROFILE_QR_BACKGROUNDS = [
   { name: "Графит", colors: ["#16191b", "#34383b", "#202426"] },
   { name: "Сланец", colors: ["#20282d", "#46545a", "#242b30"] },
@@ -32,7 +34,7 @@ export function parseProfileQrUrl(raw: string, origin: string): string | null {
     if (!raw.trim() || raw.includes("\\")) return null;
     const url = new URL(raw.trim(), origin);
     if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return null;
-    if (url.origin !== origin && url.origin !== "https://eclpse.ru") return null;
+    if (url.origin !== origin && url.origin !== "https://eclip.su") return null;
     if (url.pathname === "/app" && /^[\w-]{1,96}$/u.test(url.searchParams.get("chat") ?? "")) {
       const kind = url.searchParams.get("chatType");
       if (kind && !["direct", "group", "channel", "eclipse"].includes(kind)) return null;
@@ -54,11 +56,11 @@ export async function exportProfileQr(code: HTMLCanvasElement, label: string, ba
   ctx.fillStyle = gradient; ctx.fillRect(0, 0, 1080, 1440);
   ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.roundRect(120, 260, 840, 920, 96); ctx.fill();
   ctx.drawImage(code, 155, 285, 770, 770);
-  try { await document.fonts.ready; } catch { /* Use system font if necessary. */ }
+  try { await document.fonts.load('800 54px "Nunito"', label); } catch { /* Use a rounded system fallback if necessary. */ }
   ctx.fillStyle = "#08090a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = '600 54px "Google Sans", Arial, sans-serif';
+  ctx.font = `800 54px ${PROFILE_QR_LABEL_FONT}`;
   const measured = ctx.measureText(label).width;
-  if (measured > 730) ctx.font = `600 ${Math.max(22, Math.floor(54 * 730 / measured))}px "Google Sans", Arial, sans-serif`;
+  if (measured > 730) ctx.font = `800 ${Math.max(22, Math.floor(54 * 730 / measured))}px ${PROFILE_QR_LABEL_FONT}`;
   ctx.fillText(label, 540, 1105);
   return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("PNG export failed")), "image/png"));
 }

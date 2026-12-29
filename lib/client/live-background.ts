@@ -20,6 +20,7 @@ export type LiveBackgroundSettings = {
   motionSpeed: number;
   messageThemeEnabled: boolean;
   transparentVisual?: boolean;
+  glassMessages?: boolean;
   customTheme?: CustomChatTheme | null;
   customThemeEnabled?: boolean;
 };
@@ -38,6 +39,7 @@ export const DEFAULT_LIVE_BACKGROUND_SETTINGS: LiveBackgroundSettings = {
   motionSpeed: 0.3,
   messageThemeEnabled: true,
   transparentVisual: true,
+  glassMessages: false,
 };
 
 function normalizeMessageThemeEnabled(value: unknown) {
@@ -61,7 +63,6 @@ export function normalizeLiveBackgroundSettings(
   return {
     neatPreset:
       preset === "none" ||
-      preset === "neon" ||
       preset === "ocean" ||
       preset === "sunset" ||
       preset === "aurora" ||
@@ -78,6 +79,7 @@ export function normalizeLiveBackgroundSettings(
     motionSpeed: clampMotionSpeed(Number(input?.motionSpeed)),
     messageThemeEnabled: normalizeMessageThemeEnabled(input?.messageThemeEnabled),
     transparentVisual: typeof input?.transparentVisual === "boolean" ? input.transparentVisual : DEFAULT_LIVE_BACKGROUND_SETTINGS.transparentVisual,
+    glassMessages: input?.glassMessages === true,
     customTheme: normalizeCustomChatTheme(input?.customTheme),
     customThemeEnabled: input?.customThemeEnabled === true && normalizeCustomChatTheme(input?.customTheme) !== null,
   };

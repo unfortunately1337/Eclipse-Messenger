@@ -1,3 +1,4 @@
+import { accountSlot } from "@/lib/server/connected-accounts";
 import { readJsonBody } from "@/lib/server/request-body";
 import argon2 from "argon2";
 import { NextRequest } from "next/server";
@@ -6,7 +7,7 @@ import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
 import { createPendingRegistration, setRegistrationCookie } from "@/lib/server/register";
-import { getSessionFromRequest, getSecondarySessionFromRequest } from "@/lib/server/session";
+import { getSessionFromRequest } from "@/lib/server/session";
 import { emailSchema, passwordSchema } from "@/lib/server/validation";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 
@@ -37,19 +38,14 @@ export async function POST(req: NextRequest) {
     }
 
     const session = await getSessionFromRequest(req);
-    const secondarySession = await getSecondarySessionFromRequest(req);
+
     const exists = await prisma.user.findUnique({
       where: { email: body.email },
       select: { id: true, verified: true, createdAt: true },
     });
 
+    await accountSlot(req, session?.data.userId, exists?.id);
     if (exists) {
-      if (
-        (session && session.data.userId === exists.id) ||
-        (secondarySession && secondarySession.data.userId === exists.id)
-      ) {
-        throw new HttpError(400, "Этот аккаунт уже добавлен на этом устройстве");
-      }
 
       if (exists.verified) {
         throw new HttpError(409, "Email уже используется");

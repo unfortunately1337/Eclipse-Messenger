@@ -42,3 +42,22 @@ it("clears the failure marker after a manual retry is confirmed while preserving
   expect(confirmed).toHaveLength(1);
   expect(confirmed[0]).toMatchObject({ id: echo.id, localId: failed.localId, pending: false, sendFailure: undefined });
 });
+
+it("appends and inserts into chronological order without cloning other rows", () => {
+  const a = { ...echo, id: "a" }, b = { ...echo, id: "b" };
+  const old = { ...echo, id: "old", createdAt: at };
+  expect(appendAndSortMessages([a], b)).toStrictEqual([a, b]);
+  const inserted = appendAndSortMessages([a, b], old);
+  expect(inserted).toStrictEqual([old, a, b]);
+  expect(inserted[2]).toBe(b);
+});
+
+it("drops a realtime echo before or after the optimistic row while preserving unaffected row identity", () => {
+  const before = { ...echo, id: "before" }, after = { ...echo, id: "after" };
+  for (const history of [[echo, before, pending, after], [before, pending, after, echo]]) {
+    const result = finalizeOptimisticMessage({ prev: history, nextMessage: echo, optimisticMessageId: pending.id });
+    expect(result.map(item => item.id)).toEqual([before.id, echo.id, after.id]);
+    expect(result[0]).toBe(before); expect(result[2]).toBe(after);
+    expect(result[1]).toMatchObject({ localId: pending.localId, pending: false, createdAt: pending.createdAt });
+  }
+});

@@ -19,3 +19,4 @@ export function hashOtpCode(code: string) {
   const secret = getOtpSecret();
   return createHash("sha256").update(`${code}:${secret}`).digest("hex");
 }
+

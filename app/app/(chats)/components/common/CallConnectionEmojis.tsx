@@ -51,9 +51,7 @@ export const CallConnectionEmojis = memo(function CallConnectionEmojis({ callId,
   return <div data-call-emoji-panel data-visual={glass ? "glass" : "plain"} aria-hidden="true"
     className="grid h-10 w-[120px] shrink-0 grid-cols-4 items-center gap-1 rounded-full px-2 min-[360px]:w-[128px] sm:w-[144px] sm:px-2.5"
     style={glass ? {
-      backgroundColor: "rgba(40,40,44,0.32)",
-      backdropFilter: "blur(18px) saturate(1.2)",
-      WebkitBackdropFilter: "blur(18px) saturate(1.2)",
+      backgroundColor: "rgba(40,40,44,0.78)",
       boxShadow: "0 4px 14px rgba(0,0,0,0.12), inset 0 1px 0 rgba(255,255,255,0.13), inset 0 0 0 1px rgba(255,255,255,0.045)",
     } : { backgroundColor: "#252527" }}>
     {reels.map((values, index) => <EmojiReel key={`${callId}:${index}`} values={values} index={index} startedAt={startedAt} />)}

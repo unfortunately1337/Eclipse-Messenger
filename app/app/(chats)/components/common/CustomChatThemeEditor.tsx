@@ -6,6 +6,7 @@ import { useTranslation } from "@/components/LocaleProvider";
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, ImagePlus } from "lucide-react";
+import { LiquidSlider } from "@/components/ui/liquid-slider";
 import { CustomChatTheme, customThemeMessageBackground, customThemeChatBackground, customThemeTextColor } from "@/lib/client/custom-chat-theme";
 import { compressImageFile } from "@/lib/client/media-compression";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -61,7 +62,7 @@ export function CustomChatThemeEditor({ initial, onCancel, onSave }: {
       }} className="grid h-10 w-10 place-items-center cursor-pointer disabled:opacity-40"><Check size={24} /></button>
     </header>
     <div className="flex-1 overflow-y-auto no-scrollbar p-4 space-y-4">
-      <div className="relative flex min-h-[170px] flex-col justify-center gap-3 overflow-hidden rounded-[24px] p-5" style={{ "--incoming-message-background": incoming } as React.CSSProperties}>
+      <div className="relative flex min-h-[170px] flex-col justify-center gap-3 overflow-hidden rounded-[24px] p-5" style={{ "--ui-accent-solid": draft.outgoingBottom, "--incoming-message-background": incoming } as React.CSSProperties}>
         <AnimatePresence initial={false}>
           <motion.div key={draft.backgroundMode || 'solid'} aria-hidden className="absolute inset-0" style={{ background: customThemeChatBackground(draft) }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={reduced ? { duration: 0 } : PANEL_TRANSITION} />
         </AnimatePresence>
@@ -92,13 +93,13 @@ export function CustomChatThemeEditor({ initial, onCancel, onSave }: {
         <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()} className="flex w-full items-center justify-center gap-2 rounded-[18px] border border-dashed border-white/20 py-3 text-[14px] cursor-pointer"><ImagePlus size={20} />{uploading ? t("Подготавливаем обои…") : draft.wallpaper ? t("Заменить обои") : t("Загрузить свои обои")}</button>
       </>}
       <div className="space-y-3 rounded-[24px] bg-white/[0.04] p-4">
-        {([...(draft.backgroundMode === 'image' ? [] : [['background', draft.backgroundMode === 'gradient' ? t("Фон · первый цвет") : t("Фон чата")]]), ...(draft.backgroundMode === 'gradient' ? [['backgroundBottom', t("Фон · второй цвет")]] : []), ['incoming', t("Чужие сообщения")], ['outgoingTop', t("Ваши сообщения · верх")], ['outgoingBottom', t("Ваши сообщения · низ")], ['replyBackground', t("Поле ответа на сообщение")], ['replyLine', t("Цвет линии ответа")]] as [keyof CustomChatTheme, string][]).map(([key, label]) => <label key={key} className="relative flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-[18px] border border-white/[0.08] bg-transparent px-4 py-3 transition-colors focus-within:border-[var(--ui-accent-solid,#38bdf8)]">
+        {([...(draft.backgroundMode === 'image' ? [] : [['background', draft.backgroundMode === 'gradient' ? t("Фон · первый цвет") : t("Фон чата")]]), ...(draft.backgroundMode === 'gradient' ? [['backgroundBottom', t("Фон · второй цвет")]] : []), ['incoming', t("Чужие сообщения")], ['outgoingTop', t("Ваши сообщения · верх")], ['outgoingBottom', t("Ваши сообщения · низ")], ['replyBackground', t("Поле ответа на сообщение")]] as [keyof CustomChatTheme, string][]).map(([key, label]) => <label key={key} className="relative flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-[18px] border border-white/[0.08] bg-transparent px-4 py-3 transition-colors focus-within:border-[var(--ui-accent-solid,#38bdf8)]">
           <span className="text-[14px]">{label}</span>
           <span className="flex shrink-0 items-center gap-2"><span className="text-[11px] uppercase text-zinc-400">{String(draft[key] || '#212121')}</span><span className="h-7 w-7 rounded-full border border-white/15" style={{ background: String(draft[key] || '#212121') }} /></span>
           <input aria-label={label} type="color" value={String(draft[key] || '#212121')} onChange={e => { const color = e.target.value; setDraft(previous => ({ ...previous, [key]: color })); }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
         </label>)}
       </div>
-      {draft.backgroundMode === 'gradient' && <label className="block px-1 text-[13px] text-zinc-400">{t("Направление градиента · ")}{draft.backgroundAngle ?? 135}°<input aria-label={t("Направление градиента")} className="mt-3 w-full" type="range" min={0} max={360} value={draft.backgroundAngle ?? 135} onChange={e => setDraft({ ...draft, backgroundAngle: Number(e.target.value) })} /></label>}
+      {draft.backgroundMode === 'gradient' && <div className="block px-1 text-[13px] text-zinc-400">{t("Направление градиента · ")}{draft.backgroundAngle ?? 135}°<LiquidSlider className="mt-2 w-full" ariaLabel={t("Направление градиента")} min={0} max={360} step={1} value={draft.backgroundAngle ?? 135} onChange={value => setDraft({ ...draft, backgroundAngle: Math.round(value) })} /></div>}
       </motion.div>
       </PanelNavigation>
       {error && <p role="alert" className="text-[13px] text-red-400">{t(error ?? "")}</p>}

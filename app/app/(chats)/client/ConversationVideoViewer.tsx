@@ -2,12 +2,13 @@
 
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type ConversationResponse } from "../types";
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { MediaViewerTopBar } from "../components/common/MediaViewerTopBar";
 import { Skiper91 } from "@/components/ui/skiper91";
 import { type LiveBackgroundNeatPreset } from "@/lib/client/live-background";
-import { getEncryptedMediaPreview, resolveEncryptedMediaUrl } from "@/lib/client/media-crypto";
+import { getEncryptedMediaPreview } from "@/lib/client/media-crypto";
+import { useResolvedMediaUrl } from "@/lib/client/use-resolved-media-url";
 import { getCachedMediaUrl, getDecodedMediaPreview } from "@/lib/client/media-cache";
 import { THEME_SOLID_COLOR_MAP } from "../components/common/TelegramDoodleWallpaper";
 
@@ -30,10 +31,18 @@ export interface ConversationVideoViewerProps {
 }
 
 export const ConversationVideoViewer = memo(function ConversationVideoViewer({ videoViewer, videoViewerRef, setVideoViewer, setVideoViewerFailed, setVideoViewerPlaying, setVideoViewerProgress, setVideoViewerCurrentTime, setVideoViewerMenuOpen, t, activeConversation, handleVideoViewerAuthorClick, videoViewerMenuOpen, deleteMessage, deletingMessageId, liveBackgroundPreset }: ConversationVideoViewerProps) {
+  const mediaUrl = useResolvedMediaUrl(videoViewer?.src ?? "", true, true);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  useEffect(() => {
+    if (videoViewer) {
+      setControlsVisible(true);
+      window.dispatchEvent(new CustomEvent("eclipse:music-pause"));
+    }
+  }, [videoViewer?.src]);
   return (
     <AnimatePresence>
       {videoViewer ? (
-        <motion.div
+        <motion.div data-media-viewer
           className="fixed inset-0 z-[96] flex items-center justify-center bg-black text-white md:bg-black/84 md:backdrop-blur-[2px]"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -56,10 +65,11 @@ export const ConversationVideoViewer = memo(function ConversationVideoViewer({ v
             aria-label={t("Закрыть просмотр видео")}
           />
           <MediaViewerTopBar
+            visible={controlsVisible}
             authorName={videoViewer.authorName}
             authorAvatarUrl={videoViewer.authorAvatarUrl}
             dateText={videoViewer.dateText}
-            src={resolveEncryptedMediaUrl(videoViewer.src)}
+            src={mediaUrl}
             downloadLabel={t("Сохранить видео")}
             isMine={Boolean(videoViewer.isMine || activeConversation?.chatType === "saved" || videoViewer.authorName === "Вы")}
             onAuthorClick={handleVideoViewerAuthorClick}
@@ -89,7 +99,7 @@ export const ConversationVideoViewer = memo(function ConversationVideoViewer({ v
             } : undefined}
             deleting={deletingMessageId === videoViewer.messageId}
           />
-          <div className="relative z-[1] flex h-full w-full items-center justify-center pointer-events-none p-2 sm:p-4 pt-[68px] sm:pt-[72px] pb-[120px] sm:pb-[130px]">
+          <div className="relative z-[1] flex h-full w-full items-center justify-center pointer-events-none p-0 md:p-4 md:pt-[72px] md:pb-[130px]">
             <motion.div
               className="relative flex h-full w-full items-center justify-center pointer-events-auto"
               initial={{ opacity: 0, scale: 0.985 }}
@@ -100,16 +110,18 @@ export const ConversationVideoViewer = memo(function ConversationVideoViewer({ v
             >
               <Skiper91
                 ref={videoViewerRef}
-                src={resolveEncryptedMediaUrl(videoViewer.src)}
+                src={mediaUrl}
                 poster={getEncryptedMediaPreview(videoViewer.src) ?? getDecodedMediaPreview(getCachedMediaUrl(videoViewer.src))}
                 autoPlay
+                menuOpen={videoViewerMenuOpen}
+                onControlsVisibleChange={setControlsVisible}
                 accentColor={
                   liveBackgroundPreset !== "none" && THEME_SOLID_COLOR_MAP[liveBackgroundPreset]
                     ? THEME_SOLID_COLOR_MAP[liveBackgroundPreset]
-                    : "#71717a"
+                    : "var(--ui-accent-solid, #8052d9)"
                 }
                 className="h-full w-full"
-                videoClassName="w-full h-full max-h-[calc(100dvh-180px)] max-w-[calc(100vw-16px)] sm:max-w-[calc(100vw-32px)] md:max-h-[calc(100dvh-190px)] md:max-w-[min(90vw,1200px)] object-contain rounded-2xl md:rounded-3xl shadow-2xl"
+                videoClassName="w-full h-full max-h-[100dvh] max-w-[100vw] md:max-h-[calc(100dvh-190px)] md:max-w-[min(90vw,1200px)] object-contain rounded-none md:rounded-3xl shadow-2xl"
                 onError={() => setVideoViewerFailed(true)}
               />
             </motion.div>

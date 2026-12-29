@@ -55,7 +55,7 @@ export function usePollDraftState() {
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
   const [pollQuizMode, setPollQuizMode] = useState(false);
-  const [pollCorrectOptionIndex, setPollCorrectOptionIndex] = useState<number | null>(null);
+  const [pollCorrectIndices, setPollCorrectIndices] = useState<number[]>([]);
   const [pollExpiresInHours, setPollExpiresInHours] = useState<number | null>(24);
   return {
     pollDialogOpen,
@@ -66,8 +66,8 @@ export function usePollDraftState() {
     setPollOptions,
     pollQuizMode,
     setPollQuizMode,
-    pollCorrectOptionIndex,
-    setPollCorrectOptionIndex,
+    pollCorrectIndices,
+    setPollCorrectIndices,
     pollExpiresInHours,
     setPollExpiresInHours
   };

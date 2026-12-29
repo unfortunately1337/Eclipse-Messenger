@@ -2,7 +2,7 @@ import type { CallCameraTrack, CameraRestartOptions } from "./call-media-session
 
 export type CallCameraFacing = "user" | "environment";
 type CameraTrack = Pick<CallCameraTrack, "mediaStreamTrack" | "restartTrack" | "stop">;
-const resolution = { width: 1280, height: 720, frameRate: 30 };
+const resolution = { width: 1920, height: 1080, frameRate: 30 };
 
 /** Restart the published picture in place; never replace the room or microphone. */
 export async function switchCallCamera({ track, facing, deviceIds, isCurrent }: {

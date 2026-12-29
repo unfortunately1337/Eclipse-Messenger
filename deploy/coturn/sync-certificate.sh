@@ -8,7 +8,7 @@ test "$(id -u)" = 0
 test -r "$COTURN_CERT_SOURCE"
 test -r "$COTURN_KEY_SOURCE"
 openssl x509 -in "$COTURN_CERT_SOURCE" -checkend 86400 -noout >/dev/null
-openssl x509 -in "$COTURN_CERT_SOURCE" -checkhost eclpse.ru -noout >/dev/null
+openssl x509 -in "$COTURN_CERT_SOURCE" -checkhost eclip.su -noout >/dev/null
 cert_public=$(openssl x509 -in "$COTURN_CERT_SOURCE" -pubkey -noout | openssl sha256)
 key_public=$(openssl pkey -in "$COTURN_KEY_SOURCE" -pubout 2>/dev/null | openssl sha256)
 test "$cert_public" = "$key_public"

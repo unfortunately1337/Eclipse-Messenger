@@ -8,8 +8,8 @@ external-ip=__PUBLIC_IP__
 min-port=49160
 max-port=49959
 
-realm=eclpse.ru
-server-name=eclpse.ru
+realm=eclip.su
+server-name=eclip.su
 fingerprint
 use-auth-secret
 static-auth-secret=__TURN_SECRET__

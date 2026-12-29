@@ -2,12 +2,13 @@
 
 import { translate as t } from "@/lib/i18n/translate";
 import { useTranslation } from "@/components/LocaleProvider";
-import React, { useState, useEffect, useId, ReactNode } from "react";
+import React, { useId, ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { MediaAvatar } from "@/components/ui/media";
 import type { StoryFeedGroup } from "../../types";
 import { pluralizeStoryTime } from "../../helpers";
+import { ProfileStoryRingGradient } from "./ProfileStoryRingGradient";
 export { pluralizeStoryTime };
 
 const getArcPath = (cx: number, cy: number, r: number, startAngle: number, endAngle: number) => {
@@ -27,6 +28,7 @@ export function StoryAvatarRing({
   seen,
   thick,
   animateOnMount = false,
+  compactRing = false,
   stories,
   children,
 }: {
@@ -35,30 +37,20 @@ export function StoryAvatarRing({
   seen: boolean;
   thick?: boolean;
   animateOnMount?: boolean;
-  stories?: Array<{ viewed: boolean }>;
+  compactRing?: boolean;
+  stories?: Array<{ viewed: boolean; isMine?: boolean }>;
   children: ReactNode;
 }) {
   const t = useTranslation();
   const gradientId = useId();
   const list = stories && stories.length > 0 ? stories : [{ viewed: seen }];
+  const ringColor = (story: { viewed: boolean; isMine?: boolean }) =>
+    story.viewed && !story.isMine ? "#888891" : `url(#${gradientId})`;
   const N = list.length;
-  const strokeWidth = thick ? 3.6 : 2.8;
+  const strokeWidth = compactRing ? 5 : thick ? 3.6 : 2.8;
   const radius = 50 - strokeWidth / 2 - 0.5;
   const gapDegrees = N > 1 ? (N === 2 ? 8 : N === 3 ? 6 : N === 4 ? 5 : N === 5 ? 4.5 : 4) : 0;
   const segmentTotal = 360 / N;
-  const [isDark, setIsDark] = useState(false);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setIsDark(document.documentElement.classList.contains("dark"));
-      const observer = new MutationObserver(() => {
-        setIsDark(document.documentElement.classList.contains("dark"));
-      });
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-      return () => observer.disconnect();
-    }
-  }, []);
-
   let insetOffset = "4.5px";
   if (className) {
     const padMatch = className.match(/p-\[([^\]]+)\]/);
@@ -88,11 +80,7 @@ export function StoryAvatarRing({
         viewBox="0 0 100 100"
       >
         <defs>
-          <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#00FF88" />
-            <stop offset="45%" stopColor="#00D4FF" />
-            <stop offset="100%" stopColor="#0066FF" />
-          </linearGradient>
+          <ProfileStoryRingGradient id={gradientId} />
         </defs>
         {N === 1 ? (
           <motion.circle
@@ -100,10 +88,7 @@ export function StoryAvatarRing({
             cy="50"
             r={radius}
             fill="none"
-            stroke={list[0].viewed
-              ? (isDark ? "rgba(255, 255, 255, 0.35)" : "rgba(0, 0, 0, 0.22)")
-              : `url(#${gradientId})`
-            }
+            stroke={ringColor(list[0])}
             strokeWidth={strokeWidth}
             strokeLinecap="round"
             style={{
@@ -123,15 +108,12 @@ export function StoryAvatarRing({
             const startAngle = -90 + i * segmentTotal + gapDegrees / 2;
             const endAngle = -90 + (i + 1) * segmentTotal - gapDegrees / 2;
             const pathData = getArcPath(50, 50, radius, startAngle, endAngle);
-            const strokeColor = story.viewed
-              ? (isDark ? "rgba(255, 255, 255, 0.35)" : "rgba(0, 0, 0, 0.22)")
-              : `url(#${gradientId})`;
             return (
               <motion.path
                 key={`story-segment-${i}`}
                 d={pathData}
                 fill="none"
-                stroke={strokeColor}
+                stroke={ringColor(story)}
                 strokeWidth={strokeWidth}
                 strokeLinecap="round"
                 initial={animateOnMount ? { pathLength: 0, opacity: 0 } : false}
@@ -170,6 +152,7 @@ export function StoryCompactStack({
       {groups.slice(0, 3).map((group) => (
         <button
           key={`story-stack-${group.author.id}`}
+          data-story-origin={group.author.id}
           type="button"
           onClick={(event) => {
             event.stopPropagation();
@@ -182,6 +165,7 @@ export function StoryCompactStack({
         >
           <StoryAvatarRing
             seen={!group.hasUnviewed}
+            stories={group.stories}
             className={cn("w-full h-full p-[1.5px] shadow-none", sizeClass)}
             innerClassName="p-[0.5px]"
           >
@@ -198,3 +182,5 @@ export function StoryCompactStack({
     </div>
   );
 }
+
+

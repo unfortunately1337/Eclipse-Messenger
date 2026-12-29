@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ room: null as unknown }));
-vi.mock("livekit-client", () => {
+vi.mock("livekit-client", async importOriginal => {
+  const { VideoPresets } = await importOriginal<typeof import("livekit-client")>();
   const events = Object.fromEntries(["ParticipantConnected", "ParticipantDisconnected", "TrackSubscribed", "TrackUnsubscribed", "LocalTrackPublished", "LocalTrackUnpublished", "TrackMuted", "TrackUnmuted", "ConnectionQualityChanged", "ConnectionStateChanged", "TrackPublished", "TrackUnpublished", "ActiveSpeakersChanged", "Reconnecting", "Reconnected", "AudioPlaybackStatusChanged", "Disconnected"].map(key => [key, key]));
   class Room {
     state = "connecting";
@@ -14,7 +15,7 @@ vi.mock("livekit-client", () => {
     async disconnect() { this.emit("ParticipantDisconnected"); this.state = "disconnected"; this.emit("Disconnected"); }
     removeAllListeners() { this.listeners.clear(); }
   }
-  return { Room, RoomEvent: events };
+  return { Room, RoomEvent: events, VideoPresets };
 });
 import { createLiveKitSession } from "./call-livekit-session";
 it("announces real arrivals/departures, without announcing initial synchronization, reconnects or own hangup", async () => {

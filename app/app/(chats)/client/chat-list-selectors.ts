@@ -188,7 +188,7 @@ export interface WarmChatDetailsContext {
 
 export function warmChatDetails({ orderedChats, isDesktop, readProfileFromCacheRef, selfId, profileDetailsInFlightRef, groupModalCacheRef, groupDetailsInFlightRef, channelModalCacheRef, channelDetailsInFlightRef, ensureProfilesBatchRef }: WarmChatDetailsContext): (() => void) | undefined {
   if (orderedChats.length === 0) return;
-  const warmupChats = orderedChats.slice(0, isDesktop ? 10 : 6);
+  const warmupChats = orderedChats.filter(chat => !chat.isUnavailable).slice(0, isDesktop ? 10 : 6);
   const idleId = scheduleIdleTask(() => {
     const directProfileIds: string[] = [];
     for (const chat of warmupChats) {
@@ -476,6 +476,7 @@ export function virtualChatRowsAction({ virtualChats, t, selfId, chatUnreadCount
     }
     const callPreview = readCallMessage(chat.systemPayload);
     if (callPreview) safePreviewText = t(callMessageTitle(callPreview, selfId ?? ""));
+    if (chat.systemPayload?.eventType === "gift") safePreviewText = t("Подарок");
     if (isEmptyChat && chat.chatType !== "eclipse") {
       if (chat.chatType === "group") {
         safePreviewText = t("Группа создана");
@@ -503,7 +504,7 @@ export function virtualChatRowsAction({ virtualChats, t, selfId, chatUnreadCount
         isMessageReadByMarker(readReceiptByLink.get(chat.link), chat.lastMessageAt),
       sendingLabel: !chat.isBot && selectedLink !== chat.link ? sendingLabelByLink.get(chat.link) ?? "" : "",
       recordingLabel: !chat.isBot && selectedLink !== chat.link ? recordingLabelByLink.get(chat.link) ?? "" : "",
-      isTyping: !chat.isBot && selectedLink !== chat.link ? typingActiveByLink.get(chat.link) ?? false : false,
+      isTyping: !chat.isBot && (typingActiveByLink.get(chat.link) ?? false),
     };
   });
 }

@@ -24,7 +24,7 @@ export const GroupCallParticipantTile = memo(function GroupCallParticipantTile({
   const menuLabel = t("Настройки звука: {0}", { 0: name });
   const expandLabel = t(person.screen ? "Развернуть демонстрацию: {0}" : "Закрепить видео: {0}", { 0: name });
   const canExpand = Boolean(person.screen || person.video);
-  return <div data-group-call-person={person.id} data-speaking={talking} data-locally-muted={silent} tabIndex={-1}
+  return <div data-group-call-person={person.id} data-group-call-person-media={canExpand || undefined} data-speaking={talking} data-locally-muted={silent} tabIndex={-1}
     onContextMenu={event => { if (!person.local && onMenu) { event.preventDefault(); cancelPress(); onMenu(person.id, event.currentTarget); } }}
     onPointerDown={event => {
       cancelPress(); held.current = false;
@@ -52,7 +52,7 @@ export const GroupCallParticipantTile = memo(function GroupCallParticipantTile({
       onClick={event => { if (canExpand) onSelect(); else if (event.detail === 0 && !person.local && onMenu) onMenu(person.id, event.currentTarget); }} />
     {silent && <span title={t("Звук выключен у вас")} className={`pointer-events-none absolute left-2 top-2 flex max-w-[calc(100%-48px)] items-center gap-1 rounded-full bg-black/45 text-white ${compact ? "p-1" : "px-2 py-1 text-[10px]"}`}><VolumeX size={compact ? 12 : 14} className="shrink-0" /><span className={compact ? "sr-only" : "truncate"}>{t("Звук выключен у вас")}</span></span>}
     {canExpand && <button type="button" onClick={onSelect} aria-label={expandLabel} className={`absolute right-2 top-2 grid place-items-center rounded-full bg-black/30 text-white/85 transition-colors hover:bg-black/50 ${compact ? "size-5" : "size-7"}`}><Maximize2 size={compact ? 11 : 14} /></button>}
-    <span className={`pointer-events-none absolute inset-x-0 bottom-0 flex min-w-0 items-center bg-gradient-to-t from-black/60 to-transparent ${compact ? "gap-1 px-2 pb-1.5 pt-4" : "gap-2 px-3 pb-3 pt-7"}`}>
+    <span data-call-person-label data-on-color={canExpand || undefined} className={`pointer-events-none absolute inset-x-0 bottom-0 flex min-w-0 items-center bg-gradient-to-t from-black/60 to-transparent ${compact ? "gap-1 px-2 pb-1.5 pt-4" : "gap-2 px-3 pb-3 pt-7"}`}>
       {silent ? <VolumeX size={compact ? 10 : 14} className="shrink-0 text-white/80" /> : person.muted ? <MicOff size={compact ? 10 : 14} className="shrink-0 text-white/65" /> : <PiWaveformBold size={compact ? 11 : 15} className={`shrink-0 ${person.speaking ? "text-white" : "text-white/40"}`} />}
       {person.screen && <MonitorUp size={compact ? 10 : 14} className="shrink-0 text-white/70" />}
       <span className={`min-w-0 flex-1 truncate text-left font-medium ${compact ? "text-[9px] leading-3" : "text-[12px]"}`}>{name}</span>

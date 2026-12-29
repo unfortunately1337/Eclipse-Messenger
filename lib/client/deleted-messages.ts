@@ -17,3 +17,13 @@ export function saveDeletedMessages(userId: string | null, values: Map<string, n
   try { window.localStorage.setItem(key(userId), JSON.stringify([...values].filter(([, expiry]) => expiry > Date.now()).slice(-5000))); } catch { /* Storage may be full or unavailable. */ }
 }
 export function deletedMessageExpiry() { return Date.now() + TTL_MS; }
+
+export const MESSAGES_DELETED_EVENT = "eclipse:messages-deleted";
+
+export function readActiveDeletedMessages(): ReadonlyMap<string, number> {
+  try {
+    return readDeletedMessages(window.localStorage.getItem("eclipse:active-user-id"));
+  } catch {
+    return new Map();
+  }
+}

@@ -12,6 +12,7 @@ import { MdDelete } from "react-icons/md";
 import { AnimatePresence } from "framer-motion";
 
 import { ConfirmationSheet } from "@/components/ui/confirmation-sheet";
+import { MediaAvatar } from "@/components/ui/media";
 
 import { getPresenceStatusText } from "@/lib/client/presence-status";
 import { showAppToast } from "@/lib/client/app-toast";
@@ -110,6 +111,15 @@ export function CommunityDialogs({ sources }: { sources: CommunityDialogsSources
               if (!open) setGroupMemberRemovalTarget(null);
             }}
             title={t("Удалить участника?")}
+            avatar={
+              <MediaAvatar
+                src={groupMemberRemovalTarget.avatarUrl ?? undefined}
+                alt={groupMemberRemovalTarget.displayName}
+                fallbackText={groupMemberRemovalTarget.displayName.slice(0, 1)}
+                className="h-[72px] w-[72px]"
+                autoPlay
+              />
+            }
             description={t("Пользователь {0} будет удалён из группы {1}.", { 0: groupMemberRemovalTarget.displayName, 1: groupModalData.group.name })}
             actionLabel={t("Удалить")}
             actionIcon={MdDelete}
@@ -132,6 +142,15 @@ export function CommunityDialogs({ sources }: { sources: CommunityDialogsSources
               if (!open) setChannelSubscriberRemovalTarget(null);
             }}
             title={t("Удалить подписчика?")}
+            avatar={
+              <MediaAvatar
+                src={channelSubscriberRemovalTarget.avatarUrl ?? undefined}
+                alt={channelSubscriberRemovalTarget.displayName}
+                fallbackText={channelSubscriberRemovalTarget.displayName.slice(0, 1)}
+                className="h-[72px] w-[72px]"
+                autoPlay
+              />
+            }
             description={t("Пользователь {0} будет удалён из канала {1}.", { 0: channelSubscriberRemovalTarget.displayName, 1: channelModalData.channel.name })}
             actionLabel={t("Удалить")}
             actionIcon={MdDelete}
@@ -154,6 +173,15 @@ export function CommunityDialogs({ sources }: { sources: CommunityDialogsSources
               if (!open) setGroupDangerAction(null);
             }}
             title={groupDangerAction === "delete" ? t("Удалить группу?") : t("Покинуть группу?")}
+            avatar={
+              <MediaAvatar
+                src={groupModalData.group.avatarUrl ?? undefined}
+                alt={groupModalData.group.name}
+                fallbackText={groupModalData.group.name.slice(0, 1)}
+                className="h-[72px] w-[72px]"
+                autoPlay
+              />
+            }
             description={
               groupDangerAction === "delete"
                 ? t("Это действие удалит группу и историю сообщений для всех участников.")

@@ -38,9 +38,9 @@ export async function getInvitePreview(value: string): Promise<InvitePreview> {
   } else if (invite.type === "channel" && invite.channelId) {
     const channel = await prisma.channel.findUnique({
       where: { id: invite.channelId },
-      select: { link: true, name: true, description: true, avatarUrl: true, _count: { select: { subscribers: true } } },
+      select: { link: true, name: true, description: true, avatarUrl: true, subscriberCountOffset: true, _count: { select: { subscribers: true } } },
     });
-    if (channel) preview = { type: "channel", link: channel.link, name: channel.name, description: channel.description, avatarUrl: channel.avatarUrl, count: channel._count.subscribers };
+    if (channel) preview = { type: "channel", link: channel.link, name: channel.name, description: channel.description, avatarUrl: channel.avatarUrl, count: channel._count.subscribers + channel.subscriberCountOffset };
   }
   if (!preview) throw new HttpError(404, "Ссылка приглашения недействительна");
   return preview;

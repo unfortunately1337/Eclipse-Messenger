@@ -6,12 +6,12 @@
 
 ## Подключение
 
-API: `https://eclpse.ru/api/bot/v1/МЕТОД`. Отправляйте POST-запросы с JSON и заголовком `Authorization: Bearer ТОКЕН`. Ответ: `{ "ok": true, "data": ... }`. Пользовательские cookie и CSRF не требуются.
+API: `https://eclip.su/api/bot/v1/МЕТОД`. Отправляйте POST-запросы с JSON и заголовком `Authorization: Bearer ТОКЕН`. Ответ: `{ "ok": true, "data": ... }`. Пользовательские cookie и CSRF не требуются.
 
 Храните токен в переменных окружения и не публикуйте его. При утечке отзовите токен в меню бота.
 
-- [Справочник методов](https://eclpse.ru/bot-api)
-- [OpenAPI](https://eclpse.ru/api/bot/v1/openapi.json)
+- [Справочник методов](https://eclip.su/bot-api)
+- [OpenAPI](https://eclip.su/api/bot/v1/openapi.json)
 - [Node.js SDK и примеры](sdk/eclipse-bot/README.md)
 
 Минимальный бот на Node.js 22.13+ из корня репозитория:
@@ -20,7 +20,7 @@ API: `https://eclpse.ru/api/bot/v1/МЕТОД`. Отправляйте POST-за
 import { EclipseBot } from './sdk/eclipse-bot/index.mjs';
 
 const bot = new EclipseBot({
-  baseUrl: 'https://eclpse.ru',
+  baseUrl: 'https://eclip.su',
   token: process.env.ECLIPSE_BOT_TOKEN,
   offsetFile: './.eclipse-bot/offset',
 });

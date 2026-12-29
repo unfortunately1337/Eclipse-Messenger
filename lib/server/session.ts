@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   COOKIE_MAX_AGE_SECONDS,
   SESSION_COOKIE_NAME,
+  SESSION_THIRD_COOKIE_NAME,
   SESSION_SECONDARY_COOKIE_NAME,
   ADD_ACCOUNT_COOKIE_NAME,
   SESSION_TTL_SECONDS,
@@ -12,15 +13,10 @@ import { redis } from "@/lib/server/redis";
 import { notifyEclipseNewLogin } from "@/lib/server/eclipse-bot";
 import { triggerRealtimeEvent, userPrivateChannel } from "@/lib/server/realtime";
 import { HttpError } from "@/lib/server/http";
+import type { SecuritySessionData } from "./session-security-state";
+import { publicSessionId } from "./session-identifiers";
 
-type SessionData = {
-  userId: string;
-  createdAt: string;
-  lastSeenAt?: string;
-  userAgent?: string | null;
-  ip?: string | null;
-  securityRestrictedUntil?: string | null;
-};
+type SessionData = SecuritySessionData;
 
 const SESSION_IO_TIMEOUT_MS = 10_000;
 const NEW_SESSION_SECURITY_RESTRICTION_SECONDS = 60 * 60 * 24;
@@ -45,6 +41,8 @@ function parseSessionData(raw: string): SessionData | null {
       lastSeenAt: typeof parsed.lastSeenAt === "string" ? parsed.lastSeenAt : undefined,
       userAgent: typeof parsed.userAgent === "string" ? parsed.userAgent : null,
       ip: typeof parsed.ip === "string" ? parsed.ip : null,
+      securityOrder: typeof parsed.securityOrder === "number" ? parsed.securityOrder : undefined,
+      loginReviewRequired: parsed.loginReviewRequired === true,
       securityRestrictedUntil:
         typeof parsed.securityRestrictedUntil === "string" ? parsed.securityRestrictedUntil : null,
     };
@@ -62,22 +60,6 @@ async function readSessionRecords(ids: string[]) {
   return records;
 }
 
-async function countActiveSessionsForUser(userId: string) {
-  const ids = await withTimeout(redis.smembers(userSessionsKey(userId)), SESSION_IO_TIMEOUT_MS);
-  const records = await readSessionRecords(ids);
-  let count = 0;
-  for (const [index, sessionId] of ids.entries()) {
-    const raw = records[index];
-    const parsed = raw ? parseSessionData(raw) : null;
-    if (parsed?.userId === userId) {
-      count += 1;
-    } else {
-      await withTimeout(redis.srem(userSessionsKey(userId), sessionId), SESSION_IO_TIMEOUT_MS).catch(() => 0);
-    }
-  }
-  return count;
-}
-
 function cookieSecure() {
   return process.env.NODE_ENV === "production";
 }
@@ -87,38 +69,19 @@ export async function createSession(
   meta?: { userAgent?: string | null; ip?: string | null },
 ) {
   const sessionId = randomUUID();
-  const key = sessionKey(sessionId);
   const now = new Date().toISOString();
-  const existingSessionCount = await countActiveSessionsForUser(userId);
-  const securityRestrictedUntil =
-    existingSessionCount > 0
-      ? new Date(Date.now() + NEW_SESSION_SECURITY_RESTRICTION_SECONDS * 1000).toISOString()
-      : null;
-  const payload: SessionData = {
-    userId,
-    createdAt: now,
-    lastSeenAt: now,
-    userAgent: meta?.userAgent ?? null,
-    ip: meta?.ip ?? null,
-    securityRestrictedUntil,
-  };
-
-  try {
-    await withTimeout(redis.set(key, JSON.stringify(payload), "EX", SESSION_TTL_SECONDS), SESSION_IO_TIMEOUT_MS);
-  } catch {
-    throw new HttpError(503, "Сервис сессий временно недоступен, попробуйте позже");
-  }
-  try {
-    await withTimeout(redis.sadd(userSessionsKey(userId), sessionId), SESSION_IO_TIMEOUT_MS);
-  } catch {
-    await redis.del(key).catch(() => {});
-    throw new HttpError(503, "Не удалось зарегистрировать сессию");
-  }
+  const result = await withTimeout(redis.securitySession({ op: "register", userId, sessionId, now: Date.now(), ttl: SESSION_TTL_SECONDS,
+    createdAt: now, restrictedUntil: new Date(Date.now() + NEW_SESSION_SECURITY_RESTRICTION_SECONDS * 1000).toISOString(),
+    userAgent: meta?.userAgent?.slice(0, 1024) ?? null, ip: meta?.ip?.slice(0, 128) ?? null,
+  }), SESSION_IO_TIMEOUT_MS).catch(() => { throw new HttpError(503, "Сервис сессий временно недоступен, попробуйте позже"); });
+  if (result.code === "locked") throw new HttpError(423, "Новые входы временно заблокированы для защиты аккаунта");
+  if (result.code !== "ok" || !result.data) throw new HttpError(503, "Не удалось зарегистрировать сессию");
+  const payload = result.data, existingSessionCount = result.existingCount ?? 0;
   void triggerRealtimeEvent({
     channel: userPrivateChannel(userId),
     name: "session:created",
     data: {
-      sessionId,
+      sessionId: publicSessionId(sessionId),
       userId,
       createdAt: payload.createdAt,
       lastSeenAt: payload.lastSeenAt ?? payload.createdAt,
@@ -157,7 +120,7 @@ export function assertSessionCanUseSensitiveSettings(data: SessionData) {
   if (!restriction) return;
   throw new HttpError(
     423,
-    "Для новой сессии временно ограничены смена пароля и настройки 2FA. Это защищает аккаунт, если вход был подозрительным.",
+    "Подтвердите этот вход на доверенном устройстве или подождите 24 часа, чтобы менять пароль, 2FA и завершать другие сессии.",
     restriction,
   );
 }
@@ -270,8 +233,8 @@ export function clearSessionCookie(res: NextResponse) {
   clearActiveUserCookie(res);
 }
 
-export async function getSecondarySessionFromRequest(req: NextRequest) {
-  const sessionId = req.cookies.get(SESSION_SECONDARY_COOKIE_NAME)?.value;
+export async function getSecondarySessionFromRequest(req: NextRequest, slot: 2 | 3 = 2) {
+  const sessionId = req.cookies.get(slot === 3 ? SESSION_THIRD_COOKIE_NAME : SESSION_SECONDARY_COOKIE_NAME)?.value;
   if (!sessionId) {
     return null;
   }
@@ -317,8 +280,8 @@ export async function getSecondarySessionFromCookies() {
   return { sessionId, data };
 }
 
-export function setSecondarySessionCookie(res: NextResponse, sessionId: string) {
-  res.cookies.set(SESSION_SECONDARY_COOKIE_NAME, sessionId, {
+export function setSecondarySessionCookie(res: NextResponse, sessionId: string, slot: 2 | 3 = 2) {
+  res.cookies.set(slot === 3 ? SESSION_THIRD_COOKIE_NAME : SESSION_SECONDARY_COOKIE_NAME, sessionId, {
     httpOnly: true,
     sameSite: "lax",
     secure: cookieSecure(),
@@ -327,8 +290,8 @@ export function setSecondarySessionCookie(res: NextResponse, sessionId: string) 
   });
 }
 
-export function clearSecondarySessionCookie(res: NextResponse) {
-  res.cookies.set(SESSION_SECONDARY_COOKIE_NAME, "", {
+export function clearSecondarySessionCookie(res: NextResponse, slot: 2 | 3 = 2) {
+  res.cookies.set(slot === 3 ? SESSION_THIRD_COOKIE_NAME : SESSION_SECONDARY_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
     secure: cookieSecure(),
@@ -362,17 +325,18 @@ export function swapAccountSessions(
   newPrimarySid: string,
   newSecondarySid: string,
   newPrimaryUserId?: string,
+  slot: 2 | 3 = 2,
 ) {
   setSessionCookie(res, newPrimarySid);
-  setSecondarySessionCookie(res, newSecondarySid);
+  setSecondarySessionCookie(res, newSecondarySid, slot);
   if (newPrimaryUserId) {
     setActiveUserCookie(res, newPrimaryUserId);
   }
 }
 
-export function promoteSecondarySession(res: NextResponse, secondarySid: string, secondaryUserId?: string) {
+export function promoteSecondarySession(res: NextResponse, secondarySid: string, secondaryUserId?: string, slot: 2 | 3 = 2) {
   setSessionCookie(res, secondarySid);
-  clearSecondarySessionCookie(res);
+  clearSecondarySessionCookie(res, slot);
   if (secondaryUserId) {
     setActiveUserCookie(res, secondaryUserId);
   }
@@ -393,7 +357,7 @@ export async function destroySessionById(sessionId: string) {
       channel: userPrivateChannel(parsed.userId),
       name: "session:destroyed",
       data: {
-        sessionId,
+        sessionId: publicSessionId(sessionId),
         userId: parsed.userId,
         reason: "destroyed",
         destroyedAt: new Date().toISOString(),
@@ -407,15 +371,10 @@ async function touchSession(sessionId: string, data: SessionData) {
   if (lastSeen && Date.now() - lastSeen < 60_000) {
     return true;
   }
-  const updated: SessionData = {
-    ...data,
-    lastSeenAt: new Date().toISOString(),
-  };
   try {
-    return await withTimeout(
-      redis.setIfExists(sessionKey(sessionId), JSON.stringify(updated), SESSION_TTL_SECONDS),
-      SESSION_IO_TIMEOUT_MS,
-    );
+    const result = await withTimeout(redis.securitySession({ op: "touch", userId: data.userId, sessionId, seenAt: new Date().toISOString(), ttl: SESSION_TTL_SECONDS }), SESSION_IO_TIMEOUT_MS);
+    if (result.data) Object.assign(data, result.data);
+    return result.code === "ok";
   } catch {
     throw new HttpError(503, "Сервис сессий временно недоступен");
   }
@@ -436,7 +395,7 @@ export async function listSessionsForUser(userId: string) {
         channel: userPrivateChannel(userId),
         name: "session:destroyed",
         data: {
-          sessionId,
+          sessionId: publicSessionId(sessionId),
           userId,
           reason: "expired",
           destroyedAt: new Date().toISOString(),
@@ -451,7 +410,7 @@ export async function listSessionsForUser(userId: string) {
         channel: userPrivateChannel(userId),
         name: "session:destroyed",
         data: {
-          sessionId,
+          sessionId: publicSessionId(sessionId),
           userId,
           reason: "invalid",
           destroyedAt: new Date().toISOString(),

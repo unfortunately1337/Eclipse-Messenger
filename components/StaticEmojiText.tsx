@@ -1,4 +1,5 @@
 "use client";
+import { telemojiPreview } from "@/lib/telemoji";
 import React from "react";
 import emojiMap from "@/public/emoji-map.json";
 import { splitCustomEmoji } from "@/lib/custom-emoji";
@@ -32,9 +33,9 @@ function renderStaticUnicode(
           }
           const typedMap = emojiMap as Record<string, string>;
           const filename = typedMap[seg] || typedMap[seg + "\uFE0F"] || typedMap[seg.replace(/\uFE0F/g, "")];
-          const src = filename
+          const src = telemojiPreview(seg) ?? (filename
             ? `https://cdn.jsdelivr.net/npm/emoji-datasource-apple/img/apple/64/${filename}`
-            : `https://emojicdn.elk.sh/${encodeURIComponent(seg)}?style=apple`;
+            : `https://emojicdn.elk.sh/${encodeURIComponent(seg)}?style=apple`);
 
           elements.push(
             <img

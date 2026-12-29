@@ -13,23 +13,17 @@ import React, {
   useRef,
   useState,
 } from "react";
-import {
-  Maximize,
-  Minimize,
-  Pause,
-  Play,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+import { Maximize, Minimize, Volume2, VolumeX } from "lucide-react";
+import { FaPlay, FaPause } from "react-icons/fa";
 import { PiRewindFill } from "react-icons/pi";
 import {
-  animate,
   motion,
   useMotionValue,
   useMotionValueEvent,
-  useTransform,
   type MotionValue,
 } from "framer-motion";
+import { LiquidSlider, type LiquidSliderHandle } from "@/components/ui/liquid-slider";
+import { MediaPinchZoom } from "@/components/ui/media-pinch-zoom";
 import { cn } from "@/lib/utils";
 
 /**
@@ -37,6 +31,7 @@ import { cn } from "@/lib/utils";
  */
 export const LIQUID_GLASS_STYLE: React.CSSProperties = {
   backgroundColor: "var(--app-panel-background, rgba(24, 24, 28, 0.92))",
+  backgroundImage: "var(--app-panel-sheen, none)",
   borderColor: "var(--app-panel-border, rgba(255, 255, 255, 0.08))",
   boxShadow:
     "var(--app-panel-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.08))",
@@ -166,39 +161,6 @@ export const VideoTimeDisplay = memo(function VideoTimeDisplay({
 });
 
 
-/**
- * Hover timestamp tooltip attached to the scrubber needle
- */
-const HoverTimeBadge = memo(function HoverTimeBadge({
-  hoverTime,
-  accentColor,
-}: {
-  hoverTime: MotionValue<number>;
-  accentColor: string;
-}) {
-  const t = useTranslation();
-  const spanRef = useRef<HTMLSpanElement>(null);
-  const lastSecRef = useRef<number>(-1);
-
-  useMotionValueEvent(hoverTime, "change", (latest) => {
-    const sec = Math.floor(latest);
-    if (sec !== lastSecRef.current && spanRef.current) {
-      lastSecRef.current = sec;
-      spanRef.current.textContent = formatTime(latest);
-    }
-  });
-
-  return (
-    <span
-      ref={spanRef}
-      style={{ ...LIQUID_GLASS_STYLE, color: accentColor }}
-      className="text-[11px] font-mono leading-none border rounded-md px-2 py-1 select-none pointer-events-none whitespace-nowrap"
-    >
-      00:00
-    </span>
-  );
-});
-
 export interface SkiperScrubberProps {
   currentTime: MotionValue<number>;
   duration: MotionValue<number>;
@@ -211,8 +173,8 @@ export interface SkiperScrubberProps {
 }
 
 /**
- * Skiper91 Elastic Rubber-Band Scrubber.
- * Butter-smooth 60/120fps GPU performance without layout thrashing or clipPath repaints.
+ * Lightweight iPhone-style Liquid Glass scrubber replacing the old Framer Motion scrubber.
+ * Direct DOM updates via LiquidSliderHandle (zero React re-renders during playback or drag).
  */
 export const SkiperScrubber = memo(function SkiperScrubber({
   currentTime,
@@ -220,219 +182,71 @@ export const SkiperScrubber = memo(function SkiperScrubber({
   onChange,
   onScrubStart,
   onScrubEnd,
-  accentColor = "var(--ui-accent-solid, #71717a)",
+  accentColor = "var(--ui-accent-solid, #8052d9)",
   className,
-  showTimeLabels = true,
 }: SkiperScrubberProps) {
   const t = useTranslation();
-  const trackRef = useRef<HTMLDivElement>(null);
-  const trackRectRef = useRef<{ left: number; right: number; width: number }>({
-    left: 0,
-    right: 0,
-    width: 0,
-  });
+  const sliderRef = useRef<LiquidSliderHandle>(null);
+  const badgeWrapRef = useRef<HTMLDivElement>(null);
+  const badgeTextRef = useRef<HTMLSpanElement>(null);
+  const lastSecRef = useRef(-1);
 
-  const hoverTime = useMotionValue(0);
-  const overscrollDirection = useMotionValue(0); // -1: left, 0: center, 1: right
-  const pointerX = useMotionValue(0);
-  const hoverX = useMotionValue(0);
-  const overscrollAmount = useMotionValue(0);
-  const scrubberScale = useMotionValue(0.85);
-  const hoverOpacity = useMotionValue(0);
-  const progressPercent = useMotionValue(0);
+  const sync = useCallback(() => {
+    sliderRef.current?.setValue(currentTime.get() || 0, Math.max(0, duration.get() || 0));
+  }, [currentTime, duration]);
 
-  // Safely cache track dimensions with ResizeObserver so getBoundingClientRect() is NEVER called in animation loops
-  useEffect(() => {
-    const track = trackRef.current;
-    if (!track) return;
-    const updateRect = () => {
-      const rect = track.getBoundingClientRect();
-      trackRectRef.current = {
-        left: rect.left,
-        right: rect.right,
-        width: rect.width || 1,
-      };
-    };
-    updateRect();
-    const ro = new ResizeObserver(updateRect);
-    ro.observe(track);
-    return () => ro.disconnect();
-  }, []);
+  useEffect(() => { sync(); }, [sync]);
+  useMotionValueEvent(currentTime, "change", sync);
+  useMotionValueEvent(duration, "change", sync);
 
-  // Update progress percentage (0..100) reactively on motion value change
-  const updateProgress = useCallback(() => {
-    const dur = duration.get();
-    const curr = currentTime.get();
-    if (!dur || dur <= 0) {
-      progressPercent.set(0);
+  const handleHover = useCallback((info: { active: boolean; x: number; ratio: number }) => {
+    const wrap = badgeWrapRef.current;
+    const text = badgeTextRef.current;
+    if (!wrap || !text) return;
+    if (!info.active) {
+      wrap.style.opacity = "0";
       return;
     }
-    const pct = Math.min(Math.max((curr / dur) * 100, 0), 100);
-    progressPercent.set(pct);
-  }, [currentTime, duration, progressPercent]);
-
-  useMotionValueEvent(currentTime, "change", updateProgress);
-  useMotionValueEvent(duration, "change", updateProgress);
-
-  // Elastic rubber-banding formula on overscroll without forced synchronous layout
-  useMotionValueEvent(pointerX, "change", (clientX) => {
-    const { left, right } = trackRectRef.current;
-    if (left === 0 && right === 0) return;
-    let dist = 0;
-    if (clientX < left) {
-      overscrollDirection.set(-1);
-      dist = left - clientX;
-    } else if (clientX > right) {
-      overscrollDirection.set(1);
-      dist = clientX - right;
-    } else {
-      overscrollDirection.set(0);
-      dist = 0;
+    const dur = duration.get() || 0;
+    const time = info.ratio * dur;
+    const sec = Math.floor(time);
+    if (sec !== lastSecRef.current) {
+      lastSecRef.current = sec;
+      text.textContent = formatTime(time);
     }
-    const elastic = 2 * (1 / (1 + Math.exp(-(dist / 50))) - 0.5) * 50;
-    overscrollAmount.jump(elastic);
-  });
-
-  const handlePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const { left, width } = trackRectRef.current;
-      pointerX.set(e.clientX);
-      const dir = overscrollDirection.get();
-      const stretch = overscrollAmount.get();
-      const x = dir > 0 ? width + stretch : dir < 0 ? 0 - stretch : e.clientX - left;
-      hoverX.set(Math.max(0, Math.min(width, e.clientX - left)));
-
-      const dur = duration.get();
-      if (dur && width > 0) {
-        const pct = Math.min(Math.max((x / width) * 100, 0), 100);
-        hoverTime.set((pct / 100) * dur);
-      }
-
-      if (e.buttons > 0 && width > 0 && dur) {
-        const clampedX = Math.min(Math.max(e.clientX, left), left + width) - left;
-        onChange((clampedX / width) * dur);
-      }
-    },
-    [
-      duration,
-      hoverTime,
-      hoverX,
-      onChange,
-      overscrollAmount,
-      overscrollDirection,
-      pointerX,
-    ]
-  );
-
-  const handlePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (trackRef.current) {
-        const rect = trackRef.current.getBoundingClientRect();
-        trackRectRef.current = {
-          left: rect.left,
-          right: rect.right,
-          width: rect.width || 1,
-        };
-      }
-      onScrubStart();
-      handlePointerMove(e);
-      e.currentTarget.setPointerCapture(e.pointerId);
-    },
-    [handlePointerMove, onScrubStart]
-  );
-
-  const handlePointerUp = useCallback(() => {
-    animate(overscrollAmount, 0, { type: "spring", bounce: 0.5 });
-    onScrubEnd();
-    overscrollDirection.set(0);
-  }, [onScrubEnd, overscrollAmount, overscrollDirection]);
-
-  const handlePointerLeave = useCallback(() => {
-    animate(overscrollAmount, 0, { type: "spring", bounce: 0.5 });
-    overscrollDirection.set(0);
-  }, [overscrollAmount, overscrollDirection]);
-
-  // GPU transforms for 100% hardware-accelerated animations
-  const progressScaleX = useTransform(progressPercent, (pct) => pct / 100);
-  const overscrollScaleX = useTransform(
-    overscrollAmount,
-    (val) => 1 + val / (trackRectRef.current.width || 300)
-  );
-  const overscrollOrigin = useTransform(overscrollDirection, (dir) =>
-    dir < 0 ? "right center" : dir > 0 ? "left center" : "center"
-  );
+    wrap.style.transform = `translate3d(${info.x.toFixed(1)}px, 0, 0)`;
+    wrap.style.opacity = "1";
+  }, [duration]);
 
   return (
     <div className={cn("relative w-full select-none", className)}>
-      {/* Interactive Scrubber Track Area */}
-      <div className="relative flex h-8 items-center justify-center">
-        <motion.div
-          onPointerMove={handlePointerMove}
-          onPointerLeave={handlePointerLeave}
-          onHoverStart={() => {
-            animate(scrubberScale, 1, { duration: 0.16 });
-            animate(hoverOpacity, 1, { duration: 0.12 });
-          }}
-          onHoverEnd={() => {
-            animate(scrubberScale, 0.85, { duration: 0.16 });
-            animate(hoverOpacity, 0, { duration: 0.12 });
-          }}
-          style={{
-            scale: scrubberScale,
-            opacity: useTransform(scrubberScale, [0.85, 1], [0.85, 1]),
-            transform: "translateZ(0)",
-          }}
-          className="relative flex h-14 w-full cursor-grab touch-none select-none items-center justify-center active:cursor-grabbing will-change-transform"
+      <div
+        ref={badgeWrapRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-8 left-0 -translate-x-1/2 opacity-0 transition-opacity duration-100 will-change-transform"
+      >
+        <span
+          ref={badgeTextRef}
+          data-liquid-glass
+          style={{ ...LIQUID_GLASS_STYLE, color: accentColor }}
+          className="inline-block rounded-md border px-2 py-1 text-[11px] font-mono leading-none whitespace-nowrap"
         >
-          <div
-            ref={trackRef}
-            className="absolute flex w-full flex-1 select-none items-center py-4"
-            onPointerDown={handlePointerDown}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-          >
-            <motion.div
-              style={{
-                scaleX: overscrollScaleX,
-                scaleY: useTransform(overscrollAmount, [0, 50], [1, 0.82]),
-                transformOrigin: overscrollOrigin,
-                height: useTransform(scrubberScale, [0.85, 1], [7, 20]),
-                transform: "translateZ(0)",
-              }}
-              className="flex grow will-change-transform"
-            >
-              {/* Background track */}
-              <div className="relative h-full grow overflow-hidden rounded-full bg-white/20 backdrop-blur-sm shadow-inner">
-                {/* Active progress fill via scaleX (Zero clip-path GPU churn!) */}
-                <motion.div
-                  style={{
-                    backgroundColor: accentColor,
-                    scaleX: progressScaleX,
-                    transformOrigin: "left center",
-                    transform: "translateZ(0)",
-                  }}
-                  className="absolute inset-0 h-full w-full rounded-full shadow-[0_0_14px_rgba(0,0,0,0.3)] will-change-transform"
-                />
-              </div>
-            </motion.div>
-          </div>
-        </motion.div>
-
-        {/* Hover Needle indicator with theme accent color */}
-        <motion.div
-          style={{
-            opacity: hoverOpacity,
-            x: hoverX,
-            borderRightColor: accentColor,
-            transform: "translateZ(0)",
-          }}
-          className="pointer-events-none absolute left-0 flex h-8 w-px items-center justify-center border-r will-change-transform"
-        >
-          <div className="absolute top-0 -translate-y-full pb-2">
-            <HoverTimeBadge hoverTime={hoverTime} accentColor={accentColor} />
-          </div>
-        </motion.div>
+          00:00
+        </span>
       </div>
+      <LiquidSlider
+        ref={sliderRef}
+        min={0}
+        max={Math.max(1, duration.get() || 0)}
+        step={1}
+        value={currentTime.get() || 0}
+        accentColor={accentColor}
+        ariaLabel={t("Прогресс")}
+        onScrubStart={onScrubStart}
+        onChange={onChange}
+        onScrubEnd={() => onScrubEnd()}
+        onHover={handleHover}
+      />
     </div>
   );
 });
@@ -440,6 +254,7 @@ export const SkiperScrubber = memo(function SkiperScrubber({
 export interface CenterVideoControlsOverlayProps {
   isPlaying: boolean;
   onTogglePlay: () => void;
+  onToggleControls: () => void;
   onSeek: (seconds: number) => void;
   accentColor?: string;
   isVisible?: boolean;
@@ -447,8 +262,8 @@ export interface CenterVideoControlsOverlayProps {
 
 /**
  * Center On-Screen Video Controls (Telegram iOS style):
- * Rewind and forward by 15 seconds with play/pause in the center.
- * Clicking anywhere on the empty screen toggles play/pause.
+ * Tapping empty video area toggles/shows the interface instead of pausing.
+ * Clicking directly on the Play/Pause button toggles playback even when UI is hidden.
  */
 export const CenterVideoControlsOverlay = memo(function CenterVideoControlsOverlay({
   isPlaying,
@@ -459,47 +274,43 @@ export const CenterVideoControlsOverlay = memo(function CenterVideoControlsOverl
   const t = useTranslation();
   return (
     <div
-      inert={!isVisible}
-      onClick={(e) => {
-        // Clicking on the empty screen pauses/plays the video
-        e.stopPropagation();
-        onTogglePlay();
-      }}
       className={cn(
-        "absolute inset-0 flex items-center justify-center transition-opacity duration-150 select-none z-20 cursor-pointer",
-        isVisible
-          ? "opacity-100 bg-black/20 pointer-events-auto"
-          : "opacity-0 pointer-events-none"
+        "absolute inset-0 flex items-center justify-center transition-[background-color] duration-200 ease-out select-none z-20 pointer-events-none",
+        isVisible ? "bg-black/20" : "bg-transparent"
       )}
       aria-label={t("Управление видео")}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className={cn(
-          "flex items-center justify-center gap-6 sm:gap-8 md:gap-9 transition-transform duration-150",
-          isVisible
-            ? "opacity-100 scale-100 pointer-events-auto"
-            : "opacity-0 scale-95 pointer-events-none"
+          "flex items-center justify-center gap-6 sm:gap-7 md:gap-5 transition-transform duration-200 ease-out pointer-events-none",
+          isVisible ? "scale-100" : "scale-95"
         )}
       >
-        {/* Rewind 15s Button (Telegram iOS style) */}
+        {/* Rewind 15s Button */}
         <button
           type="button"
+          inert={!isVisible}
           onClick={() => onSeek(-15)}
-          style={LIQUID_GLASS_STYLE}
-          className="group relative flex size-13 sm:size-14 md:size-15 aspect-square shrink-0 items-center justify-center rounded-full border text-white transition-all duration-200 hover:border-white/20 hover:scale-108 active:scale-90 cursor-pointer shadow-xl select-none"
+          data-liquid-glass style={LIQUID_GLASS_STYLE}
+          className={cn(
+            "group relative flex size-13 sm:size-14 md:size-11 aspect-square shrink-0 items-center justify-center rounded-full border text-white transition-[opacity,transform,border-color] duration-200 hover:border-white/20 hover:scale-108 active:scale-90 cursor-pointer shadow-xl select-none",
+            isVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+          )}
           title={t("Назад на 15 секунд")}
           aria-label={t("Назад на 15 секунд")}
         >
-          <PiRewindFill aria-hidden className="size-6 sm:size-7 text-white/90 group-hover:text-white transition-colors" />
+          <PiRewindFill aria-hidden className="size-6 sm:size-7 md:size-5 text-white/90 group-hover:text-white transition-colors" />
         </button>
 
-        {/* Center Play / Pause Button in Liquid Glass style */}
+        {/* Center Play / Pause Button — stays clickable even while controls are hidden */}
         <button
           type="button"
           onClick={onTogglePlay}
-          style={LIQUID_GLASS_STYLE}
-          className="relative flex size-16 sm:size-18 md:size-20 aspect-square shrink-0 items-center justify-center rounded-full border text-white transition-all duration-200 hover:border-white/25 hover:scale-108 active:scale-92 cursor-pointer shadow-2xl select-none"
+          data-liquid-glass style={LIQUID_GLASS_STYLE}
+          className={cn(
+            "relative flex size-16 sm:size-18 md:size-14 aspect-square shrink-0 items-center justify-center rounded-full border text-white transition-[opacity,transform,border-color] duration-200 hover:border-white/25 hover:scale-108 active:scale-92 cursor-pointer shadow-2xl select-none pointer-events-auto",
+            isVisible ? "opacity-100" : "opacity-0"
+          )}
           aria-label={isPlaying ? t("Пауза") : t("Воспроизведение")}
         >
           <motion.span
@@ -507,31 +318,35 @@ export const CenterVideoControlsOverlay = memo(function CenterVideoControlsOverl
             animate={{ scale: isPlaying ? 1 : 0, opacity: isPlaying ? 1 : 0 }}
             transition={{ type: "spring", duration: 0.45, bounce: 0.3 }}
             style={{ transformOrigin: "center" }}
-            className="absolute flex size-8 md:size-9 items-center justify-center"
+            className="absolute flex size-8 md:size-6 items-center justify-center"
           >
-            <Pause className="size-full fill-white text-white stroke-0 drop-shadow-md" />
+            <FaPause className="size-full fill-current text-inherit stroke-0" />
           </motion.span>
           <motion.span
             key="play"
             animate={{ scale: isPlaying ? 0 : 1, opacity: isPlaying ? 0 : 1 }}
             transition={{ type: "spring", duration: 0.45, bounce: 0.3 }}
             style={{ transformOrigin: "center" }}
-            className="absolute flex size-8 md:size-9 items-center justify-center ml-1"
+            className="absolute flex size-8 md:size-6 items-center justify-center ml-1 md:ml-0.5"
           >
-            <Play className="size-full fill-white text-white stroke-0 drop-shadow-md" />
+            <FaPlay className="size-full fill-current text-inherit stroke-0" />
           </motion.span>
         </button>
 
-        {/* Forward 15s Button (Telegram iOS style) */}
+        {/* Forward 15s Button */}
         <button
           type="button"
+          inert={!isVisible}
           onClick={() => onSeek(15)}
-          style={LIQUID_GLASS_STYLE}
-          className="group relative flex size-13 sm:size-14 md:size-15 aspect-square shrink-0 items-center justify-center rounded-full border text-white transition-all duration-200 hover:border-white/20 hover:scale-108 active:scale-90 cursor-pointer shadow-xl select-none"
+          data-liquid-glass style={LIQUID_GLASS_STYLE}
+          className={cn(
+            "group relative flex size-13 sm:size-14 md:size-11 aspect-square shrink-0 items-center justify-center rounded-full border text-white transition-[opacity,transform,border-color] duration-200 hover:border-white/20 hover:scale-108 active:scale-90 cursor-pointer shadow-xl select-none",
+            isVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+          )}
           title={t("Вперёд на 15 секунд")}
           aria-label={t("Вперёд на 15 секунд")}
         >
-          <PiRewindFill aria-hidden className="size-6 -scale-x-100 sm:size-7 text-white/90 group-hover:text-white transition-colors" />
+          <PiRewindFill aria-hidden className="size-6 -scale-x-100 sm:size-7 md:size-5 text-white/90 group-hover:text-white transition-colors" />
         </button>
       </div>
     </div>
@@ -554,11 +369,11 @@ export const CenterPlayPauseOverlay = memo(function CenterPlayPauseOverlay({
   accentColor?: string;
   isVisible?: boolean;
 }) {
-  const t = useTranslation();
   return (
     <CenterVideoControlsOverlay
       isPlaying={isPlaying}
       onTogglePlay={onToggle}
+      onToggleControls={onToggle}
       onSeek={onSeek || (() => {})}
       accentColor={accentColor}
       isVisible={isVisible}
@@ -575,6 +390,7 @@ export interface Skiper91Props {
   playsInline?: boolean;
   className?: string;
   videoClassName?: string;
+  videoStyle?: React.CSSProperties;
   accentColor?: string;
   showControls?: boolean;
   onPlay?: () => void;
@@ -582,6 +398,8 @@ export interface Skiper91Props {
   onEnded?: () => void;
   onError?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
+  onControlsVisibleChange?: (visible: boolean) => void;
+  menuOpen?: boolean;
   extraControls?: React.ReactNode;
 }
 
@@ -612,13 +430,16 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
       playsInline = true,
       className,
       videoClassName,
-      accentColor = "var(--ui-accent-solid, #71717a)",
+      videoStyle,
+      accentColor = "var(--ui-accent-solid, #8052d9)",
       showControls = true,
       onPlay,
       onPause,
       onEnded,
       onError,
       onTimeUpdate,
+      onControlsVisibleChange,
+      menuOpen = false,
       extraControls,
     },
     forwardedRef
@@ -638,13 +459,15 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
     // States that only change on user interaction (not on every frame!)
     const [isPlaying, setIsPlaying] = useState(false);
     const [isMuted, setIsMuted] = useState(defaultMuted);
-    const [volume, setVolume] = useState(1);
+    const menuOpenRef = useRef(menuOpen);
+    menuOpenRef.current = menuOpen;
     const [playbackRate, setPlaybackRate] = useState(1);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [hasError, setHasError] = useState(false);
     const [readySrc, setReadySrc] = useState<string | null>(null);
 
     const [controlsVisible, setControlsVisible] = useState(true);
+    const hoveringControlsRef = useRef(false);
     const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const clearControlsTimer = useCallback(() => {
       if (hideControlsTimerRef.current !== null) clearTimeout(hideControlsTimerRef.current);
@@ -653,23 +476,78 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
     const showControlsTemporarily = useCallback(() => {
       setControlsVisible(true);
       clearControlsTimer();
+      if (hoveringControlsRef.current || isScrubbingRef.current || menuOpenRef.current) return;
       hideControlsTimerRef.current = setTimeout(() => {
         hideControlsTimerRef.current = null;
-        if (!isScrubbingRef.current) setControlsVisible(false);
-      }, 1300);
+        if (!isScrubbingRef.current && !menuOpenRef.current && !hoveringControlsRef.current) {
+          setControlsVisible(false);
+        }
+      }, 2200);
     }, [clearControlsTimer]);
+
+    useEffect(() => {
+      onControlsVisibleChange?.(controlsVisible);
+    }, [controlsVisible, onControlsVisibleChange]);
+
+    useEffect(() => {
+      if (menuOpen) {
+        clearControlsTimer();
+        setControlsVisible(true);
+      } else {
+        showControlsTemporarily();
+      }
+    }, [menuOpen, clearControlsTimer, showControlsTemporarily]);
+
+    const toggleControls = useCallback(() => {
+      if (controlsVisible && !menuOpenRef.current) {
+        clearControlsTimer();
+        setControlsVisible(false);
+      } else {
+        showControlsTemporarily();
+      }
+    }, [controlsVisible, clearControlsTimer, showControlsTemporarily]);
 
     useEffect(() => {
       showControlsTemporarily();
       return clearControlsTimer;
     }, [clearControlsTimer, showControlsTemporarily, src]);
 
-    // Immediately hide center buttons & controls when cursor leaves the player area
-    const handleMouseLeave = useCallback(() => {
-      if (isScrubbingRef.current) return;
-      clearControlsTimer();
-      setControlsVisible(false);
-    }, [clearControlsTimer]);
+    // Track mouse across the whole media viewer (including MediaViewerTopBar outside Skiper91)
+    // so moving up to the "..." menu or hovering controls never dismisses the interface.
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return;
+      const scope = (container.closest("[data-media-viewer]") as HTMLElement | null) ?? container;
+      const isControlTarget = (target: EventTarget | null) =>
+        target instanceof Element && Boolean(target.closest("[data-media-viewer-controls], [data-profile-action-menu]"));
+
+      const onPointerMove = (event: PointerEvent) => {
+        if (event.pointerType !== "mouse") return;
+        hoveringControlsRef.current = isControlTarget(event.target);
+        if (hoveringControlsRef.current) {
+          clearControlsTimer();
+          setControlsVisible(true);
+        } else {
+          showControlsTemporarily();
+        }
+      };
+
+      const onPointerLeave = (event: PointerEvent) => {
+        if (event.pointerType !== "mouse") return;
+        hoveringControlsRef.current = false;
+        if (isScrubbingRef.current || menuOpenRef.current) return;
+        clearControlsTimer();
+        setControlsVisible(false);
+      };
+
+      scope.addEventListener("pointermove", onPointerMove);
+      scope.addEventListener("pointerleave", onPointerLeave);
+      return () => {
+        hoveringControlsRef.current = false;
+        scope.removeEventListener("pointermove", onPointerMove);
+        scope.removeEventListener("pointerleave", onPointerLeave);
+      };
+    }, [clearControlsTimer, showControlsTemporarily]);
 
     // Frame synchronization purely via MotionValues (Zero React re-renders!)
     useEffect(() => {
@@ -821,17 +699,6 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
       showControlsTemporarily();
     }, [showControlsTemporarily]);
 
-    const handleVolumeChange = useCallback((newVol: number) => {
-      const video = innerVideoRef.current;
-      if (!video) return;
-      video.volume = newVol;
-      setVolume(newVol);
-      if (newVol > 0 && video.muted) {
-        video.muted = false;
-        setIsMuted(false);
-      }
-    }, []);
-
     const seekSeconds = useCallback(
       (delta: number) => {
         const video = innerVideoRef.current;
@@ -870,8 +737,8 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
     useEffect(() => {
       const handleKeyDown = (e: KeyboardEvent) => {
         if (
-          e.target instanceof HTMLInputElement ||
-          e.target instanceof HTMLTextAreaElement
+          e.target instanceof HTMLElement &&
+          (e.target.isContentEditable || e.target.closest("input,textarea,select,button,[role='slider']"))
         ) {
           return;
         }
@@ -900,18 +767,15 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
     return (
       <div
         ref={containerRef}
-        onPointerMove={event => { if (event.pointerType === "mouse") showControlsTemporarily(); }}
-        onPointerLeave={event => { if (event.pointerType === "mouse") handleMouseLeave(); }}
-        onPointerDown={showControlsTemporarily}
         className={cn(
           "relative flex h-full w-full items-center justify-center overflow-hidden select-none p-0 md:p-6",
           className
         )}
       >
         <div className="relative flex flex-col items-center justify-center w-full h-full md:w-auto md:h-auto max-w-full max-h-full">
-          {/* 1. Video Card with Exact Dead-Center Controls */}
+          {/* 1. Video Card with Pinch-Zoom & Exact Dead-Center Controls */}
           <div
-            className="relative flex items-center justify-center w-full h-full md:w-auto md:h-auto max-w-full max-h-full overflow-hidden shadow-2xl group cursor-pointer rounded-2xl md:rounded-3xl"
+            className="relative flex items-center justify-center w-full h-full md:w-auto md:h-auto max-w-full max-h-full overflow-hidden shadow-2xl group cursor-pointer rounded-none md:rounded-3xl"
             onDoubleClick={toggleFullscreen}
           >
             {hasError ? (
@@ -921,28 +785,32 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
               </div>
             ) : (
               <>
-                <video
-                  ref={innerVideoRef}
-                  src={src || undefined}
-                  autoPlay={autoPlay}
-                  muted={defaultMuted}
-                  loop={loop}
-                  playsInline={playsInline}
-                  preload="metadata"
-                  onLoadedData={() => setReadySrc(src)}
-                  onCanPlay={() => setReadySrc(src)}
-                  className={cn(
-                    "w-full h-full max-h-[calc(100dvh-180px)] max-w-[calc(100vw-16px)] sm:max-w-[calc(100vw-32px)] md:max-h-[calc(100dvh-190px)] md:max-w-[min(90vw,1200px)] object-contain transition-all rounded-2xl md:rounded-3xl shadow-2xl",
-                    videoClassName,
-                    readySrc !== src && "opacity-0"
-                  )}
-                />
+                <MediaPinchZoom resetKey={src} onTap={toggleControls} className="w-full h-full md:w-auto md:h-auto">
+                  <video
+                    ref={innerVideoRef}
+                    src={src || undefined}
+                    autoPlay={autoPlay}
+                    muted={defaultMuted}
+                    loop={loop}
+                    playsInline={playsInline}
+                    preload="metadata"
+                    onLoadedData={() => setReadySrc(src)}
+                    onCanPlay={() => setReadySrc(src)}
+                    style={videoStyle}
+                    className={cn(
+                      "w-full h-full max-h-[100dvh] max-w-[100vw] md:max-h-[calc(100dvh-190px)] md:max-w-[min(90vw,1200px)] object-contain transition-opacity rounded-none md:rounded-3xl shadow-2xl pointer-events-none",
+                      videoClassName,
+                      readySrc !== src && "opacity-0"
+                    )}
+                  />
+                </MediaPinchZoom>
                 {readySrc !== src && <MediaLoadingPreview preview={poster} fit="contain" />}
 
-                {/* Liquid Glass Center On-Screen Controls: Exact dead center */}
+                {/* Liquid Glass Center On-Screen Controls */}
                 <CenterVideoControlsOverlay
                   isPlaying={isPlaying}
                   onTogglePlay={togglePlay}
+                  onToggleControls={toggleControls}
                   onSeek={seekSeconds}
                   accentColor={accentColor}
                   isVisible={controlsVisible}
@@ -965,8 +833,9 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
             >
               {/* 1. Telegram iOS Scrubber Capsule Pill: [ 0:20 ]  ======o======  [ 0:31 ] */}
               <div
-                style={LIQUID_GLASS_STYLE}
-                className="w-full max-w-[min(100%,640px)] rounded-full px-4 sm:px-5 py-1.5 sm:py-2 border shadow-xl flex items-center gap-3 select-none"
+                data-media-viewer-controls
+                data-liquid-glass style={LIQUID_GLASS_STYLE}
+                className="w-full max-w-[min(100%,640px)] rounded-full px-4 sm:px-5 py-1.5 sm:py-2 md:py-1 border shadow-xl flex items-center gap-3 select-none"
               >
                 <SingleTimeDisplay time={currentTimeMotion} className="text-white/90 font-medium" />
                 <SkiperScrubber
@@ -1003,43 +872,30 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
               </div>
 
               {/* 2. Centered Action Buttons Row: [ Volume ]  [ 1X ]  [ Fullscreen ] */}
-              <div className="flex items-center justify-center gap-3 sm:gap-4 text-white w-full">
-                {/* Volume / Mute Button */}
-                <div className="relative flex items-center group/vol shrink-0">
-                  <button
-                    type="button"
-                    onClick={toggleMute}
-                    style={LIQUID_GLASS_STYLE}
-                    className="flex size-10 md:size-11 items-center justify-center rounded-full border text-white/80 hover:text-white hover:border-white/20 active:scale-95 transition-all cursor-pointer select-none shadow-lg"
-                    aria-label={isMuted ? t("Включить звук") : t("Выключить звук")}
-                  >
-                    {isMuted ? (
-                      <VolumeX className="size-5" />
-                    ) : (
-                      <Volume2 className="size-5" />
-                    )}
-                  </button>
-                  {/* Desktop Hover Volume Slider */}
-                  <div className="hidden md:flex w-0 overflow-hidden group-hover/vol:w-20 transition-all duration-200 items-center pl-1.5 shrink-0">
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={isMuted ? 0 : volume}
-                      onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                      className="h-1.5 w-18 accent-[var(--ui-accent-solid,#71717a)] cursor-pointer"
-                      aria-label={t("Громкость")}
-                    />
-                  </div>
-                </div>
+              <div data-media-viewer-controls className="flex items-center justify-center gap-3 sm:gap-4 md:gap-2.5 text-white w-full">
+                {/* Volume Mute / Unmute Button (no slider) */}
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-pressed={isMuted}
+                  data-liquid-glass style={LIQUID_GLASS_STYLE}
+                  className="flex size-10 md:size-9 shrink-0 items-center justify-center rounded-full border text-white/80 hover:text-white hover:border-white/20 active:scale-95 transition-all cursor-pointer select-none shadow-lg"
+                  aria-label={isMuted ? t("Включить звук") : t("Выключить звук")}
+                  title={isMuted ? t("Включить звук") : t("Выключить звук")}
+                >
+                  {isMuted ? (
+                    <VolumeX className="size-5 md:size-4" />
+                  ) : (
+                    <Volume2 className="size-5 md:size-4" />
+                  )}
+                </button>
 
                 {/* Speed Selector (0.5x, 1x, 1.25x, 1.5x, 2x) */}
                 <button
                   type="button"
                   onClick={cyclePlaybackRate}
-                  style={LIQUID_GLASS_STYLE}
-                  className="flex h-10 md:h-11 px-4 items-center justify-center rounded-full border text-xs md:text-sm font-semibold text-white/90 hover:text-white hover:border-white/20 active:scale-95 transition-all cursor-pointer select-none tabular-nums shrink-0 shadow-lg"
+                  data-liquid-glass style={LIQUID_GLASS_STYLE}
+                  className="flex h-10 md:h-9 px-4 md:px-3 items-center justify-center rounded-full border text-xs font-semibold text-white/90 hover:text-white hover:border-white/20 active:scale-95 transition-all cursor-pointer select-none tabular-nums shrink-0 shadow-lg"
                   title={t("Скорость воспроизведения")}
                   aria-label={t("Скорость {0}x", { 0: playbackRate })}
                 >
@@ -1050,15 +906,15 @@ export const Skiper91 = forwardRef<HTMLVideoElement, Skiper91Props>(
                 <button
                   type="button"
                   onClick={toggleFullscreen}
-                  style={LIQUID_GLASS_STYLE}
-                  className="flex size-10 md:size-11 items-center justify-center rounded-full border text-white/80 hover:text-white hover:border-white/20 active:scale-95 transition-all cursor-pointer select-none shrink-0 shadow-lg"
+                  data-liquid-glass style={LIQUID_GLASS_STYLE}
+                  className="flex size-10 md:size-9 items-center justify-center rounded-full border text-white/80 hover:text-white hover:border-white/20 active:scale-95 transition-all cursor-pointer select-none shrink-0 shadow-lg"
                   title={isFullscreen ? t("Обычный экран") : t("Во весь экран")}
                   aria-label={isFullscreen ? t("Выйти из полноэкранного режима") : t("Во весь экран")}
                 >
                   {isFullscreen ? (
-                    <Minimize className="size-5" />
+                    <Minimize className="size-5 md:size-4" />
                   ) : (
-                    <Maximize className="size-5" />
+                    <Maximize className="size-5 md:size-4" />
                   )}
                 </button>
 

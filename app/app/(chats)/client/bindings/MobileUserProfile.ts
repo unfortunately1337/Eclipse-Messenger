@@ -1,3 +1,4 @@
+import { moonVisitorLink, ownsProfileWalletView } from "@/lib/client/use-moon-balance";
 
 
 import { type MobileUserProfile } from "../MobileUserProfile";
@@ -12,21 +13,21 @@ import type { MessageReactionsModel } from "../controllers/useMessageReactions";
 import type { ChatPageCallbacks } from "../controllers/chat-page-callbacks";
 
 export interface MobileUserProfileSources {
-  readonly page: Pick<ChatPageStateModel, "profileModalOpen" | "setProfileModalOpen" | "t" | "detailsPanelMotion" | "profileError" | "profileData" | "profileNavDirection" | "contactDraftDisplayName" | "profileIsBot" | "profileIsSaved" | "handleProfileScroll" | "openAvatarViewer" | "profileIsEclipse" | "onlineUserIds" | "lastOfflineAtByUserId" | "presenceNowTs"> & {
+  readonly page: Pick<ChatPageStateModel, "openOwnProfileEditor" | "openSettingsMoons" | "walletOwnerId" | "detailsTargetRef" | "profileModalOpen" | "setProfileModalOpen" | "t" | "detailsPanelMotion" | "profileError" | "profileData" | "profileNavDirection" | "contactDraftDisplayName" | "profileIsBot" | "profileIsSaved" | "handleProfileScroll" | "openAvatarViewer" | "profileIsEclipse" | "onlineUserIds" | "lastOfflineAtByUserId" | "presenceNowTs"> & {
     panels: Pick<ChatPageStateModel["panels"], "isDesktop">;
     userDetails: Pick<ChatPageStateModel["userDetails"], "profileLoading" | "profileScrollTop" | "setProfileActiveTab" | "profileActiveTab" | "profilePlayingAudioUrl" | "setProfilePlayingAudioUrl">;
     profileNavigation: Pick<ChatPageStateModel["profileNavigation"], "profileSubView" | "setProfileSubView" | "setProfileMoreOpen" | "profileMoreOpen">;
-    contactEditor: Pick<ChatPageStateModel["contactEditor"], "contactExists" | "contactSaving" | "setContactEditorTarget" | "setContactFirstName" | "setContactLastName" | "setCollectibleModalUsername" | "contactMessage">;
+    contactEditor: Pick<ChatPageStateModel["contactEditor"], "contactExists" | "contactDetailsReady" | "contactSaving" | "setContactEditorTarget" | "setContactFirstName" | "setContactLastName" | "setCollectibleModalUsername" | "contactMessage">;
     account: Pick<ChatPageStateModel["account"], "selfId" | "selfProfile">;
-    wallpaperUpload: Pick<ChatPageStateModel["wallpaperUpload"], "wallpaperTargetRef" | "wallpaperFileInputRef" | "uploadingWallpaper">;
+    wallpaperUpload: Pick<ChatPageStateModel["wallpaperUpload"], "uploadingWallpaper">;
     notificationAndContacts: Pick<ChatPageStateModel["notificationAndContacts"], "mutedChatLinkSet">;
     mediaAndChannel: Pick<ChatPageStateModel["mediaAndChannel"], "setVideoViewer" | "setImageViewer">;
 
   };
   readonly active: Pick<ActiveConversationModel, "desktopDetailsPanelThemeStyle">;
-  readonly details: Pick<ProfileDetailsModel, "renderProfileDetailsSkeleton" | "renderContactEditorContent" | "renderSecretChatPanelContent" | "renderUserProfileActions">;
+  readonly details: Pick<ProfileDetailsModel, "profileHasWallpaper" | "onProfileWallpaper" | "renderContactEditorContent" | "renderSecretChatPanelContent" | "renderUserProfileActions">;
   readonly callbacks: Pick<ChatPageCallbacks, "saveContact" | "openSecretChatFromProfile">;
-  readonly profileMedia: Pick<ProfileMediaModel, "profileHeaderStatusText" | "profileMediaVisible" | "chatSharedFilesList" | "chatSharedVoiceList" | "chatSharedLinksList" | "chatSharedMusicList" | "chatSharedMediaList">;
+  readonly profileMedia: Pick<ProfileMediaModel, "profileHeaderStatusText" | "profileMediaSummary" | "profileMediaVisible" | "chatSharedFilesList" | "chatSharedVoiceList" | "chatSharedLinksList" | "chatSharedMusicList" | "chatSharedMediaList">;
   readonly stories: Pick<ChatStoriesModel, "storyGroupByAuthorId" | "openStoryViewerByAuthorId">;
   readonly interaction: Pick<ChatInteractionModel, "toggleChatMutedState">;
   readonly reactions: Pick<MessageReactionsModel, "openExternalLinkPrompt">;
@@ -38,13 +39,13 @@ export function bindMobileUserProfile(sources: MobileUserProfileSources): React.
   const { isDesktop } = sources.page.panels;
   const { profileLoading, profileScrollTop, setProfileActiveTab, profileActiveTab, profilePlayingAudioUrl, setProfilePlayingAudioUrl } = sources.page.userDetails;
   const { profileSubView, setProfileSubView, setProfileMoreOpen, profileMoreOpen } = sources.page.profileNavigation;
-  const { contactExists, contactSaving, setContactEditorTarget, setContactFirstName, setContactLastName, setCollectibleModalUsername, contactMessage } = sources.page.contactEditor;
+  const { contactExists, contactDetailsReady, contactSaving, setContactEditorTarget, setContactFirstName, setContactLastName, setCollectibleModalUsername, contactMessage } = sources.page.contactEditor;
   const { selfId, selfProfile } = sources.page.account;
-  const { wallpaperTargetRef, wallpaperFileInputRef, uploadingWallpaper } = sources.page.wallpaperUpload;
+  const { uploadingWallpaper } = sources.page.wallpaperUpload;
   const { mutedChatLinkSet } = sources.page.notificationAndContacts;
   const { setVideoViewer, setImageViewer } = sources.page.mediaAndChannel;
   const { desktopDetailsPanelThemeStyle } = sources.active;
-  const { renderProfileDetailsSkeleton, renderContactEditorContent, renderSecretChatPanelContent, renderUserProfileActions } = sources.details;
+  const { renderContactEditorContent, renderSecretChatPanelContent, renderUserProfileActions, profileHasWallpaper, onProfileWallpaper } = sources.details;
   const { saveContact, openSecretChatFromProfile } = sources.callbacks;
   const { profileHeaderStatusText, profileMediaVisible, chatSharedFilesList, chatSharedVoiceList, chatSharedLinksList, chatSharedMusicList, chatSharedMediaList } = sources.profileMedia;
   const { storyGroupByAuthorId, openStoryViewerByAuthorId } = sources.stories;
@@ -56,14 +57,20 @@ export function bindMobileUserProfile(sources: MobileUserProfileSources): React.
     "setProfileModalOpen": setProfileModalOpen,
     "t": t,
     "detailsPanelMotion": detailsPanelMotion,
+    "profileMediaSummary": sources.profileMedia.profileMediaSummary,
     "desktopDetailsPanelThemeStyle": desktopDetailsPanelThemeStyle,
     "profileLoading": profileLoading,
-    "renderProfileDetailsSkeleton": renderProfileDetailsSkeleton,
     "profileError": profileError,
+    openOwnProfileEditor: sources.page.openOwnProfileEditor,
+    openSettingsMoons: sources.page.openSettingsMoons,
+    walletOwnerId: ownsProfileWalletView(sources.page.walletOwnerId, sources.page.account.selfProfile, sources.page.detailsTargetRef.current),
+    moonViewerId: sources.page.walletOwnerId,
+    moonVisitorLink: moonVisitorLink(sources.page.walletOwnerId, profileData, sources.page.detailsTargetRef.current),
     "profileData": profileData,
     "profileNavDirection": profileNavDirection,
     "profileSubView": profileSubView,
     "contactExists": contactExists,
+    contactDetailsReady,
     "contactDraftDisplayName": contactDraftDisplayName,
     "setProfileSubView": setProfileSubView,
     "saveContact": saveContact,
@@ -80,8 +87,8 @@ export function bindMobileUserProfile(sources: MobileUserProfileSources): React.
     "setContactLastName": setContactLastName,
     "setProfileMoreOpen": setProfileMoreOpen,
     "profileMoreOpen": profileMoreOpen,
-    "wallpaperTargetRef": wallpaperTargetRef,
-    "wallpaperFileInputRef": wallpaperFileInputRef,
+    "profileHasWallpaper": profileHasWallpaper,
+    "onProfileWallpaper": onProfileWallpaper,
     "uploadingWallpaper": uploadingWallpaper,
     "openSecretChatFromProfile": openSecretChatFromProfile,
     "handleProfileScroll": handleProfileScroll,

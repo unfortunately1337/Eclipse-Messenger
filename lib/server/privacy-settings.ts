@@ -1,11 +1,9 @@
 import { HttpError } from "./http";
-import { createHash } from "crypto";
 import { prisma } from "@/lib/server/prisma";
 import { redis } from "@/lib/server/redis";
 
 export type PrivacyAudience = "all" | "contacts" | "none";
 export type FirstMessagePolicy = "all" | "contacts" | "none";
-export type AutoDeleteDays = 1 | 7 | 30 | null;
 
 export type PrivacySettings = {
   onlineVisibility: PrivacyAudience;
@@ -17,11 +15,11 @@ export type PrivacySettings = {
   showInGlobalSearch: boolean;
   allowProfileLink: boolean;
   allowGroupAdd: boolean;
+  showNewGifts: boolean;
   firstMessagePolicy: FirstMessagePolicy;
   callPolicy: PrivacyAudience;
   callAllowUserIds: string[];
   callDenyUserIds: string[];
-  newChatAutoDeleteDays: AutoDeleteDays;
   autoDeleteReadMessages: boolean;
   hideUsername: boolean;
   presenceExceptionUserIds: string[];
@@ -33,7 +31,7 @@ export type PrivacySettingsInput = Omit<PrivacySettings, "contactUserIds">;
 const SETTINGS_PREFIX = "privacy:settings:v2:";
 const HIDE_ACTIVITY_STATUS_PREFIX = "privacy:hide-activity:";
 const PRESENCE_EXCEPTIONS_PREFIX = "privacy:presence-exceptions:";
-const AUTO_DELETE_CHAT_PREFIX = "privacy:auto-delete-chat:";
+const PUBLISHED_MOON_BALANCE_PREFIX = "privacy:show-moon-balance:v1:";
 
 export const DEFAULT_PRIVACY_SETTINGS: PrivacySettingsInput = {
   onlineVisibility: "all",
@@ -45,11 +43,11 @@ export const DEFAULT_PRIVACY_SETTINGS: PrivacySettingsInput = {
   showInGlobalSearch: true,
   allowProfileLink: true,
   allowGroupAdd: true,
+  showNewGifts: true,
   firstMessagePolicy: "all",
   callPolicy: "all",
   callAllowUserIds: [],
   callDenyUserIds: [],
-  newChatAutoDeleteDays: null,
   autoDeleteReadMessages: false,
   hideUsername: false,
   presenceExceptionUserIds: [],
@@ -67,42 +65,6 @@ function presenceExceptionsKey(userId: string) {
   return `${PRESENCE_EXCEPTIONS_PREFIX}${userId}`;
 }
 
-function autoDeleteChatKey(userId: string, conversationId: string) {
-  return `${AUTO_DELETE_CHAT_PREFIX}${userId}:${conversationId}`;
-}
-
-export async function scheduleDirectChatAutoDelete(
-  userId: string,
-  conversationId: string,
-  days: AutoDeleteDays,
-) {
-  if (!days) return;
-
-  const dueAt = Date.now() + days * 24 * 60 * 60 * 1000;
-  await redis.set(autoDeleteChatKey(userId, conversationId), String(dueAt)).catch(() => undefined);
-}
-
-export async function shouldHideAutoDeletedDirectChat(
-  userId: string,
-  conversationId: string,
-  updatedAt: Date,
-) {
-  const raw = await redis.get(autoDeleteChatKey(userId, conversationId)).catch(() => null);
-  const dueAt = Number(raw);
-
-  return Number.isFinite(dueAt) && dueAt > 0 && Date.now() >= dueAt && updatedAt.getTime() <= dueAt;
-}
-
-export async function getAutoDeletedDirectChatIds(userId: string, conversations: Array<{ id: string; updatedAt: Date }>) {
-  if (!conversations.length) return new Set<string>();
-  const dueDates = await redis.mget(...conversations.map(c => autoDeleteChatKey(userId, c.id))).catch(() => []);
-  const now = Date.now();
-  return new Set(conversations.filter((c, i) => {
-    const dueAt = Number(dueDates[i]);
-    return Number.isFinite(dueAt) && dueAt > 0 && now >= dueAt && c.updatedAt.getTime() <= dueAt;
-  }).map(c => c.id));
-}
-
 function parseStringArray(value: unknown) {
   return Array.isArray(value)
     ? Array.from(new Set(value.filter((item): item is string => typeof item === "string" && item.length > 0)))
@@ -114,6 +76,11 @@ function parseStoredSettings(raw: string | null): Partial<PrivacySettingsInput> 
   try {
     const parsed = JSON.parse(raw) as Partial<PrivacySettingsInput>;
     if (parsed && typeof parsed === "object") {
+      // Older settings records can still carry retired inactive-chat preferences.
+      delete (parsed as Record<string, unknown>).newChatAutoDeleteDays;
+      delete (parsed as Record<string, unknown>).autoHideRevision;
+      // Publication consent exists only in its dedicated, explicit opt-in record.
+      delete (parsed as Record<string, unknown>).showMoonBalance;
       delete (parsed as Record<string, unknown>).preventMediaSaving;
       delete (parsed as Record<string, unknown>).autoDownloadImages;
       delete (parsed as Record<string, unknown>).autoDownloadVideos;
@@ -127,8 +94,61 @@ function parseStoredSettings(raw: string | null): Partial<PrivacySettingsInput> 
   }
 }
 
+function moonBalanceVisibilityKey(userId: string) {
+  return `${PUBLISHED_MOON_BALANCE_PREFIX}${userId}`;
+}
+
+export async function getMoonBalanceVisibility(userId: string): Promise<boolean> {
+  return (await redis.get(moonBalanceVisibilityKey(userId)).catch(() => null)) === "1";
+}
+
+export async function setMoonBalanceVisibility(userId: string, shown: boolean): Promise<boolean> {
+  await redis.set(moonBalanceVisibilityKey(userId), shown ? "1" : "0");
+  return shown;
+}
+
+// Call only after the existing profile policy has authorized this response.
+export async function getPublishedMoonBalance(
+  viewerId: string | null | undefined,
+  subjectId: string,
+  privacy: Pick<PrivacySettings, "allowProfileLink">,
+  profileLink: string,
+): Promise<number | null> {
+  if (!profileLink || viewerId === subjectId || privacy.allowProfileLink !== true) return null;
+  try {
+    if (!await getMoonBalanceVisibility(subjectId)) return null;
+    const link = { equals: profileLink, mode: "insensitive" as const };
+    const subject = await prisma.user.findFirst({
+      where: {
+        id: subjectId, isBot: false, isSystemAccount: false, moonBalance: { gt: 0 },
+        // A public number must not use a stale cached link that no longer points here.
+        OR: [{ link }, { link2: link }, { link3: link }, { link4: link }, { link5: link }],
+      },
+      select: { moonBalance: true },
+    });
+    const balance = subject?.moonBalance;
+    if (typeof balance !== "number" || !Number.isSafeInteger(balance) || balance <= 0) return null;
+    // Do not keep a disclosure decision from before an in-flight opt-out.
+    const [consent, rawSettings] = await redis.mget(moonBalanceVisibilityKey(subjectId), settingsKey(subjectId));
+    if (consent !== "1" || rawSettings === undefined) return null;
+    if (rawSettings !== null) {
+      const current = JSON.parse(rawSettings) as unknown;
+      if (!current || typeof current !== "object" || Array.isArray(current)) return null;
+      if ("allowProfileLink" in current && current.allowProfileLink !== true) return null;
+    }
+    return balance;
+  } catch {
+    return null;
+  }
+}
+
 export function profileCacheKey(userId: string) {
   return `profile:preview:v2:${userId}`;
+}
+
+export async function showNewGiftsInProfile(userId: string): Promise<boolean> {
+  const stored = parseStoredSettings(await redis.get(settingsKey(userId)));
+  return stored.showNewGifts ?? DEFAULT_PRIVACY_SETTINGS.showNewGifts;
 }
 
 export async function getPrivacySettings(userId: string): Promise<PrivacySettings> {

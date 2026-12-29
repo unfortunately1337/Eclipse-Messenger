@@ -3,10 +3,10 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireUserFromRequest } from "@/lib/server/auth";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
-import { applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
+import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
 import { redis } from "@/lib/server/redis";
 import { prisma } from "@/lib/server/prisma";
-import { DEFAULT_PRIVACY_SETTINGS, getPrivacySettings, profileCacheKey, savePrivacySettings, getPrivacyDisplayName, shouldHideUsername } from "@/lib/server/privacy-settings";
+import { DEFAULT_PRIVACY_SETTINGS, getPrivacySettings, profileCacheKey, savePrivacySettings, getPrivacyDisplayName, shouldHideUsername, getMoonBalanceVisibility, setMoonBalanceVisibility } from "@/lib/server/privacy-settings";
 import { invalidateChatListPayloadCache } from "@/lib/server/chat-list";
 import { triggerRealtimeEvent, userPrivateChannel } from "@/lib/server/realtime";
 import { generateDefaultAvatarDataUrl } from "@/lib/server/default-avatar";
@@ -22,14 +22,19 @@ const patchSchema = z.object({
   showInGlobalSearch: z.boolean(),
   allowProfileLink: z.boolean(),
   allowGroupAdd: z.boolean(),
+  showNewGifts: z.boolean(),
   firstMessagePolicy: audienceSchema,
   callPolicy: audienceSchema,
   callAllowUserIds: z.array(z.string().trim().min(1).max(128)).max(200),
   callDenyUserIds: z.array(z.string().trim().min(1).max(128)).max(200),
-  newChatAutoDeleteDays: z.union([z.literal(1), z.literal(7), z.literal(30), z.null()]),
   autoDeleteReadMessages: z.boolean(),
   hideUsername: z.boolean(),
   presenceExceptionUserIds: z.array(z.string().trim().max(128)).max(200).transform((items) => items.filter(Boolean)),
+});
+
+const moonPublicationPatchSchema = z.strictObject({
+  expectedUserId: z.string().min(1).max(128),
+  showMoonBalance: z.boolean(),
 });
 
 function toResponse(settings: Awaited<ReturnType<typeof getPrivacySettings>>) {
@@ -40,7 +45,7 @@ function toResponse(settings: Awaited<ReturnType<typeof getPrivacySettings>>) {
 export async function GET(req: NextRequest) {
   try {
     const { user } = await requireUserFromRequest(req);
-    const current = await getPrivacySettings(user.id);
+    const [current, showMoonBalance] = await Promise.all([getPrivacySettings(user.id), getMoonBalanceVisibility(user.id)]);
     const callExceptionUsers = await loadCallExceptions([...current.callAllowUserIds, ...current.callDenyUserIds], user.id);
     const exceptionUsers =
       current.presenceExceptionUserIds.length > 0
@@ -51,9 +56,12 @@ export async function GET(req: NextRequest) {
         : [];
     const res = jsonOk({
       ...toResponse(current),
+      userId: user.id,
+      showMoonBalance,
       presenceExceptionUsers: exceptionUsers,
       callExceptionUsers,
     });
+    res.headers.set("Cache-Control", "private, no-store");
     ensureCsrfCookie(req, res);
     return applyCors(req, res);
   } catch (error) {
@@ -65,8 +73,17 @@ export async function PATCH(req: NextRequest) {
   try {
     verifyCsrf(req);
     const { user } = await requireUserFromRequest(req);
-    const current = await getPrivacySettings(user.id);
     const patchData = z.record(z.string(), z.unknown()).parse(await readJsonBody(req));
+    if (Object.prototype.hasOwnProperty.call(patchData, "showMoonBalance")) {
+      if (patchData.expectedUserId !== user.id) throw new HttpError(409, "Аккаунт изменился");
+      const { showMoonBalance } = moonPublicationPatchSchema.parse(patchData);
+      // A balance toggle must not overwrite any other settings, including link visibility.
+      const res = jsonOk({ userId: user.id, showMoonBalance: await setMoonBalanceVisibility(user.id, showMoonBalance) });
+      res.headers.set("Cache-Control", "private, no-store");
+      ensureCsrfCookie(req, res);
+      return applyCors(req, res);
+    }
+    const current = await getPrivacySettings(user.id);
     const body = patchSchema.parse({ ...toResponse(current), ...patchData });
     const requestedExceptions = Array.from(new Set(body.presenceExceptionUserIds)).filter((id) => id !== user.id);
     const allowedExceptions =
@@ -136,7 +153,9 @@ export async function PATCH(req: NextRequest) {
     } catch {
       // best-effort cache invalidation
     }
-    const res = jsonOk({ ...updated, presenceExceptionUsers: allowedExceptions, callExceptionUsers });
+    const showMoonBalance = await getMoonBalanceVisibility(user.id);
+    const res = jsonOk({ ...updated, userId: user.id, showMoonBalance, presenceExceptionUsers: allowedExceptions, callExceptionUsers });
+    res.headers.set("Cache-Control", "private, no-store");
     ensureCsrfCookie(req, res);
     return applyCors(req, res);
   } catch (error) {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/client/http";
+import { currentRealtime } from "@/lib/client/realtime/connection";
 import type { CallKind, CallMode, CallsSnapshot, CallView } from "@/lib/calls";
 import { CALL_CLOSING_RETENTION_MS } from "@/lib/client/call-window-motion";
 import { setCallPlaybackActive } from "@/lib/client/call-playback";
@@ -100,7 +101,12 @@ export function useCalls(userId: string | null, target: Target, self?: { name: s
       if (document.visibilityState === "visible" || onThisSession) void refresh();
     };
     tick();
-    const timer = window.setInterval(tick, 5_000);
+    // Events drive updates. A slower authoritative snapshot also reconciles
+    // expired call leases if no participant explicitly leaves.
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      if (currentRealtime()?.state !== "connected" || ++ticks % 6 === 0) tick();
+    }, 5_000);
     window.addEventListener(CALLS_CHANGED_EVENT, changed);
     window.addEventListener("online", changed);
     navigator.serviceWorker?.addEventListener("message", pushed);

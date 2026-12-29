@@ -6,8 +6,8 @@ import { useTranslation } from "@/components/LocaleProvider";
 import { CountdownTimer } from "@/components/CountdownTimer";
 import { SecretKeyVerification } from "./SecretKeyVerification";
 
-export function SecretChatTimer({ chatId, ownKey, peerKey, transparentVisual, initialExpiresAt, onExpired, style }: {
-  chatId: string; ownKey?: string; peerKey?: string; transparentVisual?: boolean;
+export function SecretChatTimer({ chatId, ownKey, peerKey, ownerId, transparentVisual, initialExpiresAt, onExpired, style }: {
+  chatId: string; ownKey?: string; peerKey?: string; ownerId?: string; transparentVisual?: boolean;
   initialExpiresAt?: string | null; onExpired?: () => void; style?: CSSProperties;
 }) {
   const t = useTranslation();
@@ -17,6 +17,6 @@ export function SecretChatTimer({ chatId, ownKey, peerKey, transparentVisual, in
       className="cursor-pointer rounded-full border-0 bg-transparent p-0 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/60">
       <CountdownTimer chatId={chatId} initialExpiresAt={initialExpiresAt} onExpired={onExpired} style={style} />
     </button></Dialog.Trigger>
-    <SecretKeyVerification open={open} onClose={() => setOpen(false)} chatId={chatId} ownKey={ownKey} peerKey={peerKey} initialExpiresAt={initialExpiresAt} transparentVisual={transparentVisual} />
+    <SecretKeyVerification open={open} onClose={() => setOpen(false)} chatId={chatId} ownKey={ownKey} peerKey={peerKey} ownerId={ownerId} initialExpiresAt={initialExpiresAt} transparentVisual={transparentVisual} />
   </Dialog.Root>;
 }

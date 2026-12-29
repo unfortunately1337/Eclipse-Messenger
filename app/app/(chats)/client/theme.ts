@@ -6,7 +6,7 @@ import { type LiveBackgroundNeatPreset } from "@/lib/client/live-background";
 export function getMineMessageGradientByPreset(preset: LiveBackgroundNeatPreset): string | null {
   switch (preset) {
     case "none":
-      return null;
+      return "var(--default-message-gradient, linear-gradient(180deg, #a78bfa 0%, #7c4edc 100%))";
     case "neon":
       return "linear-gradient(180deg, #5f86f7 0%, #4d6ef0 100%)";
     case "ocean":
@@ -16,7 +16,7 @@ export function getMineMessageGradientByPreset(preset: LiveBackgroundNeatPreset)
     case "aurora":
       return "linear-gradient(180deg, #36c5ab 0%, #4a8de8 100%)";
     case "violet":
-      return "linear-gradient(180deg, #6f79ef 0%, #5b62dd 100%)";
+      return "linear-gradient(180deg, #b25cf6 0%, #9333ea 100%)";
     case "emerald":
       return "linear-gradient(180deg, #28b47e 0%, #2f9a7f 100%)";
     case "crimson":
@@ -37,7 +37,7 @@ export function getMineMessageGradientByPreset(preset: LiveBackgroundNeatPreset)
 export function getMineMessageSolidSurfaceByPreset(preset: LiveBackgroundNeatPreset): CSSProperties | undefined {
   switch (preset) {
     case "none":
-      return undefined;
+      return { backgroundColor: "var(--default-message-solid, #8b5cf6)" };
     case "neon":
       return { backgroundColor: "#5d7eff" };
     case "ocean":
@@ -47,7 +47,7 @@ export function getMineMessageSolidSurfaceByPreset(preset: LiveBackgroundNeatPre
     case "aurora":
       return { backgroundColor: "#43c4b6" };
     case "violet":
-      return { backgroundColor: "#886cff" };
+      return { backgroundColor: "#a855f7" };
     case "emerald":
       return { backgroundColor: "#32c97a" };
     case "crimson":
@@ -67,7 +67,7 @@ export function getMineMessageSolidSurfaceByPreset(preset: LiveBackgroundNeatPre
 
 export function getComposerSendSurfaceByPreset(preset: LiveBackgroundNeatPreset, themed: boolean): CSSProperties {
   if (preset === "none") {
-    return { backgroundColor: "#ffffff" };
+    return { backgroundImage: "linear-gradient(180deg,#9b7aeb,#7c4edc)" };
   }
   if (!themed) {
     return { backgroundColor: "#3f444b" };
@@ -100,88 +100,7 @@ export function getComposerSendSurfaceByPreset(preset: LiveBackgroundNeatPreset,
   }
 }
 
-export function getUiAccentTokensByPreset(preset: LiveBackgroundNeatPreset) {
-  if (preset === "none") {
-    return {
-      text: "rgba(244, 244, 245, 0.94)",
-      solid: "#f1f2f4",
-      contrast: "#111315",
-      surface: "rgba(255, 255, 255, 0.12)",
-      surfaceStrong: "rgba(255, 255, 255, 0.19)",
-      ring: "rgba(255, 255, 255, 0.16)",
-      glow: "rgba(255, 255, 255, 0.08)",
-    };
-  }
-
-  switch (preset) {
-    case "ocean":
-    case "frost":
-      return {
-        text: "#a9ddff",
-        solid: "#83c8ee",
-        contrast: "#07151d",
-        surface: "rgba(131, 200, 238, 0.16)",
-        surfaceStrong: "rgba(131, 200, 238, 0.26)",
-        ring: "rgba(131, 200, 238, 0.30)",
-        glow: "rgba(131, 200, 238, 0.14)",
-      };
-    case "aurora":
-    case "emerald":
-      return {
-        text: "#96efca",
-        solid: "#75ddb3",
-        contrast: "#071813",
-        surface: "rgba(117, 221, 179, 0.15)",
-        surfaceStrong: "rgba(117, 221, 179, 0.25)",
-        ring: "rgba(117, 221, 179, 0.30)",
-        glow: "rgba(117, 221, 179, 0.14)",
-      };
-    case "sunset":
-    case "lava":
-      return {
-        text: "#ffc4a3",
-        solid: "#f5aa83",
-        contrast: "#1f1009",
-        surface: "rgba(245, 170, 131, 0.15)",
-        surfaceStrong: "rgba(245, 170, 131, 0.25)",
-        ring: "rgba(245, 170, 131, 0.30)",
-        glow: "rgba(245, 170, 131, 0.13)",
-      };
-    case "crimson":
-      return {
-        text: "#ffb3c2",
-        solid: "#ee8aa3",
-        contrast: "#210911",
-        surface: "rgba(238, 138, 163, 0.15)",
-        surfaceStrong: "rgba(238, 138, 163, 0.25)",
-        ring: "rgba(238, 138, 163, 0.30)",
-        glow: "rgba(238, 138, 163, 0.13)",
-      };
-    case "mono":
-      return {
-        text: "#d6dde7",
-        solid: "#c9d0dc",
-        contrast: "#11151b",
-        surface: "rgba(201, 208, 220, 0.13)",
-        surfaceStrong: "rgba(201, 208, 220, 0.22)",
-        ring: "rgba(201, 208, 220, 0.26)",
-        glow: "rgba(201, 208, 220, 0.10)",
-      };
-    case "neon":
-    case "violet":
-    case "midnight":
-    default:
-      return {
-        text: "#b9c8ff",
-        solid: "#9fb2ff",
-        contrast: "#0b1020",
-        surface: "rgba(159, 178, 255, 0.15)",
-        surfaceStrong: "rgba(159, 178, 255, 0.25)",
-        ring: "rgba(159, 178, 255, 0.30)",
-        glow: "rgba(159, 178, 255, 0.13)",
-      };
-  }
-}
+export { getUiAccentTokensByPreset } from "@/lib/client/theme-accent";
 
 export function getMineReactionSurfaceByPreset(preset: LiveBackgroundNeatPreset): CSSProperties | undefined {
   void preset;
@@ -189,8 +108,6 @@ export function getMineReactionSurfaceByPreset(preset: LiveBackgroundNeatPreset)
     backgroundColor: "rgba(147, 154, 161, 0.64)",
     borderColor: "rgba(255,255,255,0.26)",
     boxShadow: "0 8px 18px -15px rgba(0,0,0,0.7)",
-    backdropFilter: "blur(8px) saturate(1.02)",
-    WebkitBackdropFilter: "blur(8px) saturate(1.02)",
   };
 }
 

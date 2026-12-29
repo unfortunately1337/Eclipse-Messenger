@@ -12,12 +12,14 @@ export type EclipseEventType =
   | "security_recommendation"
   | "bot_management"
   | "call"
+  | "gift"
   | "wallpaper_change"
   | "community_created"
   | "service"
   | "pack_import";
 
 export type EclipseMessageActionType =
+  | "terminate_session"
   | "not_me"
   | "terminate_sessions"
   | "terminate_other_sessions"
@@ -50,8 +52,10 @@ export type EclipseSystemPayload = {
     telegramImportConnect?: boolean;
     importerNotice?: boolean;
     call?: import("./call-history").CallMessageData;
+    gift?: import("./gifts").GiftReceipt;
     groupCallEnded?: { id: string; durationSeconds: number };
     sessionId?: string;
+    loginReview?: "allow" | "terminate" | "reject";
     ip?: string | null;
     userAgent?: string | null;
     deviceName?: string;

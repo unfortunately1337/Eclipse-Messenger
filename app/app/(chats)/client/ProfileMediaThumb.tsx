@@ -1,34 +1,23 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
-import { getCachedMediaUrl, getDecodedMediaPreview } from "@/lib/client/media-cache";
-import { getEncryptedMediaExpiresAt, getEncryptedMediaPreview, resolveEncryptedMediaUrl } from "@/lib/client/media-crypto";
+import { useRef } from "react";
+import { getDecodedMediaPreview } from "@/lib/client/media-cache";
+import { getEncryptedMediaPreview } from "@/lib/client/media-crypto";
+import { useResolvedMedia } from "@/lib/client/use-resolved-media-url";
+import { useMediaNearViewport } from "@/lib/client/use-media-near-viewport";
 import { ChatImageThumb, ChatVideoThumb } from "./media-thumbnails";
-
-const emptySnapshot = () => "";
-const expiredSnapshot = "expired-profile-media";
 
 /** Keep the original attachment identity and its preview while decryption runs. */
 export function ProfileMediaThumb({ src, preview, video = false, alt = "", className }: {
   src: string; preview?: string; video?: boolean; alt?: string; className?: string;
 }) {
-  const snapshot = useCallback(() => {
-    const expiresAt = getEncryptedMediaExpiresAt(src);
-    if (expiresAt !== undefined && expiresAt <= Date.now()) return expiredSnapshot;
-    const cached = getCachedMediaUrl(src);
-    return cached === src && src.includes("#eclipse-e2e=") ? "" : cached;
-  }, [src]);
-  const subscribe = useCallback((notify: () => void) => {
-    window.addEventListener("eclipse:media-ready", notify);
-    resolveEncryptedMediaUrl(src);
-    const expiresAt = getEncryptedMediaExpiresAt(src);
-    const timer = expiresAt !== undefined ? setTimeout(notify, Math.min(2147483647, Math.max(0, expiresAt - Date.now()))) : undefined;
-    return () => { window.removeEventListener("eclipse:media-ready", notify); clearTimeout(timer); };
-  }, [src]);
-  const resolved = useSyncExternalStore(subscribe, snapshot, emptySnapshot);
-  const expired = resolved === expiredSnapshot;
+  const ref = useRef<HTMLSpanElement>(null);
+  const near = useMediaNearViewport(ref);
+  // A gallery cell needs the embedded poster, not the complete encrypted video.
+  // The viewer requests playback on click; an already cached video stays usable.
+  const { url: resolved, expired } = useResolvedMedia(src, near && !video);
   const poster = expired ? undefined : getEncryptedMediaPreview(src) ?? preview ?? getDecodedMediaPreview(resolved || src);
-  return video
-    ? <ChatVideoThumb src={expired ? "" : resolved} preview={poster} fill autoPlay={false} className={className} />
-    : <ChatImageThumb src={expired ? "" : resolved} preview={poster} fill alt={alt} className={className} />;
+  return <span ref={ref} className="block h-full w-full">{video
+    ? <ChatVideoThumb src={expired || !near ? "" : resolved} preview={poster} fill autoPlay={false} className={className} />
+    : <ChatImageThumb src={expired || !near ? "" : resolved} preview={poster} fill alt={alt} className={className} />}</span>;
 }

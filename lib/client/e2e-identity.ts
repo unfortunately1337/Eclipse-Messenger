@@ -3,17 +3,17 @@
 import {
   ensureE2EIdentity, getE2EScopeGeneration, loadLegacyLocalE2EKeyPairs,
   loadStoredE2EKeyPairs, restoreE2EKeyringFromBackups, storeE2EIdentityFromBase64,
-  storeE2EKeyPairToKeyring, validateE2EKeyPairBase64, type E2EIdentity,
+  storeE2EKeyPairToKeyring, validateE2EKeyPairBase64, restoreLocalE2EKeyring, type E2EIdentity,
 } from "@/lib/client/e2e";
 import { ensureE2EOwnerScope, getCachedE2EServerState, syncE2EIdentityToServer } from "@/lib/client/e2e-server-sync";
 
-let inFlight: Promise<E2EIdentity> | null = null;
+let inFlight: { generation: number; promise: Promise<E2EIdentity> } | null = null;
 
-export function resolveE2EIdentity(options?: { force?: boolean }): Promise<E2EIdentity> {
-  if (inFlight) return inFlight;
+export async function resolveE2EIdentity(options?: { force?: boolean }): Promise<E2EIdentity> {
+  await ensureE2EOwnerScope();
+  const generation = getE2EScopeGeneration();
+  if (inFlight?.generation === generation) return inFlight.promise;
   const run = (async () => {
-    await ensureE2EOwnerScope();
-    const generation = getE2EScopeGeneration();
     const assertScope = () => {
       if (generation !== getE2EScopeGeneration()) throw new Error("Account changed during key recovery");
     };
@@ -22,6 +22,8 @@ export function resolveE2EIdentity(options?: { force?: boolean }): Promise<E2EId
     assertScope();
     const backups = state.backups?.length ? state.backups : state.backup ? [{ ...state.backup, isActive: true }] : [];
     const activePublic = state.publicKey ?? state.backup?.publicKey ?? backups.find(b => b.isActive)?.publicKey ?? null;
+    await restoreLocalE2EKeyring(activePublic);
+    assertScope();
     await restoreE2EKeyringFromBackups(backups, activePublic);
     assertScope();
     // Keep the old keyring intact until all historical backups have been migrated.
@@ -48,7 +50,8 @@ export function resolveE2EIdentity(options?: { force?: boolean }): Promise<E2EId
     assertScope();
     return identity;
   })();
-  inFlight = run;
-  void run.finally(() => { if (inFlight === run) inFlight = null; }).catch(() => {});
+  const job = { generation, promise: run };
+  inFlight = job;
+  void run.finally(() => { if (inFlight === job) inFlight = null; }).catch(() => {});
   return run;
 }

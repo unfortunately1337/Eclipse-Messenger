@@ -1,14 +1,15 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({
   managedBot: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
-  botUpdate: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+  botUpdate: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   query: vi.fn(), transaction: vi.fn(), post: vi.fn(),
 }));
 vi.mock("./prisma", () => ({ prisma: { managedBot: fake.managedBot, botUpdate: fake.botUpdate, $transaction: fake.transaction } }));
 vi.mock("./bot-messaging", () => ({ enqueueBotUpdate: vi.fn(), apiBotMessage: vi.fn(), botVisibleUser: vi.fn() }));
 vi.mock("./db-crypto", () => ({ decryptAtRest: (value: string) => value }));
 vi.mock("./bot-webhook-target", () => ({ postBotWebhook: fake.post }));
-import { deliverBotWebhooks } from "./bot-updates";
+import { deliverBotWebhooks, getBotUpdates } from "./bot-updates";
+import type { AuthenticatedBot } from "./bot-api-auth";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -39,4 +40,26 @@ it("another worker's row lock and a changed webhook prevent stale deliveries", a
   fake.query.mockResolvedValue([]); await deliverBotWebhooks(); expect(fake.post).not.toHaveBeenCalled();
   fake.query.mockResolvedValue([{ id: "bot" }]); fake.managedBot.findUnique.mockResolvedValue({ webhookVersion: 4 }); await deliverBotWebhooks(); expect(fake.post).not.toHaveBeenCalled();
   expect(fake.botUpdate.updateMany).toHaveBeenCalledWith({ where: { id: "event" }, data: { lockedUntil: null } });
+});
+
+it("acknowledges the cursor once and waits for updates through lightweight reads", async () => {
+  const bot = { id: "bot", tokenHash: "token", legacyUpdatesImported: true } as AuthenticatedBot;
+  fake.managedBot.findUnique.mockResolvedValue({ tokenHash: "token", webhookUrlEnc: null });
+  fake.botUpdate.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ updateId: 7 });
+  fake.botUpdate.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ updateId: 7, payloadEnc: '{"message":{"text":"hello"}}' }]);
+
+  await expect(getBotUpdates(bot, 6, 32, 4, new AbortController().signal))
+    .resolves.toEqual([{ update_id: 7, message: { text: "hello" } }]);
+  expect(fake.botUpdate.findFirst).toHaveBeenCalledTimes(2);
+  expect(fake.transaction).toHaveBeenCalledTimes(2);
+  expect(fake.botUpdate.updateMany).toHaveBeenCalledTimes(1);
+});
+
+it("revalidates a token before returning updates that arrived during the wait", async () => {
+  const bot = { id: "bot", tokenHash: "token", legacyUpdatesImported: true } as AuthenticatedBot;
+  fake.managedBot.findUnique.mockResolvedValueOnce({ tokenHash: "token", webhookUrlEnc: null }).mockResolvedValueOnce({ tokenHash: "new-token", webhookUrlEnc: null });
+  fake.botUpdate.findMany.mockResolvedValueOnce([]);
+
+  await expect(getBotUpdates(bot, 0, 32, 3, new AbortController().signal)).rejects.toMatchObject({ status: 401 });
+  expect(fake.botUpdate.findMany).toHaveBeenCalledTimes(1);
 });

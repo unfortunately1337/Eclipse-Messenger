@@ -19,6 +19,22 @@ await bot.setChatSettings(chatId, null);
 ```
 
 `menu.type` — `keyboard`, `commands` (команды из `setCommands`) или `none`.
+
+Клавиатура открывается под полем ввода. Чтобы рядом появилась отдельная
+кнопка slash-команд, зарегистрируйте их через `setCommands` и передайте
+`commands_menu: true` в настройках или `showCommands: true` через короткий метод:
+
+```js
+await bot.setCommands([{ command: 'help', description: 'Помощь' }]);
+await bot.setKeyboard([[{ text: 'Помощь', message: '/help' }]], {
+  buttonText: 'Меню бота',
+  openByDefault: false,
+  showCommands: true,
+});
+```
+
+Для отдельного чата передайте `chatId`. `commands_menu: false` скрывает
+кнопку команд. Старые настройки с `menu.type: "commands"` продолжают работать.
 `answerCallback(id)` подтверждает нажатие без уведомления. Боты не могут показывать
 toast приложения со своим текстом; используйте `reply` или `editMessage` для ответа.
 Кнопка без действия отправляет свой `text`; `message` отправляет заданный текст,
@@ -58,7 +74,7 @@ C:\eclipse\node\node.exe C:\eclipse\sdk\eclipse-bot\examples\assistant.mjs
 
 `call(method, parameters, {signal})` поддерживает все методы. Есть обёртки sendMessage, sendMedia, sendMediaGroup, editMessage, deleteMessage, answerCallback, setCommands, uploadFile, downloadFile. `sendMedia('sendPhoto', chatId, fileId, options)` отправляет загруженный файл. downloadFile возвращает Response для потокового чтения. Спецификация: `/bot-api` и `/api/bot/v1/openapi.json`.
 
-Один polling-процесс на бота. Offset сохраняется после успешного обработчика. Ошибочное событие повторяется. Для ответов используйте requestId(action), для внешних операций — свою идемпотентность: после сбоя между действием и checkpoint обработчик может повториться. Checkpoint храните на постоянном диске, отдельный файл для каждого бота. Не скрывайте ошибку обработчика, если событие нельзя подтверждать.
+Один polling-процесс на бота. `start({ batchSize: 32 })` по умолчанию запрашивает до 32 событий за раз. Offset сохраняется один раз на пачку до следующего запроса. При ошибке подтверждаются только успешно обработанные события перед ней. Для ответов используйте `requestId(action)`, для внешних операций предусмотрите идемпотентность. При аварийном завершении процесса возможна повторная доставка уже обработанной части пачки. Checkpoint храните на постоянном диске в отдельном файле для каждого бота.
 
 SDK повторяет чтение и отправку с request_id при временных ошибках, соблюдает Retry-After. Операции без request_id при сетевом сбое проверяйте вручную. `start({signal,onError})` останавливается по AbortSignal, неверному токену или активному webhook. Ctrl+C завершает пример.
 

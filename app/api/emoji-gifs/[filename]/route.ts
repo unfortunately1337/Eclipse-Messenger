@@ -53,3 +53,4 @@ export async function GET(
     return new NextResponse("Error serving emoji gif", { status: 500 });
   }
 }
+

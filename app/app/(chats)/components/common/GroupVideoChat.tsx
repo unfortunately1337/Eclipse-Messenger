@@ -44,9 +44,11 @@ export function GroupCallListMarker({ link }: { link: string }) {
   const reduced = useReducedMotion();
   const call = useGroupCallActivity(link);
   const label = call ? t("Видеочат: {0} участников", { 0: call.participantCount }) : undefined;
-  return <AnimatePresence initial={false}>{call && <motion.span key={call.id} className="inline-flex shrink-0 overflow-hidden align-middle"
-    initial={{ width: 0, opacity: 0 }} animate={{ width: "auto", opacity: 1 }} exit={{ width: 0, opacity: 0 }} transition={{ duration: reduced ? 0 : .2, ease: PANEL_EASE }}>
-    <span data-group-call-marker title={label} aria-label={label} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-zinc-200"><PiWaveformBold size={13} aria-hidden />{call.participantCount}</span>
+  return <AnimatePresence initial={false}>{call && <motion.span key={call.id} data-group-call-marker title={label} aria-label={label}
+    className="pointer-events-none absolute bottom-0 right-0 z-10 grid size-[14px] place-items-center rounded-full ring-[1.5px] ring-white dark:ring-[#1c1c1e]"
+    style={{ background: "var(--ui-accent-solid, #8052d9)", color: "var(--ui-accent-contrast, #fff)" }}
+    initial={{ scale: reduced ? 1 : .6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: reduced ? 1 : .6, opacity: 0 }} transition={{ duration: reduced ? 0 : .18, ease: PANEL_EASE }}>
+    <PiWaveformBold size={9} aria-hidden />
   </motion.span>}</AnimatePresence>;
 }
 

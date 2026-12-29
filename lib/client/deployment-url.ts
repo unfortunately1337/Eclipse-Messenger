@@ -1,7 +1,7 @@
 /** Use the origin the user actually opened, including localhost's port. */
 export function deploymentUrl(path: string, origin?: string): string {
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) throw new Error("Expected an application path");
-  const base = origin ?? (typeof window !== "undefined" ? window.location.origin : "https://eclpse.ru");
+  const base = origin ?? (typeof window !== "undefined" ? window.location.origin : "https://eclip.su");
   const url = new URL(base);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("Invalid application origin");
   const target = new URL(path, url.origin);

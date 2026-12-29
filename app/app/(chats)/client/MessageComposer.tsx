@@ -1,23 +1,26 @@
 "use client";
+import { ToastMotionFrame } from "@/components/ToastMotionFrame";
+import { ChatActionFeedback } from "@/components/ChatActionFeedback";
 
 import { type DecryptedMessage, type ConversationResponse, type ChatSummary, type ChatActionPanelState, type EditTarget, type StoryReplyTarget, type PendingAlbumItem, type PendingImagePayload, type PendingVideoPayload, type PendingAudioPayload, type PendingFilePayload, type ChatUiSettings } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type CustomChatTheme } from "@/lib/client/custom-chat-theme";
 import { type BotManagementState, type BotManagementAction } from "@/lib/bot-management";
-import { type BotChatSettings } from "@/lib/bot-chat-settings";
-import AccountPackPicker from "@/components/AccountPackPicker";
+import { DeferredAccountPackPicker, prefetchAccountPackPicker } from "@/components/DeferredAccountPackPicker";
 import { PANEL_TRANSITION } from "@/lib/client/panel-motion";
-import { BotMenuToggle, BotReplyMenu } from "../components/common/BotChatControls";
-import { CSSProperties, ChangeEvent, memo, useSyncExternalStore } from "react";
+import { BotMenuToggle, BotReplyMenu, type BotChatController } from "../components/common/BotChatControls";
+import { CSSProperties, ChangeEvent, memo, useCallback, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { inactiveCallPlaybackSnapshot, isCallPlaybackActive, subscribeCallPlayback } from "@/lib/client/call-playback";
-import { Check, CircleAlert, Copy, Image as ImageIcon, KeySquare, BarChart3, Music, Paperclip, Smile, SquarePlay, X } from "lucide-react";
+import { Check, Image as ImageIcon, Music, Paperclip, Smile, SquarePlay, X } from "lucide-react";
+import { IoStatsChart } from "react-icons/io5";
+import { ComposerGiftAction } from "../components/gifts/ComposerGiftAction";
 import { useMessageSearch } from "../hooks/useMessageSearch";
 import { RiMicFill, RiReplyFill } from "react-icons/ri";
 import { IoSend, IoArrowRedo } from "react-icons/io5";
 import { AiFillCamera } from "react-icons/ai";
 import { PiStickerBold } from "react-icons/pi";
 import { FaArrowsRotate } from "react-icons/fa6";
-import { MdDelete, MdEdit } from "react-icons/md";
+import { MdEdit } from "react-icons/md";
 import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -32,13 +35,17 @@ import { RecordingModeHint } from "../components/common/RecordingModeHint";
 import { formatForwardMessageCount, getReplyPreviewText } from "./message-presentation";
 import { formatDurationFromSeconds } from "./media-recording";
 import { formatFileSize } from "./media-files";
+import { ChannelComposerAction, ComposerEntryButton, useBotComposerReveal } from "./ComposerEntryAction";
 
 /* eslint-disable @next/next/no-img-element */
+
+const PICKER_TRANSITION_MS = 220;
 
 export interface MessageComposerProps {
   selectionMode?: boolean;
   selectionToolbar?: React.ReactNode;
   footerRef: React.RefObject<HTMLDivElement | null>;
+  setFooterHeight: React.Dispatch<React.SetStateAction<number>>;
   messageSearch: ReturnType<typeof useMessageSearch>;
   videoRecording: boolean;
   videoRecorderOpen: boolean;
@@ -66,18 +73,18 @@ export interface MessageComposerProps {
   hasRenderedPicker: boolean;
   isDesktop: boolean;
   mobileEmojiPickerHeight: number;
-  composerPickerTab: "emoji" | "stickers" | "gif";
+  composerPickerTab: "emoji" | "stickers";
   preventPickerCloseOnFocusRef: React.RefObject<boolean>;
   messageInputRef: React.RefObject<EmojiComposerHandle | null>;
   sendStickerFromPicker: (src: string, emoji?: string | undefined) => Promise<void>;
-  setComposerPickerTab: React.Dispatch<React.SetStateAction<"emoji" | "stickers" | "gif">>;
+  setComposerPickerTab: React.Dispatch<React.SetStateAction<"emoji" | "stickers">>;
   attachmentMenuOpen: boolean;
   setAttachmentMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
   imageInputRef: React.RefObject<HTMLInputElement | null>;
   setPollQuestion: React.Dispatch<React.SetStateAction<string>>;
   setPollOptions: React.Dispatch<React.SetStateAction<string[]>>;
   setPollQuizMode: React.Dispatch<React.SetStateAction<boolean>>;
-  setPollCorrectOptionIndex: React.Dispatch<React.SetStateAction<number | null>>;
+  setPollCorrectIndices: React.Dispatch<React.SetStateAction<number[]>>;
   setPollExpiresInHours: React.Dispatch<React.SetStateAction<number | null>>;
   setPollDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
   syncing: boolean;
@@ -129,7 +136,7 @@ export interface MessageComposerProps {
   sending: boolean;
   sendingMessageInFlightRef: React.RefObject<boolean>;
   sendMessage: () => Promise<void>;
-  botChatUi: { settings: BotChatSettings; commands: { command: string; description: string; }[]; menuOpen: boolean; setMenuOpen: (open: boolean) => void; busy: boolean; callback: (row: number, column: number) => Promise<void>; };
+  botChatUi: BotChatController;
   isSecretChat: boolean;
   sendPreparedMessage: (payloadText: string, options?: { resetComposer?: boolean | undefined; replyToMessageId?: string | null | undefined; optimisticMessageId?: string | null | undefined; throwOnError?: boolean | undefined; } | undefined) => Promise<void>;
   editSaving: boolean;
@@ -155,10 +162,101 @@ export interface MessageComposerProps {
   openExternalLinkPrompt: (url: string) => void;
 }
 
-export const MessageComposer = memo(function MessageComposer({ selectionMode = false, selectionToolbar, footerRef, messageSearch, videoRecording, videoRecorderOpen, stickerPickerOpen, isEclipseConversation, isManagedBotConversation, messages, startActiveBot, startingBot, loadingConversation, t, activeConversation, canPostToChannel, canSubscribeToChannel, subscribeToActiveChannel, activeChat, toggleChatMutedState, composerInputThemeStyle, mutedChatLinkSet, canJoinGroup, joinActiveGroup, joiningGroup, chatActionPanel, chatActionPanelThemeStyle, hasRenderedPicker, isDesktop, mobileEmojiPickerHeight, composerPickerTab, preventPickerCloseOnFocusRef, messageInputRef, sendStickerFromPicker, setComposerPickerTab, attachmentMenuOpen, setAttachmentMenuOpen, imageInputRef, setPollQuestion, setPollOptions, setPollQuizMode, setPollCorrectOptionIndex, setPollExpiresInHours, setPollDialogOpen, syncing, editTarget, onPickMedia, voiceRecording, cancelVoiceRecording, cancelVideoRecording, isSecretChatComposerBlocked, activeTitle, isSecretChatAcceptRequired, acceptSecretChat, acceptingSecretChat, declineSecretChat, setStickerPickerOpen, forwardDraft, replyTargetMessage, storyReplyTarget, pendingMediaBatch, pendingImage, pendingVideo, pendingAudio, pendingFile, selfId, forwardSending, setForwardDraft, activeCustomTheme, replyComposerAuthor, cancelEditMode, setReplyToMessageId, setStoryReplyTarget, setPendingMediaBatch, sendingMedia, setPendingImage, setPendingVideo, setPendingAudio, setPendingFile, voiceRecordingStream, videoRecordingStream, voiceRecordingMs, videoRecordingMs, voiceWaveformSamplesRef, eclipseBots, messageText, setMessageText, messagesAtBottomRef, scrollMessagesToBottom, chatUiSettings, sending, sendingMessageInFlightRef, sendMessage, botChatUi, isSecretChat, sendPreparedMessage, editSaving, flipVideoCamera, videoCameraSwitching, finishVoiceRecording, finishVideoRecording, composerSendButtonToneClassName, composerSendButtonStyle, canSubmitMessage, privateKey, selfPublicKey, composerRecordMode, recordModeHintUntil, transparentVisual, micRecordButtonRef, handleMicPointerDown, handleMicPointerMove, handleMicPointerUp, handleMicPointerCancel, handleMicClick, reducedPanelMotion, openExternalLinkPrompt }: MessageComposerProps) {
+export const MessageComposer = memo(function MessageComposer({ selectionMode = false, selectionToolbar, footerRef, setFooterHeight, messageSearch, videoRecording, videoRecorderOpen, stickerPickerOpen, isEclipseConversation, isManagedBotConversation, messages, startActiveBot, startingBot, loadingConversation, t, activeConversation, canPostToChannel, canSubscribeToChannel, subscribeToActiveChannel, activeChat, toggleChatMutedState, composerInputThemeStyle, mutedChatLinkSet, canJoinGroup, joinActiveGroup, joiningGroup, chatActionPanel, chatActionPanelThemeStyle, hasRenderedPicker, isDesktop, mobileEmojiPickerHeight, composerPickerTab, preventPickerCloseOnFocusRef, messageInputRef, sendStickerFromPicker, setComposerPickerTab, attachmentMenuOpen, setAttachmentMenuOpen, imageInputRef, setPollQuestion, setPollOptions, setPollQuizMode, setPollCorrectIndices, setPollExpiresInHours, setPollDialogOpen, syncing, editTarget, onPickMedia, voiceRecording, cancelVoiceRecording, cancelVideoRecording, isSecretChatComposerBlocked, activeTitle, isSecretChatAcceptRequired, setStickerPickerOpen, forwardDraft, replyTargetMessage, storyReplyTarget, pendingMediaBatch, pendingImage, pendingVideo, pendingAudio, pendingFile, selfId, forwardSending, setForwardDraft, activeCustomTheme, replyComposerAuthor, cancelEditMode, setReplyToMessageId, setStoryReplyTarget, setPendingMediaBatch, sendingMedia, setPendingImage, setPendingVideo, setPendingAudio, setPendingFile, voiceRecordingStream, videoRecordingStream, voiceRecordingMs, videoRecordingMs, voiceWaveformSamplesRef, eclipseBots, messageText, setMessageText, messagesAtBottomRef, scrollMessagesToBottom, chatUiSettings, sending, sendingMessageInFlightRef, sendMessage, botChatUi, isSecretChat, sendPreparedMessage, editSaving, flipVideoCamera, videoCameraSwitching, finishVoiceRecording, finishVideoRecording, composerSendButtonToneClassName, composerSendButtonStyle, canSubmitMessage, privateKey, selfPublicKey, composerRecordMode, recordModeHintUntil, transparentVisual, micRecordButtonRef, handleMicPointerDown, handleMicPointerMove, handleMicPointerUp, handleMicPointerCancel, handleMicClick, reducedPanelMotion, openExternalLinkPrompt }: MessageComposerProps) {
+
+  const measuredFooterHeight = useRef(0);
+  const composerSlide = useRef<Animation | null>(null);
+  useLayoutEffect(() => {
+    const footer = footerRef.current;
+    if (!footer) return;
+    const update = () => {
+      const height = footer.offsetHeight;
+      measuredFooterHeight.current = height;
+      setFooterHeight(previous => previous === height ? previous : height);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(footer);
+    return () => {
+      observer.disconnect();
+      composerSlide.current?.cancel();
+      delete footer.dataset.botMenuMoving;
+    };
+  }, [footerRef, setFooterHeight]);
   const recordingBlocked = useSyncExternalStore(subscribeCallPlayback, isCallPlaybackActive, inactiveCallPlaybackSnapshot);
+  const botKeyboardLayout = isEclipseConversation
+    ? `eclipse:${eclipseBots.menuOpen}:${eclipseBots.state?.step}`
+    : isManagedBotConversation && botChatUi.settings.menu.type === "keyboard" && messages.length > 0
+      ? `bot:${botChatUi.menuOpen}`
+      : undefined;
+  const composerChat = activeConversation?.conversationId ?? activeChat?.link;
+  const previousComposerChat = useRef(composerChat);
+  useLayoutEffect(() => {
+    const sameChat = previousComposerChat.current === composerChat;
+    previousComposerChat.current = composerChat;
+    const footer = footerRef.current;
+    if (!footer) return;
+    const previousHeight = measuredFooterHeight.current;
+    const height = footer.offsetHeight;
+    measuredFooterHeight.current = height;
+    if (!sameChat || !botKeyboardLayout || reducedPanelMotion) {
+      composerSlide.current?.cancel();
+      return;
+    }
+    if (!previousHeight || previousHeight === height) return;
+
+    // The footer is bottom-aligned. Translate from the previous on-screen
+    // position after laying out the keyboard at its final height.
+    const currentTransform = composerSlide.current?.playState === "running" ? getComputedStyle(footer).transform : "none";
+    const offset = currentTransform === "none" ? 0 : new DOMMatrixReadOnly(currentTransform).m42;
+    composerSlide.current?.cancel();
+    footer.dataset.botMenuMoving = "";
+    const slide = footer.animate(
+      [{ transform: `translateY(${height - previousHeight + offset}px)` }, { transform: "translateY(0px)" }],
+      { duration: 300, easing: "cubic-bezier(.22,.78,.28,1)" },
+    );
+    composerSlide.current = slide;
+    const clear = () => {
+      if (composerSlide.current !== slide) return;
+      composerSlide.current = null;
+      delete footer.dataset.botMenuMoving;
+    };
+    slide.onfinish = clear;
+    slide.oncancel = clear;
+  }, [botKeyboardLayout, composerChat, footerRef, reducedPanelMotion]);
+  const botNeedsStart = isManagedBotConversation && messages.length === 0;
+  const startBotWithReveal = useBotComposerReveal({
+    footerRef,
+    chat: isManagedBotConversation ? activeConversation?.peer?.link ?? activeChat?.link : null,
+    inputVisible: isManagedBotConversation && !botNeedsStart && !selectionMode,
+    reducedMotion: reducedPanelMotion,
+    start: startActiveBot,
+  });
+  const channelLink = activeConversation?.channel?.link ?? activeChat?.link ?? activeConversation?.peer?.link;
+  const pickerId = useId();
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const pickerOpenSnapshot = useRef(stickerPickerOpen);
+  const setPickerElement = useCallback((picker: HTMLDivElement | null) => {
+    pickerRef.current = picker;
+    if (picker) picker.hidden = !pickerOpenSnapshot.current;
+  }, []);
+  const pickerHeight = isDesktop ? 292 : mobileEmojiPickerHeight;
+  useLayoutEffect(() => {
+    pickerOpenSnapshot.current = stickerPickerOpen;
+    const picker = pickerRef.current;
+    if (!picker) return;
+    if (stickerPickerOpen || reducedPanelMotion) {
+      picker.hidden = !stickerPickerOpen;
+      return;
+    }
+    // Keep the search and selection mounted, but take the entire layer out of
+    // layout and paint after it closes. Inert disables interaction immediately.
+    const timer = window.setTimeout(() => { picker.hidden = true; }, PICKER_TRANSITION_MS);
+    return () => window.clearTimeout(timer);
+  }, [stickerPickerOpen, reducedPanelMotion]);
+
   return (
-    <footer
+    <footer data-message-composer-footer
       ref={footerRef}
       inert={messageSearch.open}
       aria-hidden={messageSearch.open}
@@ -171,49 +269,18 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
     >
       <AnimatePresence initial={false} mode="wait">
       {selectionMode ? <motion.div key="selection-actions" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: reducedPanelMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}>{selectionToolbar}</motion.div> : (
-      <motion.div key="composer" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: reducedPanelMotion ? 0 : 0.14, ease: [0.22, 1, 0.36, 1] }} className="pointer-events-auto mx-auto w-full max-w-[700px]" data-eclipse-bot-composer={isEclipseConversation ? "" : undefined}>
-        {isManagedBotConversation && messages.length === 0 ? (
-          <div className="flex items-center justify-center">
-            <Button type="button" onClick={() => void startActiveBot()} disabled={startingBot || loadingConversation}
-              className="h-8 min-w-[80px] rounded-full px-4">
-              {startingBot ? <Spinner className="h-4 w-4 animate-spin" /> : t("Старт")}
-            </Button>
-          </div>
+      <motion.div key="composer" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}
+        transition={{ duration: reducedPanelMotion ? 0 : 0.14, ease: [0.22, 1, 0.36, 1] }}
+        className={cn("pointer-events-auto mx-auto w-full max-w-[700px]", botKeyboardLayout && "relative")} data-eclipse-bot-composer={isEclipseConversation ? "" : undefined}>
+        {botNeedsStart ? (
+          <ComposerEntryButton bot label={t("Старт")} onClick={startBotWithReveal}
+            busy={startingBot} disabled={startingBot || loadingConversation}
+            material={composerInputThemeStyle} transparent={transparentVisual} reducedMotion={reducedPanelMotion} />
         ) : activeConversation?.chatType === "channel" && !canPostToChannel ? (
-          canSubscribeToChannel ? (
-            <div className="flex items-center justify-center">
-              <Button
-                type="button"
-                onClick={() => void subscribeToActiveChannel()}
-                className="h-8 rounded-full px-4"
-              >
-                {t("Подписаться")}</Button>
-            </div>
-          ) : (
-            <div className="flex justify-center w-full my-1">
-              <button
-                type="button"
-                onClick={() => {
-                  const targetLink = activeChat?.link || activeConversation?.peer?.link;
-                  if (targetLink) {
-                    toggleChatMutedState(targetLink);
-                  }
-                }}
-                className="flex items-center justify-center gap-2 h-9 rounded-full border border-white/10 px-5 text-[13.5px] font-semibold text-zinc-100 shadow-[0_12px_30px_rgba(0,0,0,0.22)] backdrop-blur-[16px] hover:bg-white/5 active:scale-98 transition-all pointer-events-auto"
-                style={composerInputThemeStyle}
-              >
-                {(() => {
-                  const targetLink = activeChat?.link || activeConversation?.peer?.link;
-                  const isMuted = targetLink ? mutedChatLinkSet.has(targetLink) : false;
-                  return isMuted ? (
-                    <span>{t("Включить звук")}</span>
-                  ) : (
-                    <span>{t("Выключить звук")}</span>
-                  );
-                })()}
-              </button>
-            </div>
-          )
+          <ChannelComposerAction key={channelLink} canSubscribe={canSubscribeToChannel} subscribe={subscribeToActiveChannel}
+            toggleSound={() => { if (channelLink) toggleChatMutedState(channelLink); }}
+            subscribeLabel={t("Подписаться")} soundLabel={t(channelLink && mutedChatLinkSet.has(channelLink) ? "Включить звук" : "Выключить звук")}
+            material={composerInputThemeStyle} transparent={transparentVisual} reducedMotion={reducedPanelMotion} />
         ) : activeConversation?.chatType === "group" && canJoinGroup ? (
           <div className="flex items-center justify-center">
             <Button
@@ -229,7 +296,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
           <>
             <AnimatePresence>
               {chatActionPanel ? (
-                <motion.div
+                <ToastMotionFrame
                   key={chatActionPanel.id}
                   initial={{ opacity: 0, y: 18, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -237,131 +304,81 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                   transition={PANEL_TRANSITION}
                   className="pointer-events-none absolute bottom-[calc(100%+10px)] left-1/2 z-20 w-full max-w-[420px] -translate-x-1/2 px-3"
                 >
-                  <div
-                    className={`pointer-events-auto mx-auto flex w-full items-center gap-2.5 rounded-[24px] border px-4 py-2 text-white shadow-[0_22px_52px_rgba(0,0,0,0.5)] backdrop-blur-md ${chatActionPanelThemeStyle ? "" : "border-white/4 bg-zinc-950/96"
-                      }`}
-                    style={chatActionPanelThemeStyle}
-                  >
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center text-white/92">
-                      {chatActionPanel.icon === "copy" ? (
-                        <Copy size={15} />
-                      ) : chatActionPanel.icon === "trash" ? (
-                        <MdDelete size={17} />
-                      ) : chatActionPanel.icon === "error" ? (
-                        <CircleAlert size={15} />
-                      ) : chatActionPanel.icon === "success" ? (
-                        <Check size={15} className="text-emerald-400" />
-                      ) : (
-                        <KeySquare size={15} />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 text-[13px] font-medium leading-4 text-white/94">
-                      {t(chatActionPanel.message)}
-                    </div>
-                    {chatActionPanel.actionLabel && chatActionPanel.onAction ? (
-                      <button
-                        type="button"
-                        onClick={chatActionPanel.onAction}
-                        className="shrink-0 text-[12px] font-semibold text-white/92 transition-colors hover:text-white"
-                      >
-                        {chatActionPanel.actionLabel}
-                      </button>
-                    ) : null}
-                  </div>
-                </motion.div>
+                  {revealed => <ChatActionFeedback panel={chatActionPanel} style={chatActionPanelThemeStyle} translate={t} animationReady={revealed} />}
+                </ToastMotionFrame>
               ) : null}
             </AnimatePresence>
 
             {/* Pending media previews moved to input bubble container */}
             <div className="relative flex flex-col">
-              {hasRenderedPicker && (
+              {(stickerPickerOpen || hasRenderedPicker) && (
                 <motion.div
-                  initial={false}
+                  id={pickerId}
+                  ref={setPickerElement}
+                  inert={!stickerPickerOpen}
+                  initial={reducedPanelMotion ? false : "closed"}
                   animate={stickerPickerOpen ? "open" : "closed"}
                   data-sticker-picker="true"
                   variants={{
                     open: {
-                      height: isDesktop ? 292 : mobileEmojiPickerHeight,
+                      height: pickerHeight,
                       opacity: 1,
                       y: 0,
-                      scale: 1,
-                      filter: "blur(0px)",
-                      pointerEvents: "auto",
-                      display: "block"
+                      pointerEvents: "auto"
                     },
                     closed: {
-                      height: 0,
+                      height: isDesktop ? pickerHeight : 0,
                       opacity: 0,
-                      y: 14,
-                      scale: 0.96,
-                      filter: "blur(6px)",
-                      pointerEvents: "none",
-                      transitionEnd: { display: "none" }
+                      y: reducedPanelMotion ? 0 : 8,
+                      pointerEvents: "none"
                     }
                   }}
-                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className="order-2 mx-0 mt-2 mb-2 overflow-hidden rounded-[24px] text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,0.28)] backdrop-blur-[16px] md:absolute md:bottom-[calc(100%+12px)] md:left-0 md:z-50 md:mb-0 md:mt-0 md:w-[360px] md:shadow-[0_16px_40px_rgba(0,0,0,0.32)]"
-                  style={{ ...composerInputThemeStyle, border: 0 }}
+                  transition={{ duration: reducedPanelMotion ? 0 : PICKER_TRANSITION_MS / 1000, ease: [0.16, 1, 0.3, 1] }}
+                  data-liquid-glass className="order-2 mx-0 mt-2 mb-2 overflow-hidden rounded-[24px] text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,0.28)] md:absolute md:bottom-[calc(100%+12px)] md:left-0 md:z-50 md:mb-0 md:mt-0 md:w-[360px] md:shadow-[0_16px_40px_rgba(0,0,0,0.32)]"
+                  style={{ ...composerInputThemeStyle, border: 0, "--app-panel-filter": "none", backdropFilter: "none", WebkitBackdropFilter: "none" } as CSSProperties}
                 >
-                  <div className="relative flex h-full flex-col">
+                  {/* Clip the slide around a fixed viewport so the virtual grid
+                      does not remeasure and rebuild its visible rows per frame. */}
+                  <div className="relative flex flex-col" style={{ height: pickerHeight }}>
                     <div className="min-h-0 flex-1 overflow-hidden px-3 pt-1.5 no-scrollbar md:px-4">
                       {composerPickerTab === "emoji" ? (
                         <TextEmojiPicker mobile={!isDesktop} onSelect={value => {
                           preventPickerCloseOnFocusRef.current = true;
                           messageInputRef.current?.insertText(value, isDesktop);
                         }} />
-                      ) : composerPickerTab === "stickers" ? (
-                        <AccountPackPicker kind="sticker" showRecent mobile={!isDesktop} onSticker={item => void sendStickerFromPicker(item.src, item.emoji)} />
                       ) : (
-                        <div className="flex h-full min-h-[150px] items-center justify-center text-[14px] font-medium text-zinc-500">
-                          {t("GIF появятся позже")}</div>
+                        <DeferredAccountPackPicker kind="sticker" showRecent mobile={!isDesktop} onSticker={item => void sendStickerFromPicker(item.src, item.emoji)} />
                       )}
                     </div>
                     <div className="pointer-events-none z-10 flex shrink-0 items-center justify-center pt-1 pb-[max(10px,env(safe-area-inset-bottom))]">
                       <div
                         data-media-picker-tabs
-                        className="pointer-events-auto inline-flex h-10 md:h-9 shrink-0 items-center justify-center gap-1 rounded-full bg-transparent p-1 text-white shadow-none"
-                        style={{ border: 0 }}
+                        role="group"
+                        aria-label={t("Тип медиа")}
+                        className="pointer-events-auto relative inline-flex h-10 shrink-0 items-center gap-1 rounded-full p-1 md:h-9"
                       >
-                        <button
-                          type="button"
-                          onClick={() => setComposerPickerTab("emoji")}
+                        <span
+                          data-media-picker-selection
+                          aria-hidden="true"
                           className={cn(
-                            "flex h-8 min-w-[40px] md:h-7 items-center justify-center rounded-full px-2.5 transition-all duration-200 active:scale-95 cursor-pointer",
-                            composerPickerTab === "emoji"
-                              ? "bg-white/10 text-white shadow-sm"
-                              : "text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent"
+                            "pointer-events-none absolute inset-y-1 left-1 w-10 rounded-full bg-[var(--ui-soft-surface,rgba(255,255,255,.10))] transition-transform duration-250 ease-[cubic-bezier(.22,.78,.28,1)] motion-reduce:transition-none",
+                            composerPickerTab === "stickers" ? "translate-x-11" : "translate-x-0",
                           )}
-                          aria-label={t("Эмодзи")}
-                        >
-                          <Smile size={17} />
-                        </button>
-                        <button
+                        />
+                        {([
+                          ["emoji", "Эмодзи", Smile],
+                          ["stickers", "Стикеры", PiStickerBold],
+                        ] as const).map(([id, label, Icon]) => <button
+                          key={id}
                           type="button"
-                          onClick={() => setComposerPickerTab("stickers")}
-                          className={cn(
-                            "flex h-8 min-w-[40px] md:h-7 items-center justify-center rounded-full px-2.5 transition-all duration-200 active:scale-95 cursor-pointer",
-                            composerPickerTab === "stickers"
-                              ? "bg-white/10 text-white shadow-sm"
-                              : "text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent"
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={() => setComposerPickerTab(id)}
+                          aria-label={t(label)}
+                          aria-pressed={composerPickerTab === id}
+                          className={cn("relative grid h-8 w-10 place-items-center rounded-full transition-colors md:h-7",
+                            composerPickerTab === id ? "text-zinc-100" : "text-zinc-400 hover:text-zinc-100",
                           )}
-                          aria-label={t("Стикеры")}
-                        >
-                          <PiStickerBold size={18} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setComposerPickerTab("gif")}
-                          className={cn(
-                            "flex h-8 min-w-[40px] md:h-7 items-center justify-center rounded-full px-2.5 transition-all duration-200 active:scale-95 cursor-pointer",
-                            composerPickerTab === "gif"
-                              ? "bg-white/10 text-white shadow-sm"
-                              : "text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent"
-                          )}
-                          aria-label="GIF"
-                        >
-                          <span className="text-[11px] font-bold tracking-wider">GIF</span>
-                        </button>
+                        ><Icon size={18} aria-hidden="true" /></button>)}
                       </div>
                     </div>
                   </div>
@@ -388,7 +405,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                       className="absolute bottom-[calc(100%+10px)] left-0 z-[140] origin-bottom-left"
                     >
                       <div
-                        className="pointer-events-auto flex min-w-[200px] flex-col items-stretch gap-0.5 rounded-[22px] border border-white/8 p-1.5 text-zinc-100 shadow-[0_18px_42px_rgba(0,0,0,0.35)] backdrop-blur-[16px]"
+                        data-liquid-glass className="pointer-events-auto flex min-w-[200px] flex-col items-stretch gap-0.5 rounded-[22px] border border-white/8 p-1.5 text-zinc-100 shadow-[0_18px_42px_rgba(0,0,0,0.35)] backdrop-blur-[16px]"
                         style={composerInputThemeStyle}
                       >
                         <button
@@ -419,6 +436,11 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                           <Paperclip size={18} className="shrink-0 text-white/80" />
                           <span>{t("Файл")}</span>
                         </button>
+                        <ComposerGiftAction
+                          conversation={activeConversation} chat={activeChat} title={activeTitle}
+                          blocked={isSecretChat || isManagedBotConversation || isEclipseConversation}
+                          onOpen={() => setAttachmentMenuOpen(false)}
+                        />
                         <button
                           type="button"
                           onClick={() => {
@@ -426,14 +448,14 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                             setPollQuestion("");
                             setPollOptions(["", ""]);
                             setPollQuizMode(false);
-                            setPollCorrectOptionIndex(null);
+                            setPollCorrectIndices([]);
                             setPollExpiresInHours(24);
                             setPollDialogOpen(true);
                           }}
                           disabled={syncing || Boolean(editTarget)}
                           className="flex h-9 w-full items-center gap-3 rounded-[12px] px-2.5 text-left text-[13.5px] font-medium text-white/95 transition-all duration-150 hover:bg-white/[0.08] active:scale-[0.98] disabled:opacity-40"
                         >
-                          <BarChart3 size={18} className="shrink-0 text-white/80" />
+                          <IoStatsChart size={17} className="shrink-0 text-white/80" aria-hidden />
                           <span>{t("Опрос")}</span>
                         </button>
                       </div>
@@ -451,6 +473,8 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                 onChange={(event) => void onPickMedia(event)}
               />
               <div data-recording-composer-row className="relative order-1 mt-0.5 flex w-full gap-2 items-end justify-center text-white select-none">
+                {isManagedBotConversation && <span aria-hidden="true" data-bot-composer-wash
+                  className="pointer-events-none absolute z-10 rounded-full bg-[var(--ui-accent-solid,#8052d9)] opacity-0" />}
                 {(voiceRecording || videoRecording) && (
                   <div className="pointer-events-none absolute inset-y-0 left-1/2 z-20 flex -translate-x-1/2 items-center md:hidden">
                     <RecordingCancelButton onCancel={voiceRecording ? cancelVoiceRecording : cancelVideoRecording} />
@@ -461,27 +485,8 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                     <span className="truncate">{t("Ожидаем ответа от ")}{activeTitle}</span>
                   </div>
                 ) : isSecretChatAcceptRequired ? (
-                  <div className="flex max-w-full items-center justify-center gap-2 py-1">
-                    <button
-                      type="button"
-                      onClick={() => void acceptSecretChat()}
-                      disabled={acceptingSecretChat}
-                      className="inline-flex h-9 min-w-[104px] items-center justify-center rounded-full bg-white px-4 text-[13px] font-semibold text-zinc-950 transition-[background-color,transform] duration-150 hover:bg-zinc-200 active:scale-[0.97] disabled:opacity-50 disabled:cursor-default cursor-pointer"
-                    >
-                      {acceptingSecretChat ? (
-                        <div className="h-3.5 w-3.5 rounded-full border-2 border-zinc-950 border-t-transparent animate-spin" />
-                      ) : (
-                        t("Принять")
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void declineSecretChat()}
-                      disabled={acceptingSecretChat}
-                      style={composerInputThemeStyle}
-                      className="inline-flex h-9 min-w-[104px] items-center justify-center rounded-full border border-white/8 px-4 text-[13px] font-medium text-zinc-300 transition-[filter,transform,color] duration-150 hover:brightness-110 hover:text-white active:scale-[0.97] disabled:opacity-50 disabled:cursor-default cursor-pointer"
-                    >
-                      {t("Отклонить")}</button>
+                  <div role="status" style={composerInputThemeStyle} className="flex h-9 max-w-full items-center justify-center rounded-full px-4 text-[13px] font-medium text-zinc-400">
+                    <span className="truncate">{t("Примите приглашение, чтобы начать общение")}</span>
                   </div>
                 ) : (
                   <>
@@ -499,6 +504,8 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                           attachmentMenuOpen ? "text-zinc-100" : "text-zinc-300 hover:text-white"
                         )}
                         style={composerInputThemeStyle}
+                        data-chat-glass
+                        data-bot-composer-attach={isManagedBotConversation || undefined}
                         aria-label={t("Открыть меню вложений")}
                       >
                         <Paperclip size={17} />
@@ -507,7 +514,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
 
                     <div
                       data-message-composer-surface
-                      className={cn(
+                      data-liquid-glass className={cn(
                         "flex flex-col flex-1 min-w-0 text-white shadow-[0_12px_30px_rgba(0,0,0,0.22)] backdrop-blur-[16px] border border-white/8",
                         (forwardDraft || editTarget || replyTargetMessage || storyReplyTarget || pendingMediaBatch?.length || pendingImage || pendingVideo || pendingAudio || pendingFile)
                           ? "rounded-[20px] md:rounded-[22px] overflow-hidden"
@@ -527,7 +534,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                           transition={{ type: "spring", stiffness: 380, damping: 30 }}
                           className="overflow-hidden"
                         >
-                          <div className={cn("flex items-center justify-between gap-3 px-3.5 pt-1.5 pb-0.5 bg-transparent", !editTarget && activeCustomTheme?.replyBackground && "[&_span]:text-inherit [&_svg]:text-inherit")}
+                          <div data-composer-reply={!editTarget || undefined} className={cn("flex items-center justify-between gap-3 px-3.5 pt-1.5 pb-0.5 bg-transparent", !editTarget && activeCustomTheme?.replyBackground && "[&_span]:text-inherit [&_svg]:text-inherit")}
                             style={!editTarget ? { backgroundColor: "var(--reply-preview-background)", color: "var(--reply-preview-text)" } : undefined}>
                             <div className="flex items-center gap-2 min-w-0">
                               {editTarget ? (
@@ -841,18 +848,17 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                           <button
                             type="button"
                             data-sticker-picker-toggle="true"
+                            aria-expanded={stickerPickerOpen}
+                            aria-controls={stickerPickerOpen || hasRenderedPicker ? pickerId : undefined}
+                            onPointerEnter={event => { if (event.pointerType === "mouse") prefetchAccountPackPicker(); }}
+                            onPointerDown={prefetchAccountPackPicker}
+                            onFocus={prefetchAccountPackPicker}
                             onClick={() => {
                               setAttachmentMenuOpen(false);
                               if (isEclipseConversation) eclipseBots.setMenuOpen(false);
-                              setStickerPickerOpen((prev) => {
-                                const next = !prev;
-                                if (next) {
-                                  messageInputRef.current?.blur();
-                                } else {
-                                  messageInputRef.current?.focus();
-                                }
-                                return next;
-                              });
+                              setStickerPickerOpen(!stickerPickerOpen);
+                              if (stickerPickerOpen) messageInputRef.current?.focus();
+                              else messageInputRef.current?.blur();
                             }}
                             disabled={syncing || editSaving}
                             className={cn(
@@ -907,7 +913,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                                 "composer-round-action h-[38px] w-[38px] shrink-0 flex items-center justify-center rounded-full border-0 outline-none ring-0 md:h-[42px] md:w-[42px] cursor-pointer active:scale-95 disabled:opacity-55",
                                 composerSendButtonToneClassName,
                               )}
-                              style={composerSendButtonStyle}
+                              data-composer-send style={composerSendButtonStyle}
                               aria-label={t("Отправить запись")}
                               disabled={recordingBlocked}
                             >
@@ -933,7 +939,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                               "composer-round-action h-[38px] w-[38px] shrink-0 rounded-full border-0 p-0 md:h-[42px] md:w-[42px] flex items-center justify-center active:scale-95 disabled:opacity-55 cursor-pointer",
                               composerSendButtonToneClassName,
                             )}
-                            style={composerSendButtonStyle}
+                            data-composer-send style={composerSendButtonStyle}
                           >
                             {editTarget ? <Check size={20} strokeWidth={2.5} /> : <IoSend size={16} />}
                           </Button>
@@ -957,7 +963,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                                 "relative composer-round-action h-[38px] w-[38px] shrink-0 touch-none select-none overflow-hidden rounded-full border-0 p-0 md:h-[42px] md:w-[42px] flex items-center justify-center active:scale-95 disabled:opacity-55 cursor-pointer",
                                 composerSendButtonToneClassName,
                               )}
-                              style={composerSendButtonStyle}
+                              data-composer-send style={composerSendButtonStyle}
                               aria-label={composerRecordMode === "voice" ? t("Голосовые сообщения") : t("Видеокружки")}
                             >
                               <AnimatePresence initial={false}>

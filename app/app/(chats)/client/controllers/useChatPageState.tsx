@@ -1,4 +1,8 @@
 "use client";
+import { useDataSaver } from "../data-saver";
+import { useMessageDrafts } from "../message-drafts";
+import { currentRealtime } from "@/lib/client/realtime/connection";
+import { getVoicePlaybackState } from "@/lib/client/voice-playback";
 
 import {
   useChatSelectionState,
@@ -17,10 +21,12 @@ import { useGroupDetailsState, useMemberRoleState, useSecretChatDraftState } fro
 
 import { useTranslation } from "@/components/LocaleProvider";
 
-import { panelOverlayMotion } from "@/lib/client/panel-motion";
+import { panelOverlayMotion, type PanelOverlayMotion } from "@/lib/client/panel-motion";
 import { schedulePanelIdle } from "@/lib/client/panel-work";
 import { requestNetworkCheck } from "@/lib/client/network-monitor";
 import { usePanelDirection } from "@/lib/client/use-panel-direction";
+import { useOwnProfileSurface, type OwnProfileSurfaceModel } from "./useOwnProfileSurface";
+import { cancelProfileOpen } from "../profile-open-navigation";
 
 import { useMemberContextMenu } from "../../components/common/MemberActionMenu";
 
@@ -45,10 +51,10 @@ import { prefetchEmojiGif } from "@/lib/client/telegram-emoji-gifs";
 import { type ChatSummary, type ProfilePreview, type CreateChatKind, type ChatActionPanelState } from "../../types";
 import { SETTINGS_LIVE_PRESETS } from "../../constants";
 
-import { chatListPreviewMetaCache } from "../chat-previews";
 import { clearChatMemoryCaches, withOwnStory } from "../chat-cache";
 import { getEmojisInfo, getEmojisList, parseMessageContentCached } from "../message-content";
 
+import { unpackVote } from "@/lib/poll";
 import { handlePollVoteAction } from "../poll-actions";
 import { loadConnectedAccountsAction, handleSwitchAccountAction, openMessageHelperAction } from "../secret-chat-actions";
 import { observePeerPresence, observeChatAppearance } from "../chat-lifecycle";
@@ -66,63 +72,7 @@ export interface ChatPageStateDeferred {
 export interface ChatPageStateModel {
   t: (source: string, values?: import("@/lib/i18n/translate").TranslationValues | undefined) => string;
   reducedPanelMotion: boolean | null;
-  detailsPanelMotion: {
-    initial: {
-      opacity: number;
-      y: string | number;
-      x?: undefined;
-
-    } | {
-      opacity: number;
-      x: string | number;
-      y?: undefined;
-
-    };
-    onAnimationStart: (() => void) | undefined;
-    animate: {
-      opacity: number;
-      transition: {
-        duration: number;
-        ease: readonly [0.2, 0.72, 0.25, 1];
-
-      };
-      y: string | number;
-      x?: undefined;
-
-    } | {
-      opacity: number;
-      transition: {
-        duration: number;
-        ease: readonly [0.2, 0.72, 0.25, 1];
-
-      };
-      x: string | number;
-      y?: undefined;
-
-    };
-    exit: {
-      opacity: number;
-      transition: {
-        duration: number;
-        ease: readonly [0.2, 0.72, 0.25, 1];
-
-      };
-      y: string | number;
-      x?: undefined;
-
-    } | {
-      opacity: number;
-      transition: {
-        duration: number;
-        ease: readonly [0.2, 0.72, 0.25, 1];
-
-      };
-      x: string | number;
-      y?: undefined;
-
-    };
-
-  };
+  detailsPanelMotion: PanelOverlayMotion;
   isMobile: boolean;
   router: import("@/node_modules/next/dist/shared/lib/app-router-context.shared-runtime").AppRouterInstance;
   pathname: string;
@@ -131,7 +81,7 @@ export interface ChatPageStateModel {
   requestedChatType: "direct" | "group" | "channel" | "saved" | "eclipse" | null;
   requestedCreateKind: import("@/app/app/(chats)/types").CreateChatKind | null;
   requestedSettingsParam: string | null;
-  selection: ReturnType<typeof useChatSelectionState>;
+  selection: ReturnType<typeof useChatSelectionState> & ReturnType<typeof useMessageDrafts>;
   storyDraft: ReturnType<typeof useStoryDraftState>;
   attachmentDraft: ReturnType<typeof useAttachmentDraftState>;
   conversation: ReturnType<typeof useConversationState>;
@@ -239,6 +189,13 @@ export interface ChatPageStateModel {
   directorySearch: ReturnType<typeof useChatDirectorySearchState>;
   deferredChatSearchQuery: string;
   chatSearchInputRef: React.RefObject<HTMLInputElement | null>;
+  editingOwnProfile: boolean;
+  openOwnProfileEditor: () => void;
+  ownProfileSurface: OwnProfileSurfaceModel;
+  openSettingsMoons: (trigger?: HTMLElement) => void;
+  moonsFromProfile: boolean;
+  finishProfileMoonsExit: () => void;
+  walletOwnerId?: string;
   settingsPanelOpen: boolean;
   setSettingsPanelOpen: React.Dispatch<React.SetStateAction<boolean>>;
   settingsPanelCovered: boolean;
@@ -262,6 +219,7 @@ export interface ChatPageStateModel {
   }[];
   notificationAndContacts: ReturnType<typeof useNotificationAndContactsState>;
   activeCustomTheme: import("@/lib/client/custom-chat-theme").CustomChatTheme | null | undefined;
+  dataSaver: ReturnType<typeof useDataSaver>;
   transparentVisual: boolean;
   liveBackgroundLayerSettings: import("@/lib/client/live-background").LiveBackgroundSettings;
   liveBgPresetColors: string | undefined;
@@ -321,7 +279,6 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
   const selectionStateModel = useChatSelectionState(requestedChatLink);
   const {
     selectedLink, setSelectedLink, selectedLinkRef, selectedSearchTargetRef, selectedLinkChangedAtRef,
-    messageText, setMessageText
   } = selectionStateModel;
 
   const storyDraftStateModel = useStoryDraftState();
@@ -334,7 +291,7 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     storyLikePendingId, setStoryLikePendingId, storyUploading, setStoryUploading, storyCameraOpen,
     setStoryCameraOpen, storyDraft, setStoryDraft, storyDraftKeyboardInset, setStoryDraftKeyboardInset,
     storyReplyTarget, setStoryReplyTarget, animateSelfStoryRing, setAnimateSelfStoryRing, preloadedStoryUrlsRef,
-    viewedStoryIdsRef, storyFeedLoadPromiseRef, storyFeedLoadIsForceRef, skipNextInitialChatReloadRef, skipNextInitialStoriesReloadRef
+    viewedStoryIdsRef, storyFeedLoadPromiseRef, storyFeedLoadIsForceRef, skipNextInitialStoriesReloadRef
   } = storyDraftStateModel;
 
   const attachmentDraftStateModel = useAttachmentDraftState();
@@ -354,28 +311,15 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
   const {
     composerPickerTab, setComposerPickerTab, stickerPickerPackId, setStickerPickerPackId, attachmentMenuOpen,
     setAttachmentMenuOpen, chats, setChats, chatsRef, activeConversation,
-    setActiveConversation, mediaReadyVersion, setMediaReadyVersion, startingBot, setStartingBot,
+    setActiveConversation, mediaReadyVersion, startingBot, setStartingBot,
     botStartRequestRef, activeConversationRef, messages, setMessages
   } = conversationStateModel;
 
   useEffect(() => {
-    let refreshFrame: number | undefined;
-    const refresh = () => {
-      if (refreshFrame !== undefined) return;
-      refreshFrame = requestAnimationFrame(() => {
-        refreshFrame = undefined;
-        chatListPreviewMetaCache.clear();
-        setMediaReadyVersion(version => version + 1);
-        setMessages(previous => [...previous]);
-      });
-    };
     const purge = () => { clearChatMemoryCaches(); setMessages([]); };
     window.addEventListener("eclipse:caches-cleared", purge);
-    window.addEventListener("eclipse:media-ready", refresh);
     return () => {
-      if (refreshFrame !== undefined) cancelAnimationFrame(refreshFrame);
       window.removeEventListener("eclipse:caches-cleared", purge);
-      window.removeEventListener("eclipse:media-ready", refresh);
     };
   }, []);
 
@@ -443,7 +387,10 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     const poll = parseMessageContentCached(message.text);
     const current = pollResults[messageId];
     if (poll.kind !== "poll" || (poll.expiresAt && Date.parse(poll.expiresAt) <= Date.now())) return;
-    if (optionIdx === null ? poll.quizMode || current?.userVotedOptionIdx == null : current?.userVotedOptionIdx != null || optionIdx < 0 || optionIdx >= poll.options.length) return;
+    if (!poll.allowChange && current?.userVotedOptionIdx != null) return;
+    if (optionIdx === null && current?.userVotedOptionIdx == null) return;
+    const choices = unpackVote(optionIdx);
+    if ((!poll.multiple && choices.length > 1) || choices.some(index => index >= poll.options.length)) return;
     pollMutationVersionsRef.current.set(messageId, (pollMutationVersionsRef.current.get(messageId) ?? 0) + 1);
     await handlePollVoteAction({ setPollResults, current, mutationQueue: pollVoteQueueRef.current }, messageId, optionIdx);
   }, [messages, pollResults]);
@@ -476,7 +423,7 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
   const pollDraftStateModel = usePollDraftState();
   const {
     pollDialogOpen, setPollDialogOpen, pollQuestion, setPollQuestion, pollOptions,
-    setPollOptions, pollQuizMode, setPollQuizMode, pollCorrectOptionIndex, setPollCorrectOptionIndex,
+    setPollOptions, pollQuizMode, setPollQuizMode, pollCorrectIndices, setPollCorrectIndices,
     pollExpiresInHours, setPollExpiresInHours
   } = pollDraftStateModel;
 
@@ -596,7 +543,7 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
 
   } | null>(null);
 
-  useEffect(() => { detailsTargetRef.current = null; }, [selfId]);
+  useLayoutEffect(() => { detailsTargetRef.current = null; cancelProfileOpen(detailsTargetRef); }, [selfId]);
 
   const profileNavigationStateModel = useProfileNavigationState();
   const {
@@ -698,6 +645,10 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     setMemberSearchQuery("");
   }, [channelSubView, groupSubView, groupModalOpen, channelModalOpen, addMembersModalOpen]);
 
+  useLayoutEffect(() => {
+    if (!desktopDetailsPanelOpen && !profileModalOpen && !groupModalOpen && !channelModalOpen) cancelProfileOpen(detailsTargetRef);
+  }, [desktopDetailsPanelOpen, profileModalOpen, groupModalOpen, channelModalOpen]);
+
   const userDetailsStateModel = useUserDetailsState();
   const {
     profileLoading, setProfileLoading, profileActiveTab, setProfileActiveTab, profilePlayingAudioUrl,
@@ -782,18 +733,21 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
       if (document.visibilityState === "visible") void loadConnectedAccounts();
     };
     refresh();
-    const timer = window.setInterval(refresh, 10_000);
+    const timer = window.setInterval(() => { if (currentRealtime()?.state !== "connected") refresh(); }, 10_000);
+    window.addEventListener("eclipse:accounts-changed", refresh);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener("eclipse:accounts-changed", refresh);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [chatListMenuOpen, hasOtherAccounts, loadConnectedAccounts]);
 
+  const accountSwitchPending = useRef(false);
   const handleSwitchAccount = async (targetUserId: string) => {
-    return handleSwitchAccountAction({ switchingAccountId, setSwitchingAccountId, connectedAccounts, contactsForAddCacheRef: deferred.elements.conversationElement.contactsForAddCacheRef, groupModalCacheRef: deferred.elements.conversationElement.groupModalCacheRef, channelModalCacheRef: deferred.elements.conversationElement.channelModalCacheRef, sharedKeyServerCacheRef: deferred.history.sharedKeyServerCacheRef, setChatSearchOpen, setChatSearchQuery, setChatSearchUsers, setChatSearchGroups, setChatSearchChannels, setChatSearchSaved, setChatSearchEclipse, setContactsForAdd, t }, targetUserId);
+    return handleSwitchAccountAction({ accountSwitchPending, switchingAccountId, setSwitchingAccountId, connectedAccounts, t }, targetUserId);
   };
 
   const handleAddAccountClick = () => {
@@ -839,8 +793,45 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
   const chatSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
+  const [moonsFromProfile, setMoonsFromProfile] = useState(false);
+  const moonsReturn = useRef<{ owner: string; trigger?: HTMLElement } | null>(null);
+  const walletOwnerId = !switchingAccountId && selfId && selfProfile?.id === selfId ? selfId : undefined;
+  const openSettingsMoons = useCallback((trigger?: HTMLElement) => {
+    if (!walletOwnerId) return;
+    moonsReturn.current = { owner: walletOwnerId, trigger };
+    setEditingOwnProfile(false);
+    setMoonsFromProfile(true);
+    setSettingsPanelOpen(true);
+  }, [walletOwnerId]);
+  const finishProfileMoonsExit = useCallback(() => {
+    if (settingsPanelOpen || !moonsReturn.current) return;
+    const opener = moonsReturn.current;
+    moonsReturn.current = null;
+    setMoonsFromProfile(false);
+    if (opener.owner === walletOwnerId && opener.trigger?.isConnected) opener.trigger.focus({ preventScroll: true });
+  }, [settingsPanelOpen, walletOwnerId]);
+  useLayoutEffect(() => {
+    if (!moonsFromProfile || !moonsReturn.current || moonsReturn.current.owner === walletOwnerId) return;
+    moonsReturn.current = null;
+    setMoonsFromProfile(false);
+    setSettingsPanelOpen(false);
+  }, [moonsFromProfile, walletOwnerId]);
+  const [editingOwnProfile, setEditingOwnProfile] = useState(false);
+  const openOwnProfileEditor = useCallback(() => {
+    setEditingOwnProfile(true);
+    setSettingsPanelOpen(true);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!editingOwnProfile || settingsPanelOpen) return;
+    setEditingOwnProfile(false);
+    if (selfProfile) setProfileData(current => current?.id === selfProfile.id
+      ? { ...current, ...selfProfile, description: selfProfile.description ?? null }
+      : current);
+  }, [editingOwnProfile, settingsPanelOpen, selfProfile]);
 
   const [settingsPanelCovered, setSettingsPanelCovered] = useState(false);
+  const ownProfileSurface = useOwnProfileSurface(walletOwnerId, selfProfile, selectedLink, settingsPanelOpen || settingsPanelCovered || Boolean(avatarViewerData));
 
   useEffect(() => { if (!settingsPanelOpen) setSettingsPanelCovered(false); }, [settingsPanelOpen]);
 
@@ -884,12 +875,25 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
   } = secretChatDraftStateModel;
 
   useEffect(() => {
+    let musicVisible = Boolean((window as Window & { __eclipseMusicActive?: boolean }).__eclipseMusicActive);
+    let voiceVisible = getVoicePlaybackState().visible;
+    const sync = () => setGlobalMusicVisible(musicVisible || voiceVisible);
     const onMusicState = (e: Event) => {
       const custom = e as CustomEvent<{ visible?: boolean }>;
-      setGlobalMusicVisible(Boolean(custom.detail?.visible));
+      musicVisible = Boolean(custom.detail?.visible);
+      sync();
     };
+    const onVoiceState = (e: Event) => {
+      voiceVisible = Boolean((e as CustomEvent<{ visible?: boolean }>).detail?.visible);
+      sync();
+    };
+    sync();
     window.addEventListener("eclipse:music-state", onMusicState as EventListener);
-    return () => window.removeEventListener("eclipse:music-state", onMusicState as EventListener);
+    window.addEventListener("eclipse:voice-state", onVoiceState);
+    return () => {
+      window.removeEventListener("eclipse:music-state", onMusicState as EventListener);
+      window.removeEventListener("eclipse:voice-state", onVoiceState);
+    };
   }, []);
 
   const handleSecretChatPresetSelect = (preset: '1h' | '1d' | '1w' | '1m' | 'custom') => {
@@ -953,9 +957,11 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     setMessageThemeEnabled, customTheme, setCustomTheme, customThemeEnabled, setCustomThemeEnabled
   } = notificationAndContactsStateModel;
 
+  const dataSaver = useDataSaver(selfId);
   const activeCustomTheme = customThemeEnabled ? customTheme : null;
 
   const [transparentVisual, setTransparentVisual] = useState(true);
+  const [glassMessages, setGlassMessages] = useState(false);
 
   const liveBackgroundLayerSettings = useMemo<LiveBackgroundSettings>(
     () => ({
@@ -964,10 +970,11 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
       motionSpeed: liveBackgroundMotionSpeed,
       messageThemeEnabled,
       transparentVisual,
+      glassMessages,
       customTheme,
       customThemeEnabled,
     }),
-    [liveBackgroundMotionSpeed, liveBackgroundOpacity, liveBackgroundPreset, messageThemeEnabled, transparentVisual, customTheme, customThemeEnabled],
+    [liveBackgroundMotionSpeed, liveBackgroundOpacity, liveBackgroundPreset, messageThemeEnabled, transparentVisual, glassMessages, customTheme, customThemeEnabled],
   );
 
   const activePresetObj = useMemo(() => SETTINGS_LIVE_PRESETS.find((p) => p.id === liveBackgroundPreset), [liveBackgroundPreset]);
@@ -1045,9 +1052,10 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     recordingResetByLinkRef, sendingResetByLinkRef, recordingHeartbeatRef, sendingHeartbeatRef, lastTypingSentAtRef,
     lastTypingValueRef, voiceHoldActiveRef, preventPickerCloseOnFocusRef
   } = composerInteractionStateModel;
+  const composerDrafts = useMessageDrafts(selfId, selectedLink, chats, activeConversation, !!editTarget);
 
   useEffect(() => {
-    return observeChatAppearance({ setLiveBackgroundPreset, setLiveBackgroundOpacity, setLiveBackgroundMotionSpeed, setMessageThemeEnabled, setTransparentVisual, setCustomTheme, setCustomThemeEnabled });
+    return observeChatAppearance({ setLiveBackgroundPreset, setLiveBackgroundOpacity, setLiveBackgroundMotionSpeed, setMessageThemeEnabled, setTransparentVisual, setGlassMessages, setCustomTheme, setCustomThemeEnabled });
   }, []);
 
   useEffect(() => {
@@ -1073,7 +1081,8 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     requestedChatType,
     requestedCreateKind,
     requestedSettingsParam,
-    selection: selectionStateModel,
+    dataSaver,
+    selection: { ...selectionStateModel, ...composerDrafts },
     storyDraft: storyDraftStateModel,
     attachmentDraft: attachmentDraftStateModel,
     conversation: conversationStateModel,
@@ -1107,7 +1116,9 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     memberContextMenu,
     memberRole: memberRoleStateModel,
     mediaAndChannel: mediaAndChannelStateModel,
-    userDetails: userDetailsStateModel,
+    userDetails: profileActiveTab === "gifts" && (profileIsBot || profileIsSaved)
+      ? { ...userDetailsStateModel, profileActiveTab: "media" }
+      : userDetailsStateModel,
     handleProfileScroll,
     profileError,
     setProfileError,
@@ -1133,6 +1144,13 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     directorySearch: directorySearchStateModel,
     deferredChatSearchQuery,
     chatSearchInputRef,
+    editingOwnProfile,
+    openOwnProfileEditor,
+    ownProfileSurface,
+    openSettingsMoons,
+    moonsFromProfile,
+    finishProfileMoonsExit,
+    walletOwnerId,
     settingsPanelOpen,
     setSettingsPanelOpen,
     settingsPanelCovered,

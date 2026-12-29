@@ -6,6 +6,7 @@ import { readCallMessage } from "@/lib/call-history";
 import { type DecryptedMessage, type ParsedMessageContent, type MessageReadViewer, type StoryReplyTarget } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { CSSProperties, memo } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, Eye, Undo2 } from "lucide-react";
 import { BsPinAngleFill } from "react-icons/bs";
 import { useMessagePins } from "../hooks/useMessagePins";
@@ -72,7 +73,7 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
   const helperIsCall = Boolean(readCallMessage(helperMessage?.systemPayload));
   const helperIsPoll = helperParsed?.kind === "poll";
   const canRetractVote = helperCanRetractVote && helperParsed?.kind === "poll" && !helperParsed.quizMode;
-  return (
+  const overlay = (
     <AnimatePresence>
       {messageHelperId && helperMessage && helperParsed ? (
         <>
@@ -86,8 +87,8 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
             transition={{ duration: 0.15, ease: "easeOut" }}
             onClick={() => setMessageHelperId(null)}
             className={cn(
-              "fixed inset-0 z-40 cursor-default",
-              isCoarsePointer ? "bg-black/50 backdrop-blur-[14px]" : "bg-transparent"
+              "fixed inset-0 z-[120] cursor-default",
+              isCoarsePointer ? "bg-black/65" : "bg-transparent"
             )}
             aria-label={t("Закрыть хелпер сообщения")}
           />
@@ -99,39 +100,57 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
               const estimatedHeight = 240;
               const viewportW = typeof window !== "undefined" ? window.innerWidth : 1200;
               const viewportH = typeof window !== "undefined" ? window.innerHeight : 800;
+              const sceneEl = typeof document !== "undefined"
+                ? (document.querySelector<HTMLElement>("[data-chat-message-viewport]") ?? document.querySelector<HTMLElement>("[data-chat-scene]"))
+                : null;
+              const sceneRect = sceneEl?.getBoundingClientRect();
+              const boundsLeft = Math.max(8, sceneRect ? sceneRect.left + 8 : 8);
+              const boundsRight = Math.min(viewportW - 8, sceneRect ? sceneRect.right - 8 : viewportW - 8);
+              const maxLeft = Math.max(boundsLeft, boundsRight - menuWidth);
 
-              let left = 0;
-              let top = 0;
+              let left = boundsLeft;
+              let top = viewportH / 2 - 120;
 
-              const anchor = messageHelperAnchor || (typeof document !== "undefined" && helperMessage ? (() => {
-                const el = document.querySelector(`[data-message-id="${helperMessage.id}"] [data-message-helper-anchor="true"]`) as HTMLElement;
+              const liveAnchor = typeof document !== "undefined" && helperMessage ? (() => {
+                const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                  ? CSS.escape(helperMessage.id)
+                  : helperMessage.id.replace(/["\\]/g, "\\$&");
+                const el = document.querySelector(`[data-message-id="${escaped}"] [data-message-helper-anchor="true"]`) as HTMLElement | null;
                 if (el) {
                   const r = el.getBoundingClientRect();
-                  return {
-                    top: r.top,
-                    bottom: r.bottom,
-                    left: r.left,
-                    right: r.right,
-                    width: r.width,
-                    height: r.height,
-                    isMine: helperIsMine,
-                  };
+                  if (r.width > 0 || r.height > 0) {
+                    return {
+                      top: r.top,
+                      bottom: r.bottom,
+                      left: r.left,
+                      right: r.right,
+                      width: r.width,
+                      height: r.height,
+                      isMine: helperIsMine,
+                    };
+                  }
                 }
                 return null;
-              })() : null);
+              })() : null;
+              const anchor = liveAnchor ?? messageHelperAnchor;
 
               if (anchor) {
                 if (helperIsMine) {
                   left = anchor.left - menuWidth - 8;
-                  if (left < 16) {
-                    left = Math.max(16, anchor.right - menuWidth);
+                  if (left < boundsLeft) {
+                    left = anchor.right + 8 <= boundsRight - menuWidth
+                      ? anchor.right + 8
+                      : Math.max(boundsLeft, Math.min(maxLeft, anchor.right - menuWidth));
                   }
                 } else {
                   left = anchor.right + 8;
-                  if (left + menuWidth > viewportW - 16) {
-                    left = Math.max(16, anchor.left);
+                  if (left > maxLeft) {
+                    left = anchor.left - menuWidth - 8 >= boundsLeft
+                      ? anchor.left - menuWidth - 8
+                      : Math.max(boundsLeft, Math.min(maxLeft, anchor.left));
                   }
                 }
+                left = Math.max(boundsLeft, Math.min(maxLeft, left));
 
                 top = anchor.top;
                 if (top + estimatedHeight > viewportH - 75) {
@@ -139,7 +158,7 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
                 }
                 if (top < 65) top = 65;
               } else {
-                left = helperIsMine ? viewportW - menuWidth - 80 : 80;
+                left = Math.round((boundsLeft + maxLeft) / 2);
                 top = viewportH / 2 - 120;
               }
 
@@ -159,7 +178,7 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
                     left: `${Math.round(left)}px`,
                     top: `${Math.round(top)}px`,
                     width: `${menuWidth}px`,
-                    zIndex: 50,
+                    zIndex: 121,
                   }}
                   className="flex flex-col gap-1.5 pointer-events-auto select-none"
                   onClick={(e) => e.stopPropagation()}
@@ -175,9 +194,9 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
                           animate={{ opacity: 1, scale: 1, y: 0 }}
                           exit={{ opacity: 0, scale: 0.92, y: openDownwards ? -6 : 6 }}
                           transition={{ type: "spring", stiffness: 450, damping: 28 }}
-                          className={cn(
+                          data-liquid-glass className={cn(
                             openDownwards ? "top-[calc(100%+8px)]" : "bottom-[calc(100%+8px)]",
-                            "absolute z-50 max-w-[calc(100vw-24px)] max-h-[220px] overflow-y-auto no-scrollbar rounded-[22px] border border-white/10 p-2 shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-2xl",
+                            "absolute z-50 max-w-[calc(100vw-24px)] max-h-[220px] overflow-y-auto no-scrollbar rounded-[22px] border border-white/10 p-2 shadow-[0_20px_50px_rgba(0,0,0,0.6)]",
                             openDownwards
                               ? ((helperIsMine || (left + 272 > viewportW - 20)) ? "right-0 origin-top-right" : "left-0 origin-top-left")
                               : ((helperIsMine || (left + 272 > viewportW - 20)) ? "right-0 origin-bottom-right" : "left-0 origin-bottom-left")
@@ -211,7 +230,7 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
                     <motion.div
                       layout="size" data-reaction-picker="quick"
                       transition={{ layout: { duration: reducedPanelMotion ? 0 : 0.18 } }}
-                      className="inline-flex flex-none items-center gap-1 rounded-[18px] border border-white/8 bg-[#18181a]/95 px-1.5 py-1 shadow-[0_12px_32px_rgba(0,0,0,0.5)] backdrop-blur-xl [&>button]:shrink-0"
+                      data-liquid-glass className="inline-flex flex-none items-center gap-1 rounded-[18px] border border-white/8 bg-[#18181a]/95 px-1.5 py-1 shadow-[0_12px_32px_rgba(0,0,0,0.5)] [&>button]:shrink-0"
                       style={{ ...composerInputThemeStyle, width: reactionHelperWidth }}
                     >
                       {helperReactionEmojis.map((emoji) => (
@@ -268,7 +287,7 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.95, y: -4 }}
                         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                        className="flex min-h-0 w-full flex-col gap-0.5 overflow-y-auto no-scrollbar rounded-[18px] border border-white/8 bg-[#18181a]/95 p-1 text-zinc-100 shadow-[0_18px_42px_rgba(0,0,0,0.55)] backdrop-blur-xl [&>button]:shrink-0"
+                        data-liquid-glass className="flex min-h-0 w-full flex-col gap-0.5 overflow-y-auto no-scrollbar rounded-[18px] border border-white/8 bg-[#18181a]/95 p-1 text-zinc-100 shadow-[0_18px_42px_rgba(0,0,0,0.55)] [&>button]:shrink-0"
                         style={composerInputThemeStyle}
                       >
                         <MessageHelperPages showingReaders={messageHelperReadListOpen} readers={(
@@ -426,7 +445,7 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
               transition={{ type: "spring", stiffness: 420, damping: 28 }}
-              className="absolute inset-0 z-50 flex items-start overflow-y-auto overflow-x-hidden px-2.5 py-6 md:px-6 lg:px-7"
+              className="fixed inset-0 z-[121] flex items-start overflow-y-auto overflow-x-hidden px-2.5 py-6 md:px-6 lg:px-7"
             >
               <div className={`mx-auto my-auto flex w-full max-w-[920px] ${helperIsMine ? "justify-end" : "justify-start"}`}>
                 <div className={`flex max-w-[min(100%,440px)] flex-col ${helperIsMine ? "items-end" : "items-start"}`}>
@@ -442,8 +461,8 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
                           animate={{ opacity: 1, scale: 1, y: 0 }}
                           exit={{ opacity: 0, scale: 0.92, y: 6 }}
                           transition={{ type: "spring", stiffness: 450, damping: 28 }}
-                          className={cn(
-                            "absolute bottom-[calc(100%+8px)] z-50 max-w-[calc(100vw-24px)] max-h-[220px] overflow-y-auto no-scrollbar rounded-[22px] border border-white/10 p-2 shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-2xl",
+                          data-liquid-glass className={cn(
+                            "absolute bottom-[calc(100%+8px)] z-50 max-w-[calc(100vw-24px)] max-h-[220px] overflow-y-auto no-scrollbar rounded-[22px] border border-white/10 p-2 shadow-[0_20px_50px_rgba(0,0,0,0.6)]",
                             helperIsMine ? "right-0 origin-bottom-right" : "left-0 origin-bottom-left"
                           )}
                           style={{ ...composerInputThemeStyle, width: reactionGridWidth }}
@@ -479,7 +498,7 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
                       exit={{ opacity: 0, x: -16, clipPath: "inset(0% 100% 0% 0% round 18px)" }}
                       transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1], delay: 0.08 }}
                       data-message-helper="true"
-                      className="mb-1.5 inline-flex flex-none items-center gap-1 rounded-[18px] border border-white/8 bg-[#18181a]/95 px-1.5 py-1 shadow-[0_14px_40px_rgba(0,0,0,0.4)] backdrop-blur-xl [&>button]:shrink-0"
+                      data-liquid-glass className="mb-1.5 inline-flex flex-none items-center gap-1 rounded-[18px] border border-white/8 bg-[#18181a]/95 px-1.5 py-1 shadow-[0_14px_40px_rgba(0,0,0,0.4)] [&>button]:shrink-0"
                       style={{ ...composerInputThemeStyle, width: reactionHelperWidth }}
                     >
                       {helperReactionEmojis.map((emoji) => (
@@ -698,4 +717,6 @@ export const RecordingPanels = memo(function RecordingPanels({ messageHelperId, 
       ) : null}
     </AnimatePresence>
   );
+  if (typeof document === "undefined") return null;
+  return createPortal(overlay, document.body);
 });

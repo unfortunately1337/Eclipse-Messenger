@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="https://eclpse.ru"><img src="docs/assets/eclipse-cover.svg" alt="Eclipse — A new generation of messaging" width="100%" /></a>
+  <a href="https://eclip.su"><img src="docs/assets/eclipse-cover.svg" alt="Eclipse — A new generation of messaging" width="100%" /></a>
 </p>
 
 <p align="center">Conversations, communities and the details that make a messenger feel like yours.</p>
 
 <p align="center">
-  <a href="https://eclpse.ru"><strong>Open Eclipse ↗</strong></a>
+  <a href="https://eclip.su"><strong>Open Eclipse ↗</strong></a>
   &nbsp; · &nbsp; <a href="#run-locally">Self-host</a>
   &nbsp; · &nbsp; <a href="CONTRIBUTING.md">Contribute</a>
   &nbsp; · &nbsp; <a href="docs/README.ru.md">Русский</a>
@@ -147,7 +147,7 @@ the corresponding source to its users. Read the [full license](LICENSE).
 Dependencies and third-party resources retain their own licenses. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-<p align="center"><a href="https://eclpse.ru"><strong>eclpse.ru</strong></a></p>
+<p align="center"><a href="https://eclip.su"><strong>eclip.su</strong></a></p>
 
 ### Sticker and emoji imports
 

@@ -10,10 +10,10 @@ const SMTP_SECURE =
   process.env.SMTP_SECURE?.toLowerCase() === "true" || SMTP_PORT === 465;
 const SMTP_USER = process.env.SMTP_USER?.trim();
 const SMTP_PASSWORD = process.env.SMTP_PASSWORD?.trim();
-const SMTP_VERIFY = process.env.SMTP_VERIFY?.toLowerCase() !== "false";
 const SMTP_DEBUG = process.env.SMTP_DEBUG?.toLowerCase() === "true";
 const SMTP_USE_SES =
   process.env.SMTP_USE_SES?.toLowerCase() === "true" || SMTP_PORT === 443;
+const EMAIL_SEND_TIMEOUT_MS = 8_000;
 
 function getSenderAddress(): string {
   const rawFrom = (process.env.SMTP_FROM?.trim() || SMTP_USER || "").trim();
@@ -25,44 +25,36 @@ function getSenderAddress(): string {
   return `Eclipse <${email}>`;
 }
 
-function buildSimpleEmailHtml(code: string, description: string, locale: Locale = "en") {
+function buildAccountEmailText(message: string, locale: Locale, closingNote?: string) {
   const t = (source: string) => translate(source, undefined, locale);
-  return `<!doctype html>
-<html lang="${locale}">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  </head>
-  <body style="margin: 0; padding: 20px 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.6;">
-    <p style="margin: 0 0 16px; font-size: 16px;">${t("Ваш код")} - <strong style="font-size: 18px; letter-spacing: 1px;">${code}</strong></p>
-    <p style="margin: 0 0 16px;">${t(description)}</p>
-    <p style="margin: 0 0 24px; opacity: 0.75; font-size: 14px;">${t("Если вы не запрашивали этот код, просто проигнорируйте данное письмо.")}</p>
-    <p style="margin: 0;">
-      ${t("С уважением,")}<br />
-      Eclipse
-    </p>
-  </body>
-</html>`;
+  const signature = `${t("С уважением,")}\n${t("Команда Eclipse")}`;
+  return closingNote ? `${message}\n\n${t(closingNote)}\n\n${signature}` : `${message}\n\n${signature}`;
 }
 
-export function buildLoginCodeEmailHtml(code: string, locale: Locale = "en") {
-  return buildSimpleEmailHtml(
+function buildCodeEmailText(code: string, description: string, locale: Locale) {
+  const label = translate("Ваш код", undefined, locale);
+  const message = `${label}: ${code}. ${translate(description, undefined, locale)}`;
+  return buildAccountEmailText(message, locale, "Если вы не запрашивали этот код, просто проигнорируйте данное письмо.");
+}
+
+export function buildLoginCodeEmailText(code: string, locale: Locale = "en") {
+  return buildCodeEmailText(
     code,
     "Этот код нужен для того, чтобы подтвердить, что вы являетесь владельцем этого адреса электронной почты в Eclipse. Не сообщайте его никому.",
     locale,
   );
 }
 
-export function buildPasswordResetCodeEmailHtml(code: string, locale: Locale = "en") {
-  return buildSimpleEmailHtml(
+export function buildPasswordResetCodeEmailText(code: string, locale: Locale = "en") {
+  return buildCodeEmailText(
     code,
     "Этот код нужен для сброса пароля от вашего аккаунта в Eclipse. Не сообщайте его никому.",
     locale,
   );
 }
 
-export function buildCodeEmailHtml(title: string, description: string, code: string, locale: Locale = "en") {
-  return buildSimpleEmailHtml(code, description, locale);
+export function buildEmailChangeCodeText(code: string, locale: Locale) {
+  return buildCodeEmailText(code, "Этот код подтверждает смену электронной почты в Eclipse. Не сообщайте его никому.", locale);
 }
 
 let cachedTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
@@ -98,9 +90,9 @@ function getTransporter() {
     },
     logger: SMTP_DEBUG,
     debug: SMTP_DEBUG,
-    connectionTimeout: 8_000,
-    greetingTimeout: 8_000,
-    socketTimeout: 12_000,
+    connectionTimeout: EMAIL_SEND_TIMEOUT_MS,
+    greetingTimeout: EMAIL_SEND_TIMEOUT_MS,
+    socketTimeout: EMAIL_SEND_TIMEOUT_MS,
   });
 
   return cachedTransporter;
@@ -131,15 +123,18 @@ function getSesClient() {
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new HttpError(504, message)), ms),
-    ),
-  ]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => { timer = setTimeout(() => reject(new HttpError(504, message)), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-async function sendEmail(params: { to: string; subject: string; text: string; html: string }) {
+async function sendEmail(params: { to: string; subject: string; text: string }) {
   const sender = getSenderAddress();
   if (SMTP_USE_SES) {
     const sesClient = getSesClient();
@@ -156,10 +151,6 @@ async function sendEmail(params: { to: string; subject: string; text: string; ht
             Charset: "UTF-8",
           },
           Body: {
-            Html: {
-              Data: params.html,
-              Charset: "UTF-8",
-            },
             Text: {
               Data: params.text,
               Charset: "UTF-8",
@@ -170,7 +161,7 @@ async function sendEmail(params: { to: string; subject: string; text: string; ht
     });
 
     try {
-      await sesClient.send(command);
+      await sesClient.send(command, { abortSignal: AbortSignal.timeout(EMAIL_SEND_TIMEOUT_MS) });
     } catch (sesError: unknown) {
       const err = sesError as Record<string, unknown>;
       console.error("[SES ERROR] Yandex Postbox send failed:", {
@@ -186,94 +177,48 @@ async function sendEmail(params: { to: string; subject: string; text: string; ht
   } else {
     const transporter = getTransporter();
 
-    try {
-      await withTimeout(
-        transporter.sendMail({
-          from: sender,
-          to: params.to,
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-        }),
-        10_000,
-        "SMTP send timeout",
-      );
-    } catch (error) {
-      // If cached pooled connection went stale, reset cache and retry once
-      console.warn("SMTP send failed, retrying with fresh connection:", error);
-      cachedTransporter = null;
-      const retryTransporter = getTransporter();
-      await withTimeout(
-        retryTransporter.sendMail({
-          from: sender,
-          to: params.to,
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-        }),
-        10_000,
-        "SMTP send timeout",
-      );
-    }
+    // Once a send has started, a disconnect or timeout can leave its delivery status unknown.
+    await withTimeout(
+      transporter.sendMail({
+        from: sender,
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+      }),
+      EMAIL_SEND_TIMEOUT_MS,
+      "SMTP send timeout",
+    );
   }
 }
 
-export async function sendLoginCodeEmail(to: string, code: string, locale: Locale = "en") {
+async function sendCodeEmail(to: string, subject: string, text: string) {
   try {
-    console.log("[DEBUG EMAIL] sendLoginCodeEmail triggered");
-    console.log("[DEBUG EMAIL] process.cwd():", process.cwd());
-    console.log("[DEBUG EMAIL] SMTP_USER:", process.env.SMTP_USER ? `DEFINED (${process.env.SMTP_USER.slice(0, 4)}...)` : "UNDEFINED");
-    console.log("[DEBUG EMAIL] SMTP_PASSWORD:", process.env.SMTP_PASSWORD ? "DEFINED" : "UNDEFINED");
-    console.log("[DEBUG EMAIL] SMTP_USE_SES:", process.env.SMTP_USE_SES);
-    console.log("[DEBUG EMAIL] SMTP_PORT:", process.env.SMTP_PORT);
-
-    const description =
-      "Этот код нужен для того, чтобы подтвердить, что вы являетесь владельцем этого адреса электронной почты в Eclipse. Не сообщайте его никому.";
-
-    await sendEmail({
-      to,
-      subject: translate("Код подтверждения - {0}", { 0: code }, locale),
-      text: `${translate("Ваш код", undefined, locale)} - ${code}\n\n${translate(description, undefined, locale)}\n\n${translate("Если вы не запрашивали этот код, просто проигнорируйте данное письмо.", undefined, locale)}\n\n${translate("С уважением,", undefined, locale)}\nEclipse`,
-      html: buildLoginCodeEmailHtml(code, locale),
-    });
-  } catch (error) {
-    const err = error as Record<string, unknown>;
-    console.error("[EMAIL] sendLoginCodeEmail failed:", {
-      name: err?.name,
-      message: err?.message,
-      code: err?.Code || err?.code,
-      httpStatus: (err?.$metadata as Record<string, unknown>)?.httpStatusCode,
-    });
+    await sendEmail({ to, subject, text });
+  } catch {
     throw new HttpError(502, "Не удалось отправить email");
   }
 }
 
-export async function sendPasswordResetCodeEmail(to: string, code: string, locale: Locale = "en") {
+export function sendLoginCodeEmail(to: string, code: string, locale: Locale = "en") {
+  return sendCodeEmail(to, translate("Код подтверждения - {0}", { 0: code }, locale), buildLoginCodeEmailText(code, locale));
+}
+
+export function sendPasswordResetCodeEmail(to: string, code: string, locale: Locale = "en") {
+  return sendCodeEmail(to, translate("Сброс пароля - {0}", { 0: code }, locale), buildPasswordResetCodeEmailText(code, locale));
+}
+
+export function sendEmailChangeCode(to: string, code: string, locale: Locale) {
+  return sendCodeEmail(to, translate("Подтверждение новой почты", undefined, locale), buildEmailChangeCodeText(code, locale));
+}
+
+export async function sendEmailChangedNotice(to: string, locale: Locale): Promise<boolean> {
+  const subject = translate("Почта аккаунта изменена", undefined, locale);
+  const message = translate("Адрес входа в ваш аккаунт Eclipse был изменён. Если это сделали не вы, обратитесь в поддержку Eclipse.", undefined, locale);
   try {
-    console.log("[DEBUG EMAIL] sendPasswordResetCodeEmail triggered");
-    console.log("[DEBUG EMAIL] process.cwd():", process.cwd());
-    console.log("[DEBUG EMAIL] SMTP_USER:", process.env.SMTP_USER ? `DEFINED (${process.env.SMTP_USER.slice(0, 4)}...)` : "UNDEFINED");
-    console.log("[DEBUG EMAIL] SMTP_PASSWORD:", process.env.SMTP_PASSWORD ? "DEFINED" : "UNDEFINED");
-    console.log("[DEBUG EMAIL] SMTP_USE_SES:", process.env.SMTP_USE_SES);
-    console.log("[DEBUG EMAIL] SMTP_PORT:", process.env.SMTP_PORT);
-
-    const description =
-      "Этот код нужен для сброса пароля от вашего аккаунта в Eclipse. Не сообщайте его никому.";
-
-    await sendEmail({
-      to,
-      subject: translate("Сброс пароля - {0}", { 0: code }, locale),
-      text: `${translate("Ваш код", undefined, locale)} - ${code}\n\n${translate(description, undefined, locale)}\n\n${translate("Если вы не запрашивали сброс пароля, просто проигнорируйте данное письмо.", undefined, locale)}\n\n${translate("С уважением,", undefined, locale)}\nEclipse`,
-      html: buildPasswordResetCodeEmailHtml(code, locale),
-    });
-  } catch (error) {
-    const err = error as Record<string, unknown>;
-    console.error("[EMAIL] sendPasswordResetCodeEmail failed:", {
-      name: err?.name,
-      message: err?.message,
-      code: err?.Code || err?.code,
-      httpStatus: (err?.$metadata as Record<string, unknown>)?.httpStatusCode,
-    });
-    throw new HttpError(502, "Не удалось отправить email");
+    await sendEmail({ to, subject, text: buildAccountEmailText(message, locale) });
+    return true;
+  } catch {
+    console.warn("[EMAIL] Could not send email-change notice");
+    return false;
   }
 }

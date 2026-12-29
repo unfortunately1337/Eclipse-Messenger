@@ -22,7 +22,8 @@ export async function GET(req: NextRequest, { params }: Params) {
     });
 
     const publicKey = peer ? await getUserPublicKey(peer.id) : null;
-    const res = jsonOk({ publicKey: publicKey ?? null });
+    const res = jsonOk({ userId: peer?.id ?? null, publicKey: publicKey ?? null });
+    res.headers.set("Cache-Control", "private, no-store");
     ensureCsrfCookie(req, res);
     return applyCors(req, res);
   } catch (error) {
@@ -33,3 +34,4 @@ export async function GET(req: NextRequest, { params }: Params) {
 export function OPTIONS(req: NextRequest) {
   return handleOptions(req);
 }
+

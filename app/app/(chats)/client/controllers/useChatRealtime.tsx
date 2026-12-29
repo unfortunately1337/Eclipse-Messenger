@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { startDelivery } from "../offline-delivery";
+import { useCallback, useEffect, useEffectEvent, useRef } from "react";
 
-import { apiRequest } from "@/lib/client/http";
+import { realtimeApiRequest as apiRequest } from "@/lib/client/realtime/requests";
 
 import { type ConversationChatType } from "../../types";
 
@@ -37,7 +38,7 @@ export interface ChatRealtimeSources {
     conversation: Pick<ChatPageStateModel["conversation"], "messages" | "chatsRef" | "activeConversationRef" | "setChats" | "setMessages" | "setActiveConversation" | "activeConversation" | "chats">;
     account: Pick<ChatPageStateModel["account"], "selfId" | "selfProfile">;
     identity: Pick<ChatPageStateModel["identity"], "cryptoDiagnosticRef" | "privateKeyRef">;
-    selection: Pick<ChatPageStateModel["selection"], "selectedLinkRef" | "selectedLink" | "messageText">;
+    selection: Pick<ChatPageStateModel["selection"], "selectedLinkRef" | "selectedLink" | "typingText">;
     messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "setUnreadByLink" | "setReadMessageIds">;
     recorderPresentation: Pick<ChatPageStateModel["recorderPresentation"], "setTypingByLink" | "setRecordingByLink" | "setSendingByLink" | "voiceRecording" | "videoRecording">;
     composerInteraction: Pick<ChatPageStateModel["composerInteraction"], "typingResetByLinkRef" | "recordingResetByLinkRef" | "sendingResetByLinkRef" | "typingStopTimerRef" | "recordingHeartbeatRef" | "sendingHeartbeatRef" | "lastTypingValueRef" | "lastTypingSentAtRef">;
@@ -51,7 +52,7 @@ export interface ChatRealtimeSources {
   messageActions: Pick<ConversationActionsModel, "animateDeleteMessage">;
   active: Pick<ActiveConversationModel, "handleSecretChatExpired" | "activeChat">;
   elements: Pick<ChatElementStateModel, "isMessageMarkedDeleted" | "sanitizeMessages"> & {
-    conversationElement: Pick<ChatElementStateModel["conversationElement"], "pusherRef" | "realtimeSelfIdRef" | "groupModalCacheRef" | "channelModalCacheRef" | "decryptedPreviewFingerprintRef">;
+    conversationElement: Pick<ChatElementStateModel["conversationElement"], "realtimeRef" | "realtimeSelfIdRef" | "groupModalCacheRef" | "channelModalCacheRef" | "decryptedPreviewFingerprintRef">;
     conversationRequest: Pick<ChatElementStateModel["conversationRequest"], "inflightHydrationRef" | "openConversationRef">;
     mediaRecorder: Pick<ChatElementStateModel["mediaRecorder"], "sendingRealtimeKind">;
 
@@ -79,7 +80,7 @@ export function useChatRealtime(sources: ChatRealtimeSources): ChatRealtimeModel
   const { messages, chatsRef, activeConversationRef, setChats, setMessages, setActiveConversation, activeConversation, chats } = sources.page.conversation;
   const { selfId, selfProfile } = sources.page.account;
   const { cryptoDiagnosticRef, privateKeyRef } = sources.page.identity;
-  const { selectedLinkRef, selectedLink, messageText } = sources.page.selection;
+  const { selectedLinkRef, selectedLink, typingText: messageText } = sources.page.selection;
   const { setUnreadByLink, setReadMessageIds } = sources.page.messageInteraction;
   const { setTypingByLink, setRecordingByLink, setSendingByLink, voiceRecording, videoRecording } = sources.page.recorderPresentation;
   const { typingResetByLinkRef, recordingResetByLinkRef, sendingResetByLinkRef, typingStopTimerRef, recordingHeartbeatRef, sendingHeartbeatRef, lastTypingValueRef, lastTypingSentAtRef } = sources.page.composerInteraction;
@@ -91,7 +92,7 @@ export function useChatRealtime(sources: ChatRealtimeSources): ChatRealtimeModel
   const { animateDeleteMessage } = sources.messageActions;
   const { handleSecretChatExpired, activeChat } = sources.active;
   const { isMessageMarkedDeleted, sanitizeMessages } = sources.elements;
-  const { pusherRef, realtimeSelfIdRef, groupModalCacheRef, channelModalCacheRef, decryptedPreviewFingerprintRef } = sources.elements.conversationElement;
+  const { realtimeRef, realtimeSelfIdRef, groupModalCacheRef, channelModalCacheRef, decryptedPreviewFingerprintRef } = sources.elements.conversationElement;
   const { inflightHydrationRef, openConversationRef } = sources.elements.conversationRequest;
   const { sendingRealtimeKind } = sources.elements.mediaRecorder;
   const { buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, sharedKeyServerCacheRef } = sources.history;
@@ -99,6 +100,33 @@ export function useChatRealtime(sources: ChatRealtimeSources): ChatRealtimeModel
   const { setReadReceiptMarker, removeDirectChatLocally } = sources.interaction;
   const { conversationDecryptRetryRef } = sources.navigation;
   const { pushRecording, pushSending } = sources.capture;
+
+  const reloadDirectory = useEffectEvent(() => {
+    void loadChatPage(null, "replace").catch(() => {});
+  });
+  const deliveryFailure = useEffectEvent(() => setErrorText(t("Не удалось отправить сообщение")));
+  useEffect(() => {
+    if (!selfId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const changed = new Set<string>();
+    let reconnect = false;
+    const stop = startDelivery(selfId, () => currentUserIdRef.current === selfId, link => {
+      if (link) changed.add(link);
+      else reconnect = true;
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (currentUserIdRef.current !== selfId) return;
+        const selected = selectedLinkRef.current;
+        if (changed.size > (selected && changed.has(selected) ? 1 : 0)) reloadDirectory();
+        if (selected && !selected.startsWith("secret-") && (reconnect || changed.has(selected)))
+          void openConversationRef.current(selected, { force: true, revalidate: true });
+        changed.clear();
+        reconnect = false;
+      }, 180);
+    }, () => deliveryFailure());
+    return () => { clearTimeout(timer); stop(); };
+  }, [selfId, currentUserIdRef, selectedLinkRef, openConversationRef]);
 
   useEffect(() => {
     ensureSharedKeyForMembersRef.current = ensureSharedKeyForMembers;
@@ -125,7 +153,7 @@ export function useChatRealtime(sources: ChatRealtimeSources): ChatRealtimeModel
   }, [handleSecretChatExpired]);
 
   useEffect(() => {
-    return subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, chatsRef, activeConversationRef, buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, cryptoDiagnosticRef, inflightHydrationRef, privateKeyRef, decryptMessageWithRecoveryRef, ensureOwnE2EReadyRef, t, handleSecretChatExpiredRef, ensureProfilesBatchRef, selfProfile, currentUserIdRef, setChats, selectedLinkRef, setUnreadByLink, isMessageMarkedDeleted, setMessages, sanitizeMessages, sendReadReceipt, readProfileFromCacheRef, loadChatPage, currentSessionIdRef, handleSecretChatExpired, setReadMessageIds, setReadReceiptMarker, setTypingByLink, typingResetByLinkRef, setRecordingByLink, recordingResetByLinkRef, setSendingByLink, sendingResetByLinkRef, animateDeleteMessageRef, setPollResults, messagesRef, triggerReactionPulse, removeDirectChatLocally, setActiveConversation, setGroupModalData, groupModalCacheRef, setChannelModalData, channelModalCacheRef, sharedKeyServerCacheRef, conversationDecryptRetryRef, decryptedPreviewFingerprintRef, openConversationRef, rotateSharedKeyRef, ensureSharedKeyForMembersRef, setSecretChatExpiresAt, loadSecretChatsRef, setErrorText, typingStopTimerRef, recordingHeartbeatRef, sendingHeartbeatRef });
+    return subscribeChatRealtime({ selfId, realtimeRef, realtimeSelfIdRef, chatsRef, activeConversationRef, buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, cryptoDiagnosticRef, inflightHydrationRef, privateKeyRef, decryptMessageWithRecoveryRef, ensureOwnE2EReadyRef, t, handleSecretChatExpiredRef, ensureProfilesBatchRef, selfProfile, currentUserIdRef, setChats, selectedLinkRef, setUnreadByLink, isMessageMarkedDeleted, setMessages, sanitizeMessages, sendReadReceipt, readProfileFromCacheRef, loadChatPage, currentSessionIdRef, handleSecretChatExpired, setReadMessageIds, setReadReceiptMarker, setTypingByLink, typingResetByLinkRef, setRecordingByLink, recordingResetByLinkRef, setSendingByLink, sendingResetByLinkRef, animateDeleteMessageRef, setPollResults, messagesRef, triggerReactionPulse, removeDirectChatLocally, setActiveConversation, setGroupModalData, groupModalCacheRef, setChannelModalData, channelModalCacheRef, sharedKeyServerCacheRef, conversationDecryptRetryRef, decryptedPreviewFingerprintRef, openConversationRef, rotateSharedKeyRef, ensureSharedKeyForMembersRef, setSecretChatExpiresAt, loadSecretChatsRef, setErrorText, typingStopTimerRef, recordingHeartbeatRef, sendingHeartbeatRef });
   }, [selfId, t]);
 
   const pushTyping = useCallback(

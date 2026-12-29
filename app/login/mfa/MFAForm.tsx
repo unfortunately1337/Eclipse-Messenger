@@ -11,11 +11,12 @@ import { showAppToast } from "@/lib/client/app-toast";
 import {
   consumePendingPassword,
   derivePasswordMasterKeyBase64,
-  restoreE2EIdentityFromBackup,
+  getE2EScopeGeneration,
   setActiveE2EUserId,
   storePasswordMasterKey,
 } from "@/lib/client/e2e";
 import { invalidateE2EServerStateCache } from "@/lib/client/e2e-server-sync";
+import { resolveE2EIdentity } from "@/lib/client/e2e-identity";
 import {
   AuthCard,
   AuthOtp,
@@ -45,9 +46,11 @@ export default function MFAForm() {
           invalidateE2EServerStateCache();
           const me = await apiRequest<{ id: string }>("/api/auth/me", { method: "GET" });
           setActiveE2EUserId(me.id);
+          const generation = getE2EScopeGeneration();
           const master = await derivePasswordMasterKeyBase64(pending, me.id);
+          if (generation !== getE2EScopeGeneration()) throw new Error("Account changed during login key recovery");
           storePasswordMasterKey(master);
-          await restoreE2EIdentityFromBackup(master);
+          await resolveE2EIdentity({ force: true });
         }
       } catch {
         // Не блокируем вход из-за локального ключа.

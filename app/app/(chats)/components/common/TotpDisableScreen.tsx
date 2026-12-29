@@ -21,6 +21,7 @@ export function TotpDisableScreen({ password, showPassword, loading, error, onPa
     <h3 className="mt-4 text-[18px] font-semibold tracking-tight text-white">{t("Отключить 2FA")}</h3>
     <p className="mt-2 max-w-[290px] text-[13px] leading-5 text-zinc-400">{t("Для отключения защиты подтвердите ваш текущий пароль")}</p>
     <form onSubmit={onSubmit} className="mt-6 w-full max-w-[360px] space-y-4 text-left">
+      <input type="text" name="username" autoComplete="username" value="" readOnly tabIndex={-1} aria-hidden="true" className="hidden" />
       <div className="relative flex items-center rounded-[18px] border border-white/[0.08] px-4 py-3.5 transition-colors focus-within:border-[var(--ui-accent-solid,#38bdf8)]">
         <input type={showPassword ? "text" : "password"} value={password} onChange={event => onPasswordChange(event.target.value)}
           placeholder={t("Текущий пароль")} aria-label={t("Текущий пароль")} autoComplete="current-password" autoFocus disabled={loading}
@@ -31,8 +32,8 @@ export function TotpDisableScreen({ password, showPassword, loading, error, onPa
         </button>
       </div>
       {error && <p role="alert" className="px-1 text-[13px] text-red-400">{t(error)}</p>}
-      <button type="submit" disabled={loading || !password} className="flex h-11 w-full cursor-pointer items-center justify-center rounded-full bg-white text-[14px] font-semibold text-zinc-950 transition-colors hover:bg-zinc-100 disabled:pointer-events-none disabled:opacity-40">
-        {loading ? <Spinner className="size-4 animate-spin" /> : t("Отключить")}
+      <button type="submit" disabled={loading || !password} className="flex h-11 w-full cursor-pointer items-center justify-center rounded-full bg-[var(--ui-accent-solid,#8052d9)] text-[14px] font-semibold text-[color:var(--ui-accent-contrast,#fff)] transition-all hover:brightness-110 disabled:pointer-events-none disabled:opacity-40">
+        {loading ? <Spinner className="size-4 animate-spin text-[color:var(--ui-accent-contrast,#fff)]" /> : t("Отключить")}
       </button>
     </form>
   </div>;

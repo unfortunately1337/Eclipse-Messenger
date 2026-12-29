@@ -12,7 +12,7 @@ const orbitStyle: CSSProperties = {
   width: "155cqmax",
   aspectRatio: "1",
   translate: "-50% -50%",
-  background: "var(--call-ambient-background, #fff)",
+  background: "var(--call-theme-ambient, var(--call-ambient-background, #fff))",
   maskImage: "conic-gradient(from 20deg, transparent, #0005 28deg, #000 65deg, #000a 112deg, transparent 155deg, transparent 183deg, #0009 235deg, #0006 277deg, transparent 326deg)",
 };
 

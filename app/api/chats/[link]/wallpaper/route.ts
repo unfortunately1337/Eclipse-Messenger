@@ -23,10 +23,10 @@ const wallpaperSchema = z.object({
     .refine(
       (val) =>
         val === null ||
-        val.startsWith("/") ||
+        /^\/(?!\/)/.test(val) ||
         val.startsWith("https://") ||
         val.startsWith("http://") ||
-        val.startsWith("data:image/"),
+        /^data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,/i.test(val),
       { message: "Недопустимый формат URL обоев" }
     ),
   wallpaperPosY: z.number().min(0).max(100).nullable(),

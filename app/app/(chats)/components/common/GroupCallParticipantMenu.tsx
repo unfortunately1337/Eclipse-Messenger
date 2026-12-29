@@ -5,6 +5,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { Maximize2, Volume2 } from "lucide-react";
 import { FaVolumeMute } from "react-icons/fa";
 import { useTranslation } from "@/components/LocaleProvider";
+import { LiquidSlider } from "@/components/ui/liquid-slider";
 import { callOverlayMaterial } from "@/lib/client/call-window-style";
 import { menuPopoverMotion } from "@/lib/client/panel-motion";
 import type { GroupCallPerson } from "./GroupCallWindow";
@@ -39,14 +40,23 @@ export function GroupCallParticipantMenu({ person, anchor, glass, onClose, onAud
     className="fixed z-[480] w-[228px] max-w-[calc(100vw-24px)] rounded-[22px] p-1.5 text-zinc-100 outline-none" style={{ ...callOverlayMaterial(glass), left: position.x, top: position.y }}
     onKeyDown={event => {
       if (event.key !== "Tab") return; event.stopPropagation();
-      const nodes = menu.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)'); if (!nodes?.length) return;
+      const nodes = menu.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),[role="slider"]:not([aria-disabled="true"])'); if (!nodes?.length) return;
       const first = nodes[0], last = nodes[nodes.length - 1];
       if (event.shiftKey && (document.activeElement === first || document.activeElement === menu.current)) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}>
     <p className="truncate px-3 pb-1 pt-2 text-[12px] font-semibold text-zinc-100">{person.name}</p>
     <div className="flex items-center justify-between gap-3 px-3 pb-1 pt-1.5 text-[12px]"><span>{t("Громкость")}</span><span className="tabular-nums text-zinc-400">{volume}%</span></div>
-    <input type="range" min="0" max="100" step="1" aria-label={t("Громкость собеседника")} value={volume} onChange={event => { const next = Number(event.target.value) / 100; onAudio({ volume: next, muted: next === 0 }); }} className="call-volume-slider mx-3 mb-2 h-9 w-[calc(100%-24px)] cursor-pointer" style={{ "--call-volume": `${volume}%` } as CSSProperties} />
+    <LiquidSlider
+      size="compact"
+      min={0}
+      max={100}
+      step={1}
+      ariaLabel={t("Громкость собеседника")}
+      value={volume}
+      onChange={value => { const next = value / 100; onAudio({ volume: next, muted: next === 0 }); }}
+      className="mx-3 mb-2 w-[calc(100%-24px)]"
+    />
     <button type="button" onClick={() => onAudio({ volume: person.volume && person.volume > 0 ? person.volume : 1, muted: !silent })} className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2.5 text-left text-[12px] font-medium text-zinc-200 transition-colors hover:bg-white/5">{silent ? <Volume2 size={18} /> : <FaVolumeMute size={18} />}{t(silent ? "Включить звук" : "Выключить звук")}</button>
     {(person.screen || person.video) && <button type="button" onClick={onExpand} className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2.5 text-left text-[12px] font-medium text-zinc-200 transition-colors hover:bg-white/5"><Maximize2 size={17} />{t(person.screen ? "Развернуть демонстрацию" : "Развернуть видео")}</button>}
   </motion.div>, document.body);

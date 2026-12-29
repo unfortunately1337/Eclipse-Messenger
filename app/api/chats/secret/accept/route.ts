@@ -36,6 +36,7 @@ export async function POST(req: NextRequest) {
     if (!secretChat) {
       throw new HttpError(404, "Секретный чат не найден");
     }
+    if (secretChat.cryptoVersion !== 2) throw new HttpError(409, "Создайте новый секретный чат: старая версия больше не поддерживает отправку");
 
     const participant = requireSecretChatAccess(secretChat, user.id, sessionId, true);
     if (secretChat.isApproved || participant.acceptedSessionId) {

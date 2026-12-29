@@ -1,5 +1,4 @@
 "use client";
-import { translate as t } from "@/lib/i18n/translate";
 import { useTranslation } from "@/components/LocaleProvider";
 
 
@@ -7,7 +6,14 @@ import { type CSSProperties, ReactNode, useId, useRef, useEffect, useSyncExterna
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { PANEL_EASE } from "@/lib/client/panel-motion";
+import { PANEL_EASE, PANEL_EXIT_TRANSITION, PANEL_TRANSITION, panelOverlayMotion, prioritizePanelTransition } from "@/lib/client/panel-motion";
+
+type ConfirmationExtraAction = {
+  label: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  className?: string;
+};
 
 type ConfirmationSheetProps = {
   open: boolean;
@@ -15,9 +21,11 @@ type ConfirmationSheetProps = {
   title: ReactNode;
   description?: ReactNode;
   details?: ReactNode;
+  avatar?: ReactNode;
   actionLabel: ReactNode;
   actionIcon: LucideIcon | React.ComponentType<{ size?: number; className?: string }>;
   onAction: () => void;
+  extraActions?: ConfirmationExtraAction[];
   cancelLabel?: ReactNode;
   actionDisabled?: boolean;
   actionClassName?: string;
@@ -47,10 +55,12 @@ export function ConfirmationSheet({
   title,
   description,
   details,
+  avatar,
   actionLabel,
   actionIcon: ActionIcon,
   onAction,
-  cancelLabel = t("Отмена"),
+  extraActions,
+  cancelLabel,
   actionDisabled,
   actionClassName,
   cancelClassName,
@@ -66,7 +76,14 @@ export function ConfirmationSheet({
   const t = useTranslation();
   const reducedMotion = useReducedMotion();
   const fromBottom = useSyncExternalStore(mobileSheet ? subscribeMobile : noSubscription, mobileSheet ? mobileSnapshot : desktopSnapshot, desktopSnapshot);
-  const hasIcon = Boolean(iconClassName);
+  const dialogMotion = fromBottom ? panelOverlayMotion(reducedMotion, "bottom") : {
+    initial: { opacity: 0, transform: reducedMotion ? "none" : "scale(.96)" },
+    animate: { opacity: 1, transform: reducedMotion ? "none" : "scale(1)", transition: reducedMotion ? { duration: 0 } : PANEL_TRANSITION },
+    exit: { opacity: 0, transform: reducedMotion ? "none" : "scale(.97)", transition: reducedMotion ? { duration: 0 } : PANEL_EXIT_TRANSITION },
+    onAnimationStart: reducedMotion ? undefined : () => prioritizePanelTransition(PANEL_TRANSITION.duration * 1000),
+  };
+  const showTopVisual = Boolean(avatar || iconClassName || (!hideTitle && !details));
+  const useCustomFooter = Boolean(footerClassName);
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -86,13 +103,14 @@ export function ConfirmationSheet({
         >
           <motion.button
             type="button"
-            className={cn("absolute inset-0 bg-black/40", backdropClassName)}
+            data-dialog-scrim
+            className={cn("absolute inset-0 bg-black/45", backdropClassName)}
             onClick={() => onOpenChange(false)}
             aria-label={t("Закрыть")}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: reducedMotion ? 0 : 0.16, ease: PANEL_EASE }}
+            transition={{ duration: reducedMotion ? 0 : .13, ease: PANEL_EASE }}
           />
           <motion.div
             role="dialog"
@@ -104,10 +122,13 @@ export function ConfirmationSheet({
             data-confirmation-dialog
             data-mobile-sheet={fromBottom || undefined}
             style={dialogStyle}
-            className={cn("app-panel-surface relative w-full bg-[#212121] p-6 text-left text-white outline-none", mobileSheet ? "max-w-none rounded-t-[28px] pb-[calc(24px+env(safe-area-inset-bottom))] md:max-w-[384px] md:rounded-[26px] md:pb-6" : "max-w-[384px] rounded-[26px]")}
-            initial={{ opacity: fromBottom ? 1 : 0, y: fromBottom && !reducedMotion ? "100%" : 0, scale: fromBottom || reducedMotion ? 1 : 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: reducedMotion ? 0 : fromBottom ? 0.24 : 0.18, ease: PANEL_EASE } }}
-            exit={{ opacity: fromBottom ? 1 : 0, y: fromBottom && !reducedMotion ? "100%" : 0, scale: fromBottom || reducedMotion ? 1 : 0.98, transition: { duration: reducedMotion ? 0 : fromBottom ? 0.2 : 0.13, ease: PANEL_EASE } }}
+            className={cn(
+              "app-panel-surface relative w-full bg-[#242426] p-5 pt-6 text-left text-white outline-none",
+              mobileSheet
+                ? "max-w-none rounded-t-[32px] pb-[calc(20px+env(safe-area-inset-bottom))] md:max-w-[336px] md:rounded-[32px] md:pb-5"
+                : "max-w-[336px] rounded-[32px]",
+            )}
+            {...dialogMotion}
             onKeyDown={(event) => {
               if (event.key === "Escape") { event.stopPropagation(); onOpenChange(false); }
               if (event.key !== "Tab") return;
@@ -119,42 +140,98 @@ export function ConfirmationSheet({
             }}
             onClick={(event) => event.stopPropagation()}
           >
-            {hasIcon ? (
-              <span
-                className={cn(
-                  "mb-4 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/[0.08] text-white",
-                  iconClassName,
-                )}
-              >
-                <ActionIcon size={22} />
-              </span>
+            {showTopVisual ? (
+              avatar ? (
+                <div className="mb-4 flex justify-center">
+                  <div className="h-[72px] w-[72px] overflow-hidden rounded-full shadow-[0_6px_18px_rgba(0,0,0,0.28)]">
+                    {avatar}
+                  </div>
+                </div>
+              ) : (
+                <div className="mb-4 flex justify-center">
+                  <span
+                    data-confirm-media
+                    className={cn(
+                      "inline-flex h-[68px] w-[68px] shrink-0 items-center justify-center rounded-full",
+                      iconClassName,
+                    )}
+                  >
+                    <ActionIcon size={30} />
+                  </span>
+                </div>
+              )
             ) : null}
 
-            <h3 id={titleId} className={hideTitle ? "sr-only" : "text-[20px] font-semibold leading-6 tracking-[-0.01em] text-white"}>{title}</h3>
-            {description ? <div id={descriptionId} className="mt-5 text-[16px] font-normal leading-6 text-white/90">{description}</div> : null}
+            <h3 id={titleId} className={hideTitle ? "sr-only" : "px-1 text-[18px] font-semibold leading-6 tracking-[-0.015em] text-white"}>{title}</h3>
+            {description ? <div id={descriptionId} className="mt-2 px-1 text-[15px] font-normal leading-[1.4] text-white/85">{description}</div> : null}
 
             {details ? <div className={hideTitle ? undefined : "mt-4"}>{details}</div> : null}
 
-            <div className={cn("mt-5 -mr-2 -mb-2 flex flex-wrap items-center justify-end gap-2", footerClassName)}>
-              {!hideCancel && <button
-                type="button"
-                onClick={() => onOpenChange(false)}
-                className={cn("min-h-10 rounded-xl px-3 text-[14px] font-semibold uppercase tracking-[0.01em] text-[var(--ui-accent-solid,#c4b5fd)] transition-colors hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-offset-2", cancelClassName)}
-              >
-                {cancelLabel}
-              </button>}
-              <button
-                type="button"
-                onClick={onAction}
-                disabled={actionDisabled}
-                className={cn(
-                  "min-h-10 rounded-xl px-3 text-[14px] font-semibold uppercase tracking-[0.01em] text-red-400 transition-colors hover:bg-white/[0.05] hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55",
-                  actionClassName,
+            {useCustomFooter ? (
+              <div className={cn("mt-5 flex flex-wrap items-center justify-end gap-2", footerClassName)}>
+                {!hideCancel && <button
+                  type="button"
+                  onClick={() => onOpenChange(false)}
+                  className={cn("min-h-10 rounded-xl px-3 text-[14px] font-semibold tracking-[0.01em] text-[var(--ui-accent-solid,#c4b5fd)] transition-colors hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-offset-2", cancelClassName)}
+                >
+                  {cancelLabel ?? t("Отмена")}
+                </button>}
+                <button
+                  type="button"
+                  onClick={onAction}
+                  disabled={actionDisabled}
+                  className={cn(
+                    "min-h-10 rounded-xl px-3 text-[14px] font-semibold tracking-[0.01em] text-red-400 transition-colors hover:bg-white/[0.05] hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55",
+                    actionClassName,
+                  )}
+                >
+                  {actionLabel}
+                </button>
+              </div>
+            ) : (
+              <div className="mt-5 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  data-confirm-pill={actionClassName ? "custom" : "danger"}
+                  onClick={onAction}
+                  disabled={actionDisabled}
+                  className={cn(
+                    "min-h-[48px] w-full cursor-pointer rounded-full px-5 text-[15.5px] font-semibold transition-[background-color,transform,opacity] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55",
+                    actionClassName,
+                  )}
+                >
+                  {actionLabel}
+                </button>
+                {extraActions?.map((extra, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    data-confirm-pill={extra.className ? "custom" : "danger"}
+                    onClick={extra.onClick}
+                    disabled={extra.disabled}
+                    className={cn(
+                      "min-h-[48px] w-full cursor-pointer rounded-full px-5 text-[15.5px] font-semibold transition-[background-color,transform,opacity] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55",
+                      extra.className,
+                    )}
+                  >
+                    {extra.label}
+                  </button>
+                ))}
+                {!hideCancel && (
+                  <button
+                    type="button"
+                    data-confirm-pill="cancel"
+                    onClick={() => onOpenChange(false)}
+                    className={cn(
+                      "min-h-[48px] w-full cursor-pointer rounded-full px-5 text-[15.5px] font-semibold transition-[background-color,transform,opacity] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2",
+                      cancelClassName,
+                    )}
+                  >
+                    {cancelLabel ?? t("Отмена")}
+                  </button>
                 )}
-              >
-                {actionLabel}
-              </button>
-            </div>
+              </div>
+            )}
           </motion.div>
         </motion.div>
       ) : null}

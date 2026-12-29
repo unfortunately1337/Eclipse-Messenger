@@ -27,18 +27,10 @@ export function buildInitials(displayName: string) {
   const normalized = normalizeToken(displayName);
   if (!normalized) return "U";
 
-  const parts = normalized.split(" ").filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
-  }
-
-  const compact = parts[0] ?? normalized;
-  const first = compact[0] ?? "U";
-  const second = compact[1] ?? "";
-  return `${first}${second}`.toUpperCase();
+  return normalized.split(" ", 2).map(word => Array.from(word.toUpperCase())[0]).join("");
 }
 
-function pickInitialsPalette(displayName: string, link: string) {
+export function pickInitialsPalette(displayName: string, link: string) {
   const seedSource = `${normalizeToken(displayName).toLowerCase()}::${link.trim().toLowerCase()}`;
   let hash = 0;
   for (let index = 0; index < seedSource.length; index += 1) {
@@ -47,8 +39,13 @@ function pickInitialsPalette(displayName: string, link: string) {
   return INITIALS_AVATAR_PALETTE[hash % INITIALS_AVATAR_PALETTE.length]!;
 }
 
+export function initialsSize(initials: string) {
+  return Array.from(initials).length === 1 ? 144 : 120;
+}
+
 export function generateDefaultAvatarDataUrl(displayName: string, link: string, shape: "circle" | "square" = "circle") {
   const initials = buildInitials(displayName);
+  const size = initialsSize(initials);
   const [startColor, endColor] = pickInitialsPalette(displayName, link);
   const safeInitials = escapeXml(initials);
   const svg = `
@@ -62,14 +59,13 @@ export function generateDefaultAvatarDataUrl(displayName: string, link: string, 
   <rect width="320" height="320" rx="${shape === "square" ? 0 : 160}" fill="url(#bg)" />
   <text
     x="160"
-    y="172"
+    y="${160 + size * .35}"
     text-anchor="middle"
-    dominant-baseline="middle"
     fill="white"
-    font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-    font-size="118"
-    font-weight="700"
-    letter-spacing="2"
+    font-family="Nunito, ui-rounded, 'Arial Rounded MT Bold', system-ui, sans-serif"
+    font-size="${size}"
+    font-weight="800"
+    stroke="white" stroke-width="2" stroke-linejoin="round"
   >${safeInitials}</text>
 </svg>`.trim();
 
@@ -118,16 +114,21 @@ function tryDecodeSvgDataUrl(value: string) {
   }
 }
 
-export function isDefaultAvatarDataUrl(value: string | null | undefined) {
-  if (!value) return false;
+// Existing accounts store the original SVG. Preserve its palette while using
+// the app's local rounded font, which cannot load inside a data URL image.
+export function readDefaultAvatarPalette(value: string | null | undefined) {
+  if (!value) return null;
   const svg = tryDecodeSvgDataUrl(value);
-  if (!svg) return false;
-  return (
-    svg.includes("<linearGradient id=\"bg\"") &&
-    svg.includes("<rect width=\"320\" height=\"320\"") &&
-    svg.includes("<text") &&
-    svg.includes("font-size=\"118\"")
-  );
+  if (!svg || !svg.includes('<linearGradient id="bg"') ||
+      !svg.includes('<rect width="320" height="320"') ||
+      !/<text\s[^>]*font-size="(?:118|120|144)"/.test(svg)) return null;
+  const stops = svg.match(/stop-color="#[\da-f]{6}"/gi);
+  if (!stops || stops.length !== 2) return null;
+  return [stops[0].slice(12, -1), stops[1].slice(12, -1)] as const;
+}
+
+export function isDefaultAvatarDataUrl(value: string | null | undefined) {
+  return readDefaultAvatarPalette(value) !== null;
 }
 
 export function isDefaultBannerDataUrl(value: string | null | undefined) {

@@ -6,8 +6,8 @@ import { useTranslation } from "@/components/LocaleProvider";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { ArrowLeft, UsersRound } from "lucide-react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { ArrowLeft } from "lucide-react";
+import { MediaAvatar } from "@/components/ui/media";
 import { apiRequest } from "@/lib/client/http";
 
 type GroupView = {
@@ -71,10 +71,7 @@ export default function GroupPage() {
             ) : (
               <div className="space-y-4">
                 <div className="flex items-center gap-3">
-                  <Avatar className="w-16 h-16">
-                    <AvatarImage src={group.avatarUrl ?? undefined} alt={group.name} />
-                    <AvatarFallback>{group.name.slice(0, 1).toUpperCase() || <UsersRound size={18} />}</AvatarFallback>
-                  </Avatar>
+                  <MediaAvatar className="w-16 h-16" src={group.avatarUrl} alt={group.name} />
                   <div>
                     <h1 className="text-xl font-black">{group.name}</h1>
                     <p className="text-sm text-zinc-500">@{group.link}</p>

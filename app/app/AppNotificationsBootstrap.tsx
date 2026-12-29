@@ -2,40 +2,14 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { subscribeToUserMessageEvents } from "@/lib/client/realtime/pusher";
+import { subscribeToUserMessageEvents } from "@/lib/client/realtime/messages";
 import { initMessageNotificationsRuntime } from "@/lib/client/realtime/notifications";
-import { registerBeamsDeviceForUser } from "@/lib/client/realtime/beams";
+import { registerPushDeviceForUser } from "@/lib/client/realtime/push";
 import { chatIdFromLocation } from "@/lib/client/chat-location";
 
 type AppNotificationsBootstrapProps = {
   userId: string;
 };
-
-const NOTIFICATIONS_PERMISSION_ASKED_KEY_PREFIX = "eclipse:notifications:permission-asked:";
-
-function notificationsPermissionAskedKey(userId: string) {
-  return `${NOTIFICATIONS_PERMISSION_ASKED_KEY_PREFIX}${userId}`;
-}
-
-function canAskNotificationPermission() {
-  return typeof window !== "undefined" && "Notification" in window && Notification.permission === "default";
-}
-
-function wasPermissionAsked(userId: string) {
-  try {
-    return window.localStorage.getItem(notificationsPermissionAskedKey(userId)) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function markPermissionAsked(userId: string) {
-  try {
-    window.localStorage.setItem(notificationsPermissionAskedKey(userId), "1");
-  } catch {
-    // ignore storage failures
-  }
-}
 
 export default function AppNotificationsBootstrap({ userId }: AppNotificationsBootstrapProps) {
   const pathname = usePathname();
@@ -45,7 +19,7 @@ export default function AppNotificationsBootstrap({ userId }: AppNotificationsBo
 
   useEffect(() => {
     let disposed = false;
-    let unsubscribePusher: (() => void) | null = null;
+    let unsubscribeRealtime: (() => void) | null = null;
 
     async function setup() {
       const runtime = await initMessageNotificationsRuntime({
@@ -66,7 +40,7 @@ export default function AppNotificationsBootstrap({ userId }: AppNotificationsBo
       runtime.updateActiveChat(chatIdFromLocation(window.location.pathname, window.location.search));
 
       if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
-        await registerBeamsDeviceForUser(userId).catch(error => console.warn("Push registration unavailable", error));
+        void registerPushDeviceForUser(userId).catch(error => console.warn("Push registration unavailable", error));
       }
 
       const unsubscribe = await subscribeToUserMessageEvents({
@@ -76,14 +50,14 @@ export default function AppNotificationsBootstrap({ userId }: AppNotificationsBo
         },
       });
       if (disposed) unsubscribe();
-      else unsubscribePusher = unsubscribe;
+      else unsubscribeRealtime = unsubscribe;
     }
 
     void setup().catch(error => console.warn("Message notifications unavailable", error));
 
     return () => {
       disposed = true;
-      unsubscribePusher?.();
+      unsubscribeRealtime?.();
       runtimeRef.current?.destroy();
       runtimeRef.current = null;
     };
@@ -93,39 +67,6 @@ export default function AppNotificationsBootstrap({ userId }: AppNotificationsBo
     runtimeRef.current?.updateActiveChat(chatIdFromLocation(pathname, searchParams.toString()));
   }, [pathname, searchParams]);
 
-  useEffect(() => {
-    if (!canAskNotificationPermission() || wasPermissionAsked(userId)) return;
-
-    let disposed = false;
-
-    async function requestSystemPermission() {
-      if (disposed || !canAskNotificationPermission()) return;
-      markPermissionAsked(userId);
-
-      const permission = await Notification.requestPermission();
-      if (permission === "granted") {
-        await registerBeamsDeviceForUser(userId);
-      }
-    }
-
-    const onFirstUserAction = () => {
-      window.removeEventListener("pointerdown", onFirstUserAction);
-      window.removeEventListener("keydown", onFirstUserAction);
-      window.removeEventListener("touchstart", onFirstUserAction);
-      void requestSystemPermission().catch(error => console.warn("Notification permission unavailable", error));
-    };
-
-    window.addEventListener("pointerdown", onFirstUserAction, { once: true, passive: true });
-    window.addEventListener("keydown", onFirstUserAction, { once: true });
-    window.addEventListener("touchstart", onFirstUserAction, { once: true, passive: true });
-
-    return () => {
-      disposed = true;
-      window.removeEventListener("pointerdown", onFirstUserAction);
-      window.removeEventListener("keydown", onFirstUserAction);
-      window.removeEventListener("touchstart", onFirstUserAction);
-    };
-  }, [userId]);
 
   return null;
 }

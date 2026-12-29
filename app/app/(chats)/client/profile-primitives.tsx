@@ -1,12 +1,13 @@
 "use client";
 
 import { translate as t } from "@/lib/i18n/translate";
+import { LiquidSwitchIndicator } from "@/components/ui/liquid-switch";
 import { useTranslation } from "@/components/LocaleProvider";
+import { InlineEmoji } from "@/components/InlineEmoji";
 import { communityUrl, invitationUrl } from "@/lib/client/deployment-url";
-import { ReactNode, useRef } from "react";
+import { ReactNode, useLayoutEffect, useRef } from "react";
 import { AtSign, ChevronRight, Copy, Laptop, Link as LinkIcon, Lock, Monitor, Smartphone, Tablet, UserPlus } from "lucide-react";
 import { MdDelete } from "react-icons/md";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
@@ -128,11 +129,30 @@ export function ScrollableTabsBar({
   children: React.ReactNode;
   className?: string;
 }) {
-  const t = useTranslation();
+  const indicatorRef = useRef<HTMLSpanElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
   const startXRef = useRef(0);
   const scrollLeftRef = useRef(0);
+
+  useLayoutEffect(() => {
+    const bar = containerRef.current;
+    const indicator = indicatorRef.current;
+    if (!bar || !indicator) return;
+    const sync = () => {
+      const tab = bar.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+      indicator.hidden = !tab;
+      if (!tab) return;
+      indicator.style.transform = "translate3d(" + tab.offsetLeft + "px,0,0)";
+      indicator.style.width = tab.offsetWidth + "px";
+      indicator.style.height = tab.offsetHeight + "px";
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(bar);
+    bar.querySelectorAll("button").forEach(button => observer.observe(button));
+    return () => observer.disconnect();
+  }, [children]);
 
   const onMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!containerRef.current) return;
@@ -161,41 +181,40 @@ export function ScrollableTabsBar({
   };
 
   return (
-    <div
-      ref={containerRef}
-      onMouseDown={onMouseDown}
-      onMouseMove={onMouseMove}
-      onMouseUp={onMouseUpOrLeave}
-      onMouseLeave={onMouseUpOrLeave}
-      onWheel={onWheel}
-      className={cn(
-        "overflow-x-auto no-scrollbar rounded-[24px] bg-white/[0.04] p-1.5 min-h-[52px] shadow-[0_10px_28px_rgba(0,0,0,0.12)] flex items-center gap-1.5 select-none",
-        className
-      )}
-    >
-      {children}
-    </div>
+      <div
+        ref={containerRef}
+        data-profile-media-tabs
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUpOrLeave}
+        onMouseLeave={onMouseUpOrLeave}
+        onWheel={onWheel}
+        className={cn(
+          "relative isolate flex min-h-[52px] select-none items-center gap-1.5 overflow-x-auto p-1.5 no-scrollbar",
+          className
+        )}
+      >
+        <span ref={indicatorRef} aria-hidden="true" data-profile-media-selection />
+        {children}
+      </div>
   );
 }
 
-export function CommunityDetailsSkeleton({ withMembers = false }: { withMembers?: boolean }) {
-  const t = useTranslation();
+export function ProfileMediaEmptyEmoji() {
+  return <span aria-hidden="true" className="mb-3 pointer-events-none select-none drop-shadow-md">
+    <InlineEmoji emoji="🤔" size={80} className="block" />
+  </span>;
+}
+
+export function ProfileMediaTab({ selected, onClick, children }: {
+  selected: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex flex-col items-center px-4 pt-6 space-y-4" aria-hidden="true">
-      <Skeleton className="h-[92px] w-[92px] rounded-full" />
-      <Skeleton className="h-5 w-36 rounded-md" />
-      <Skeleton className="h-4 w-24 rounded-md" />
-      <div className="w-full mt-6 space-y-3">
-        <Skeleton className="h-12 w-full rounded-2xl" />
-        <Skeleton className="h-12 w-full rounded-2xl" />
-        {withMembers && (
-          <>
-            <Skeleton className="h-12 w-full rounded-2xl" />
-            <Skeleton className="h-12 w-full rounded-2xl" />
-          </>
-        )}
-      </div>
-    </div>
+    <button type="button" aria-pressed={selected} onClick={onClick}>
+      <span className="relative">{children}</span>
+    </button>
   );
 }
 
@@ -298,14 +317,7 @@ export function PrivacyToggleRow({
       className="flex min-h-[54px] w-full items-center gap-3 border-b border-white/[0.05] px-4 py-2 text-left transition-colors last:border-b-0 hover:bg-white/[0.045] disabled:opacity-55"
     >
       <span className="min-w-0 flex-1 text-[15px] font-medium text-zinc-100">{label}</span>
-      <span
-        className={cn(
-          "relative h-6 w-11 shrink-0 rounded-full ring-1 transition-colors",
-          checked ? "bg-white ring-white" : "bg-white/[0.075] ring-white/[0.04]",
-        )}
-      >
-        <span className={cn("absolute left-0.5 top-0.5 h-5 w-5 rounded-full shadow transition-transform", checked ? "translate-x-5 bg-zinc-950" : "translate-x-0 bg-zinc-500")} />
-      </span>
+      <LiquidSwitchIndicator checked={Boolean(checked)} />
     </button>
   );
 }

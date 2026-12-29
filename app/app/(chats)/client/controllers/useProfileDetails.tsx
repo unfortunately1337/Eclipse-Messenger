@@ -1,8 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { GIFT_SENT_EVENT } from "@/lib/client/local-updates";
+import { useStableEvent } from "@/lib/client/use-stable-event";
+import type { RealtimeMessagePayload } from "../../types";
+
+import { handleRemoveWallpaperAction } from "../contact-actions";
 
 import UserProfileActions from "../../components/common/UserProfileActions";
+import { useGifts } from "../../components/gifts/GiftProvider";
+import { SecretMessageProtectionPanel } from "../../components/common/SecretMessageProtectionPanel";
+import { secretProfileProtection } from "@/lib/client/secret-profile-protection";
 import CommunityProfileActions from "../../components/common/CommunityProfileActions";
 
 import { apiRequest } from "@/lib/client/http";
@@ -31,7 +39,7 @@ import type { MessageHistoryModel } from "./useMessageHistory";
 import type { ChatPageCallbacks } from "./chat-page-callbacks";
 
 export interface ProfileDetailsSources {
-  page: Pick<ChatPageStateModel, "t" | "setProfileData" | "setProfileError" | "onlineUserIds" | "lastOfflineAtByUserId" | "presenceNowTs" | "setProfileModalOpen" | "transparentVisual" | "profileData" | "profileIsBot" | "profileIsSaved" | "contactDraftDisplayName" | "storyFeed"> & {
+  page: Pick<ChatPageStateModel, "detailsTargetRef" | "t" | "setProfileData" | "setProfileError" | "onlineUserIds" | "lastOfflineAtByUserId" | "presenceNowTs" | "setProfileModalOpen" | "transparentVisual" | "profileData" | "profileIsBot" | "profileIsSaved" | "contactDraftDisplayName" | "storyFeed"> & {
     mediaAndChannel: Pick<ChatPageStateModel["mediaAndChannel"], "setChannelModalData" | "setChannelDangerAction" | "setGroupDangerAction" | "setChannelModalError" | "setChannelNameDraft" | "setChannelAvatarDraft" | "setChannelModalLoading" | "memberSearchQuery" | "setMemberSearchQuery" | "setVideoViewer" | "setImageViewer" | "setChannelModalOpen" | "channelModalData" | "setChannelSubView" | "channelNameDraft" | "channelAvatarDraft" | "channelDescriptionDraft">;
     groupDetails: Pick<ChatPageStateModel["groupDetails"], "setGroupModalData" | "setGroupModalError" | "setGroupNameDraft" | "setGroupAvatarDraft" | "setGroupModalLoading" | "groupModalData" | "groupModalOpen" | "groupModalLoading" | "setGroupModalOpen" | "setGroupSubView" | "groupNameDraft" | "groupAvatarDraft" | "groupDescriptionDraft">;
     notificationAndContacts: Pick<ChatPageStateModel["notificationAndContacts"], "setChatListHelper" | "mutedChatLinkSet" | "liveBackgroundPreset">;
@@ -39,11 +47,11 @@ export interface ProfileDetailsSources {
     userDetails: Pick<ChatPageStateModel["userDetails"], "setProfileActiveTab" | "setProfileLoading" | "profileActiveTab" | "profilePlayingAudioUrl" | "setProfilePlayingAudioUrl">;
     account: Pick<ChatPageStateModel["account"], "selfId">;
     contactEditor: Pick<ChatPageStateModel["contactEditor"], "setContactEditorTarget" | "setContactExists" | "setContactFirstName" | "setContactLastName" | "setContactEditorInitial" | "setContactMessage" | "contactEditorTarget" | "contactFirstName" | "contactLastName" | "contactExists" | "contactSaving" | "contactMessage">;
-    conversation: Pick<ChatPageStateModel["conversation"], "setChats" | "setActiveConversation" | "activeConversation" | "setAttachmentMenuOpen" | "messages">;
+    conversation: Pick<ChatPageStateModel["conversation"], "chats" | "setChats" | "setActiveConversation" | "activeConversation" | "setAttachmentMenuOpen" | "messages">;
     appearance: Pick<ChatPageStateModel["appearance"], "setMessageHelperId">;
     attachmentDraft: Pick<ChatPageStateModel["attachmentDraft"], "setStickerPickerOpen">;
     selection: Pick<ChatPageStateModel["selection"], "selectedLink">;
-    wallpaperUpload: Pick<ChatPageStateModel["wallpaperUpload"], "uploadingWallpaper" | "wallpaperTargetRef" | "wallpaperFileInputRef">;
+    wallpaperUpload: Pick<ChatPageStateModel["wallpaperUpload"], "setUploadingWallpaper" | "uploadingWallpaper" | "wallpaperTargetRef" | "wallpaperFileInputRef">;
     profileNavigation: Pick<ChatPageStateModel["profileNavigation"], "profileOpenedExternally" | "setProfileSubView">;
     secretChatDraft: Pick<ChatPageStateModel["secretChatDraft"], "secretChatLifetimeDays" | "secretChatLifetimeHours" | "secretChatLifetimeMinutes" | "setSecretChatLifetimeDays" | "setSecretChatLifetimeHours" | "setSecretChatLifetimeMinutes" | "secretChatCodeword" | "setSecretChatCodeword" | "secretChatCreating" | "secretChatSelectedUserIds" | "setSecretChatInfoOpen">;
     storyDraft: Pick<ChatPageStateModel["storyDraft"], "setStoryFeed" | "setStoriesLoading" | "storyFeedLoadPromiseRef" | "storyFeedLoadIsForceRef" | "skipNextInitialStoriesReloadRef">;
@@ -61,7 +69,7 @@ export interface ProfileDetailsSources {
   reactions: Pick<MessageReactionsModel, "openExternalLinkPrompt">;
   interaction: Pick<ChatInteractionModel, "interruptMessageAutoScroll" | "toggleChatMutedState">;
   messageActions: Pick<ConversationActionsModel, "clearSelectionMode">;
-  directory: Pick<ChatDirectoryModel, "openChatSearchResult">;
+  directory: Pick<ChatDirectoryModel, "openChatSearchResult" | "scrollToMessageById">;
   history: Pick<MessageHistoryModel, "messageSearch">;
 }
 
@@ -77,10 +85,11 @@ export interface ProfileDetailsModel {
 
   }) => Promise<void>;
   canManageGroup: boolean;
-  renderCommunitySharedTabs: (includeVoice?: boolean) => React.JSX.Element;
+  renderCommunitySharedTabs: (includeVoice?: boolean, includeMembers?: boolean) => React.JSX.Element;
   renderCommunityProfileActions: (kind: "group" | "channel") => React.JSX.Element | null;
+  profileHasWallpaper: boolean;
+  onProfileWallpaper: () => void;
   renderUserProfileActions: () => React.JSX.Element | null;
-  renderProfileDetailsSkeleton: () => React.JSX.Element;
   renderContactEditorContent: () => React.JSX.Element | null;
   renderSecretChatPanelContent: () => React.JSX.Element;
   isGroupDirty: boolean;
@@ -97,12 +106,13 @@ export function useProfileDetails(sources: ProfileDetailsSources): ProfileDetail
   const { isDesktop, desktopDetailsPanelOpen, inspectedDetailsEntity, setDesktopDetailsPanelOpen, setInspectedDetailsEntity } = sources.page.panels;
   const { setProfileActiveTab, setProfileLoading, profileActiveTab, profilePlayingAudioUrl, setProfilePlayingAudioUrl } = sources.page.userDetails;
   const { selfId } = sources.page.account;
+  const { openGifts } = useGifts();
   const { setContactEditorTarget, setContactExists, setContactFirstName, setContactLastName, setContactEditorInitial, setContactMessage, contactEditorTarget, contactFirstName, contactLastName, contactExists, contactSaving, contactMessage } = sources.page.contactEditor;
-  const { setChats, setActiveConversation, activeConversation, setAttachmentMenuOpen, messages } = sources.page.conversation;
+  const { chats, setChats, setActiveConversation, activeConversation, setAttachmentMenuOpen, messages } = sources.page.conversation;
   const { setMessageHelperId } = sources.page.appearance;
   const { setStickerPickerOpen } = sources.page.attachmentDraft;
   const { selectedLink } = sources.page.selection;
-  const { uploadingWallpaper, wallpaperTargetRef, wallpaperFileInputRef } = sources.page.wallpaperUpload;
+  const { setUploadingWallpaper, uploadingWallpaper, wallpaperTargetRef, wallpaperFileInputRef } = sources.page.wallpaperUpload;
   const { profileOpenedExternally, setProfileSubView } = sources.page.profileNavigation;
   const { secretChatLifetimeDays, secretChatLifetimeHours, secretChatLifetimeMinutes, setSecretChatLifetimeDays, setSecretChatLifetimeHours, setSecretChatLifetimeMinutes, secretChatCodeword, setSecretChatCodeword, secretChatCreating, secretChatSelectedUserIds, setSecretChatInfoOpen } = sources.page.secretChatDraft;
   const { setStoryFeed, setStoriesLoading, storyFeedLoadPromiseRef, storyFeedLoadIsForceRef, skipNextInitialStoriesReloadRef } = sources.page.storyDraft;
@@ -115,8 +125,51 @@ export function useProfileDetails(sources: ProfileDetailsSources): ProfileDetail
   const { openExternalLinkPrompt } = sources.reactions;
   const { interruptMessageAutoScroll, toggleChatMutedState } = sources.interaction;
   const { clearSelectionMode } = sources.messageActions;
-  const { openChatSearchResult } = sources.directory;
+  const { openChatSearchResult, scrollToMessageById } = sources.directory;
   const { messageSearch } = sources.history;
+
+  const [sentGiftId, setSentGiftId] = useState<string | null>(null);
+  const revealGift = useStableEvent((event: Event) => {
+    const message = (event as CustomEvent<RealtimeMessagePayload>).detail;
+    if (!message?.fromLink || message.senderId !== selfId) return;
+    event.preventDefault();
+    if (message.chatType === "saved") {
+      if (selectedLink === "saved") setSentGiftId(message.id);
+      return;
+    }
+    setProfileModalOpen(false);
+    setGroupModalOpen(false);
+    setChannelModalOpen(false);
+    setDesktopDetailsPanelOpen(false);
+    setInspectedDetailsEntity(null);
+    setAttachmentMenuOpen(false);
+    setStickerPickerOpen(false);
+    messageSearch.close();
+    if (!selectedLink || selectedLink.startsWith("secret-") || activeConversation?.chatType !== "direct" ||
+        activeConversation.peer?.id !== message.systemPayload?.metadata?.gift?.recipientId) {
+      openChatSearchResult(message.fromLink, "direct");
+    }
+    setSentGiftId(message.id);
+  });
+  useEffect(() => {
+    window.addEventListener(GIFT_SENT_EVENT, revealGift);
+    return () => window.removeEventListener(GIFT_SENT_EVENT, revealGift);
+  }, [revealGift]);
+
+  useEffect(() => {
+    if (!sentGiftId) return;
+    const timeout = window.setTimeout(() => setSentGiftId(null), 15000);
+    return () => window.clearTimeout(timeout);
+  }, [sentGiftId]);
+
+  useEffect(() => {
+    if (!sentGiftId || !messages.some(message => message.id === sentGiftId)) return;
+    const frame = requestAnimationFrame(() => {
+      scrollToMessageById(sentGiftId, 0);
+      setSentGiftId(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sentGiftId, messages, scrollToMessageById]);
 
   const openChatListDangerAction = useCallback(async (chat: {
     link: string;
@@ -137,9 +190,10 @@ export function useProfileDetails(sources: ProfileDetailsSources): ProfileDetail
   const activeDetailsLink = activeChat?.link ?? null;
 
   useEffect(() => {
-    return loadDesktopDetails({ isDesktop, desktopDetailsPanelOpen, activeDetailsLink, inspectedDetailsEntity, activeDetailsChatType, setProfileActiveTab, setGroupModalError, groupModalCacheRef, activeGroupModalSeed, setGroupModalData, setGroupNameDraft, setGroupAvatarDraft, setGroupModalLoading, groupDetailsInFlightRef, t, setChannelModalError, channelModalCacheRef, activeChannelModalSeed, setChannelModalData, setChannelNameDraft, setChannelAvatarDraft, setChannelModalLoading, channelDetailsInFlightRef, selfId, setProfileData, setContactEditorTarget, setContactExists, setChats, setContactFirstName, setContactLastName, setContactEditorInitial, setProfileLoading, setProfileError, setContactMessage, setActiveConversation });
+    return loadDesktopDetails({ activeChat, isDesktop, detailsTargetRef: sources.page.detailsTargetRef, closeFailedDetails: () => { setDesktopDetailsPanelOpen(false); setInspectedDetailsEntity(null); }, desktopDetailsPanelOpen, activeDetailsLink, inspectedDetailsEntity, activeDetailsChatType, setProfileActiveTab, setGroupModalError, groupModalCacheRef, activeGroupModalSeed, setGroupModalData, setGroupNameDraft, setGroupAvatarDraft, setGroupModalLoading, groupDetailsInFlightRef, t, setChannelModalError, channelModalCacheRef, activeChannelModalSeed, setChannelModalData, setChannelNameDraft, setChannelAvatarDraft, setChannelModalLoading, channelDetailsInFlightRef, selfId, setProfileData, setContactEditorTarget, setContactExists, setChats, setContactFirstName, setContactLastName, setContactEditorInitial, setProfileLoading, setProfileError, setContactMessage, setActiveConversation });
   }, [
     activeChannelModalSeed,
+    activeChat?.peerId,
     activeDetailsLink,
     activeDetailsChatType,
     activeGroupModalSeed,
@@ -153,8 +207,8 @@ export function useProfileDetails(sources: ProfileDetailsSources): ProfileDetail
     groupModalData?.group?.myRole === "admin" ||
     Boolean(groupModalData?.group?.myCanAddMembers);
 
-  const renderCommunitySharedTabs = (includeVoice = true) => {
-    return renderCommunitySharedTabsView({ activeDetailsChatType, groupModalData, groupModalOpen, activeConversation, activeChat, t, setProfileActiveTab, profileActiveTab, profileMediaVisible, memberSearchQuery, setMemberSearchQuery, canManageGroup, openAddMembersModal, groupModalLoading, readProfileFromCache, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, memberLongPress, openCommunityProfile, chatSharedFilesList, chatSharedVoiceList, profilePlayingAudioUrl, setProfilePlayingAudioUrl, chatSharedLinksList, openExternalLinkPrompt, chatSharedMusicList, chatSharedMediaList, setVideoViewer, setImageViewer }, includeVoice);
+  const renderCommunitySharedTabs = (includeVoice = true, includeMembers = false) => {
+    return renderCommunitySharedTabsView({ activeDetailsChatType, groupModalData, groupModalOpen, activeConversation, activeChat, t, setProfileActiveTab, profileActiveTab, profileMediaVisible, memberSearchQuery, setMemberSearchQuery, canManageGroup, openAddMembersModal, groupModalLoading, readProfileFromCache, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, memberLongPress, openCommunityProfile, chatSharedFilesList, chatSharedVoiceList, profilePlayingAudioUrl, setProfilePlayingAudioUrl, chatSharedLinksList, openExternalLinkPrompt, chatSharedMusicList, chatSharedMediaList, setVideoViewer, setImageViewer }, includeVoice, includeMembers);
   };
 
   const openMessageSearchFor = (link: string, kind: ConversationChatType) => {
@@ -180,15 +234,32 @@ export function useProfileDetails(sources: ProfileDetailsSources): ProfileDetail
       onDanger={() => { if (kind === "group") setGroupDangerAction(isOwner ? "delete" : "leave"); else setChannelDangerAction(isOwner ? "delete" : "leave"); }} />;
   };
 
+  const profileConversation = activeConversation?.peer?.id === profileData?.id ? activeConversation : null;
+  const profileChat = chats.find(chat => chat.link === profileData?.link);
+  const profileWallpaper = profileConversation ?? profileChat;
+  const profileHasWallpaper = Boolean(profileWallpaper?.wallpaperUrl);
+  const onProfileWallpaper = () => {
+    if (!profileData || uploadingWallpaper) return;
+    if (profileHasWallpaper) {
+      void handleRemoveWallpaperAction({ link: profileData.link, previousWallpaper: { wallpaperUrl: profileWallpaper?.wallpaperUrl ?? null, wallpaperPosY: profileWallpaper?.wallpaperPosY ?? null }, setActiveConversation, setChats, setUploadingWallpaper, t });
+    } else {
+      wallpaperTargetRef.current = profileData.link;
+      wallpaperFileInputRef.current?.click();
+    }
+  };
+
   const renderUserProfileActions = () => {
     if (!profileData || profileIsBot || profileIsSaved || profileData.id === selfId) return null;
+    const protection = secretProfileProtection(selectedLink, activeConversation, profileData.id);
     return (
+      <>
       <UserProfileActions
         key={profileData.id}
         muted={mutedChatLinkSet.has(profileData.link)}
         glass={transparentVisual}
         callDisabled={!calls.enabled || calls.busy || Boolean(calls.current)}
         uploadingWallpaper={uploadingWallpaper}
+        hasWallpaper={profileHasWallpaper}
         onCall={() => void calls.start("audio", { kind: "direct", link: profileData.link })}
         onToggleSound={() => toggleChatMutedState(profileData.link)}
         onChat={profileOpenedExternally ? () => {
@@ -197,15 +268,16 @@ export function useProfileDetails(sources: ProfileDetailsSources): ProfileDetail
           openChatSearchResult(profileData.link, "direct");
         } : undefined}
         onSearch={() => openMessageSearchFor(profileData.link, "direct")}
-        onWallpaper={() => { wallpaperTargetRef.current = profileData.link; wallpaperFileInputRef.current?.click(); }}
+        onSendGift={profileData.id ? () => openGifts({ view: "send", peer: profileData }) : undefined}
+        onWallpaper={onProfileWallpaper}
         onSecretChat={() => void openSecretChatFromProfile()}
+        verification={!protection && selfId ? { ownerId: selfId, peerId: profileData.id, link: profileData.link } : undefined}
       />
+      {protection && selfId && <SecretMessageProtectionPanel key={`${selfId}:${protection.chatId}`} ownerId={selfId} protection={protection} glass={transparentVisual} desktop={isDesktop} />}
+      </>
     );
   };
 
-  const renderProfileDetailsSkeleton = () => (
-    <div className="min-h-[320px]" aria-hidden="true" />
-  );
 
   const renderContactEditorContent = () => {
     return renderContactEditorContentView({ contactEditorTarget, profileData, mutedChatLinkSet, t, contactDraftDisplayName, contactFirstName, setContactFirstName, contactLastName, setContactLastName, toggleChatMutedState, liveBackgroundPreset, contactExists, removeContact, setProfileSubView, contactSaving, contactMessage });
@@ -216,7 +288,7 @@ export function useProfileDetails(sources: ProfileDetailsSources): ProfileDetail
   };
 
   const renderSecretChatPanelContent = () => {
-    return renderSecretChatPanelContentView({ secretChatLifetimeDays, secretChatLifetimeHours, secretChatLifetimeMinutes, renderSecretChatTimerControls, submitCreateSecretChat, secretChatCreating, secretChatSelectedUserIds, t, setSecretChatInfoOpen });
+    return renderSecretChatPanelContentView({ secretChatLifetimeDays, secretChatLifetimeHours, secretChatLifetimeMinutes, renderSecretChatTimerControls, submitCreateSecretChat, secretChatCreating, secretChatSelectedUserIds, t, setSecretChatInfoOpen, secretChatCodeword, setSecretChatLifetimeDays, setSecretChatLifetimeHours, setSecretChatLifetimeMinutes });
   };
 
   const isGroupDirty = useMemo(() => {
@@ -283,8 +355,9 @@ export function useProfileDetails(sources: ProfileDetailsSources): ProfileDetail
     canManageGroup,
     renderCommunitySharedTabs,
     renderCommunityProfileActions,
+    profileHasWallpaper,
+    onProfileWallpaper,
     renderUserProfileActions,
-    renderProfileDetailsSkeleton,
     renderContactEditorContent,
     renderSecretChatPanelContent,
     isGroupDirty,

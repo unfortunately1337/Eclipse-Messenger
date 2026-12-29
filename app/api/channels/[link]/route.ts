@@ -1,6 +1,7 @@
 import { readJsonBody } from "@/lib/server/request-body";
 import { communitySettingsSchema, updateCommunitySettings } from "@/lib/server/community-settings";
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 import { requireUserFromRequest } from "@/lib/server/auth";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
@@ -16,7 +17,8 @@ type Params = {
 };
 
 
-async function resolveChannel(userId: string, link: string) {
+async function resolveChannel(userId: string, link: string, sharedId: string | null = null) {
+  const where = sharedId === null ? Prisma.sql`c."link" = ${link}` : Prisma.sql`c."id" = ${sharedId}`;
   const rows = await prisma.$queryRaw<
     Array<{
       id: string;
@@ -43,7 +45,7 @@ async function resolveChannel(userId: string, link: string) {
       c."description",
       c."avatarUrl",
       c."ownerId",
-      COUNT(cs_all."id") AS "subscribersCount",
+      COUNT(cs_all."id") + c."subscriberCountOffset" AS "subscribersCount",
       EXISTS(
         SELECT 1
         FROM "ChannelSubscriber" cs_me
@@ -54,7 +56,7 @@ async function resolveChannel(userId: string, link: string) {
       c."isPublic"
     FROM "Channel" c
     LEFT JOIN "ChannelSubscriber" cs_all ON cs_all."channelId" = c."id"
-    WHERE c."link" = ${link}
+    WHERE ${where}
     GROUP BY c."id"
     LIMIT 1
   `;
@@ -67,11 +69,16 @@ export async function GET(req: NextRequest, { params }: Params) {
     const { link: rawLink } = await params;
     const link = normalizeLink(rawLink);
 
-    const channel = await resolveChannel(user.id, link);
+    const sharedId = req.nextUrl.searchParams.get("sharedChannelId");
+    if (sharedId !== null && !/^[a-zA-Z0-9_-]{1,128}$/.test(sharedId)) {
+      throw new HttpError(404, "Канал не найден");
+    }
+    const channel = await resolveChannel(user.id, link, sharedId);
     if (!channel) {
       throw new HttpError(404, "Канал не найден");
     }
     if (!channel.isPublic && channel.ownerId !== user.id && !channel.isSubscribed) {
+      if (sharedId !== null) throw new HttpError(404, "Канал не найден");
       throw new HttpError(403, "Этот канал доступен только подписчикам");
     }
 

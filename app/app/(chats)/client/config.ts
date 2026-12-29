@@ -11,17 +11,19 @@ export const VOICE_STATE_EVENT = "eclipse:voice-state";
 
 export const PRESENCE_STATUS_TICK_MS = 15_000;
 
-export const CHAT_ITEM_ESTIMATED_HEIGHT = 72;
+// 48px avatar + 10px on both sides + 1px separator. Also used for virtual spacers.
+export const CHAT_ITEM_ESTIMATED_HEIGHT = 69;
 
 export const CHAT_PAGE_SIZE = 60;
 
-export const CHAT_LIST_SCROLL_STATE_STEP = CHAT_ITEM_ESTIMATED_HEIGHT;
+export const CHAT_LIST_SCROLL_STATE_STEP = CHAT_ITEM_ESTIMATED_HEIGHT * 3;
 
 export const MESSAGE_ITEM_ESTIMATED_HEIGHT = 96;
 
 export const MESSAGE_ROW_GAP = 0;
 
-export const MESSAGE_SCROLL_STATE_STEP = 96;
+// Stay below half the minimum 320px history buffer during ordinary scrolling.
+export const MESSAGE_SCROLL_STATE_STEP = 144;
 
 export const CHAT_PREVIEW_DECRYPT_LIMIT = 16;
 
@@ -41,7 +43,6 @@ export const HISTORY_PAGE_SIZE_DESKTOP = 36;
 
 export const HISTORY_PAGE_SIZE_MOBILE = 24;
 
-export const MESSAGE_HISTORY_LOAD_THRESHOLD = 180;
 
 export const SCROLL_TO_BOTTOM_BUTTON_THRESHOLD = 280;
 

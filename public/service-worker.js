@@ -316,7 +316,7 @@ async function decryptShared(chatId, cipherText, iv, keyVersionStr) {
   }
   const keyObj = entry.keys.find(k => k.version === keyVersion);
   if (!keyObj) throw new Error("Key version mismatch");
-
+  
   const key = await crypto.subtle.importKey(
     "raw",
     fromBase64(keyObj.keyBase64),
@@ -378,7 +378,7 @@ self.addEventListener("push", (event) => {
     }
 
     recentMessages.set(payload.messageId, now());
-
+    
     // Attempt secure fetch and local decryption
     const defaultBody = await notificationLanguage() === "ru" ? "Новое сообщение" : "New message";
     let displayBody = defaultBody;
@@ -404,7 +404,9 @@ self.addEventListener("push", (event) => {
     // The chat may have opened while the payload was fetched or decrypted.
     if (await hasVisibleClientForChat(payload.chatId)) return;
     await self.registration.showNotification(payload.senderName, {
-      body: messageNotificationPreview(displayBody, await notificationLanguage()),
+      body: payload.messageId.startsWith("gift:")
+        ? (await notificationLanguage() === "ru" ? "Подарок" : "Gift")
+        : messageNotificationPreview(displayBody, await notificationLanguage()),
       icon: payload.icon,
       badge: FALLBACK_ICON,
       tag: `message:${payload.messageId}`,

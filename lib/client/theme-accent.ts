@@ -1,16 +1,15 @@
 import type { LiveBackgroundNeatPreset } from "./live-background";
+import { customThemeTextColor, type CustomChatTheme } from "./custom-chat-theme";
 
-export function getUiAccentTokensByPreset(preset: LiveBackgroundNeatPreset) {
-  if (preset === "none") {
-    return {
-      text: "rgba(244, 244, 245, 0.94)",
-      solid: "#f1f2f4",
-      contrast: "#111315",
-      surface: "rgba(255, 255, 255, 0.12)",
-      surfaceStrong: "rgba(255, 255, 255, 0.19)",
-      ring: "rgba(255, 255, 255, 0.16)",
-      glow: "rgba(255, 255, 255, 0.08)",
-    };
+export function getUiAccentTokensByPreset(preset: LiveBackgroundNeatPreset, light = false, custom?: CustomChatTheme | null) {
+  if (custom) {
+    const solid = custom.outgoingBottom;
+    return { text: solid, solid, contrast: customThemeTextColor({ ...custom, outgoingTop: solid }), surface: `${solid}18`, surfaceStrong: `${solid}2e`, ring: `${solid}55`, glow: `${solid}22` };
+  }
+  if (light || preset === "none") {
+    const colors: Record<LiveBackgroundNeatPreset, string> = { none: "#8052d9", neon: "#8052d9", emerald: "#228855", ocean: "#2585c2", midnight: "#5855c9", sunset: "#cb6826", aurora: "#168b7b", violet: "#9543ce", crimson: "#cf3d64", mono: "#667789", frost: "#258eae", lava: "#d44a3a" };
+    const solid = preset === "none" && light ? "#228855" : colors[preset];
+    return { text: light ? solid : "#c4adff", solid, contrast: "#ffffff", surface: `${solid}18`, surfaceStrong: `${solid}2e`, ring: `${solid}55`, glow: `${solid}22` };
   }
 
   switch (preset) {
@@ -67,8 +66,9 @@ export function getUiAccentTokensByPreset(preset: LiveBackgroundNeatPreset) {
         ring: "rgba(201, 208, 220, 0.26)",
         glow: "rgba(201, 208, 220, 0.10)",
       };
-    case "neon":
     case "violet":
+      return { text: "#dec5ff", solid: "#b992f3", contrast: "#1c092d", surface: "#b992f326", surfaceStrong: "#b992f340", ring: "#b992f34d", glow: "#b992f324" };
+    case "neon":
     case "midnight":
     default:
       return {
@@ -82,3 +82,4 @@ export function getUiAccentTokensByPreset(preset: LiveBackgroundNeatPreset) {
       };
   }
 }
+

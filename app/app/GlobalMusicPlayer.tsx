@@ -1,4 +1,7 @@
 "use client";
+
+import MiniPlayerWave from "./MiniPlayerWave";
+import { LiquidSlider } from "@/components/ui/liquid-slider";
 import { translate as t } from "@/lib/i18n/translate";
 import { useTranslation } from "@/components/LocaleProvider";
 
@@ -6,16 +9,34 @@ import { useTranslation } from "@/components/LocaleProvider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
-import { Music2, Pause, Play, SkipBack, SkipForward, X, Shuffle, Repeat, Share, ArrowLeftRight } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Music2, X, Share, ArrowUpDown, Repeat, Volume2, VolumeX } from "lucide-react";
+import { FaPlay, FaPause, FaBackward, FaForward } from "react-icons/fa";
+import { useTheme } from "next-themes";
+import { getUiAccentTokensByPreset } from "@/lib/client/theme-accent";
 import { isSameProfileMusic, prepareProfileMusicMedia } from "@/lib/client/music-profile";
 import { requestMusicShare } from "@/lib/client/music-share";
+import { publishMusicState } from "@/lib/client/music-playback";
+import { MESSAGES_DELETED_EVENT, readActiveDeletedMessages } from "@/lib/client/deleted-messages";
 import { apiRequest } from "@/lib/client/http";
 import { useMediaPortalTarget } from "@/lib/client/media-portal-targets";
 import { showAppToast } from "@/lib/client/app-toast";
+import { loadEncryptedMediaBlob } from "@/lib/client/media-crypto";
+import { useResolvedMediaUrl } from "@/lib/client/use-resolved-media-url";
 import { CALL_PLAYBACK_CHANGED, isCallPlaybackActive } from "@/lib/client/call-playback";
-import { getChatHeaderVisualStyle } from "@/lib/client/panel-visual";
-import { LIVE_BACKGROUND_STORAGE_KEY, LIVE_BACKGROUND_UPDATED_EVENT, loadLiveBackgroundSettings } from "@/lib/client/live-background";
+import { getChatHeaderVisualStyle, getProfileMenuVisualStyle } from "@/lib/client/panel-visual";
+import playerStyles from "./GlobalMusicPlayer.module.css";
+import { DEFAULT_LIVE_BACKGROUND_SETTINGS, LIVE_BACKGROUND_STORAGE_KEY, LIVE_BACKGROUND_UPDATED_EVENT, loadLiveBackgroundSettings } from "@/lib/client/live-background";
+
+type MusicPlayRequest = {
+  messageId?: string;
+  url?: string;
+  label?: string;
+  title?: string;
+  author?: string;
+  coverUrl?: string;
+  userInitiated?: boolean;
+};
 
 function deriveLabelFromUrl(url: string) {
   try {
@@ -30,26 +51,34 @@ function deriveLabelFromUrl(url: string) {
   }
 }
 
+const DESKTOP_EXPAND_EASE = [0.22, 1, 0.36, 1] as const;
+
 export default function GlobalMusicPlayer() {
   const t = useTranslation();
   const pathname = usePathname();
   const router = useRouter();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackUrlRef = useRef("");
-  const playingRef = useRef(false);
+  const trackMessageIdRef = useRef<string | undefined>(undefined);
+  const scrub = useRef<{ pointerId: number; resume: boolean; position: number } | null>(null);
+  const ownedUrl = useRef("");
   const playRequestSeqRef = useRef(0);
-  const historyRef = useRef<Array<{ url: string; label: string; title: string; author: string; coverUrl: string }>>([]);
-  const HISTORY_KEY = "eclipse_music_history";
+  const fadeCancelRef = useRef<(() => void) | null>(null);
+  const fadePromiseRef = useRef<Promise<void> | null>(null);
 
   const [trackUrl, setTrackUrl] = useState("");
+  const [trackMessageId, setTrackMessageId] = useState<string>();
   const [trackLabel, setTrackLabel] = useState("");
   const [trackTitle, setTrackTitle] = useState("");
   const [trackAuthor, setTrackAuthor] = useState("");
   const [trackCoverUrl, setTrackCoverUrl] = useState("");
   const [visible, setVisible] = useState(false);
+  const resolvedTrackCoverUrl = useResolvedMediaUrl(trackCoverUrl, visible);
   const [playing, setPlaying] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const reducedMotion = useReducedMotion();
   const [expanded, setExpanded] = useState(false);
+  const [expandOrigin, setExpandOrigin] = useState({ x: 0, y: 0 });
   const [durationMs, setDurationMs] = useState(0);
   const [positionMs, setPositionMs] = useState(0);
   const [trackSaved, setTrackSaved] = useState(false);
@@ -57,23 +86,71 @@ export default function GlobalMusicPlayer() {
   const [profileMusicRevision, setProfileMusicRevision] = useState(0);
   const [savingToProfile, setSavingToProfile] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
-  const [isShuffle, setIsShuffle] = useState(false);
+  const [queue, setQueue] = useState<MusicPlayRequest[]>([]);
+  const [reverse, setReverse] = useState(false);
   const [isLoop, setIsLoop] = useState(false);
-  const [transparentVisual, setTransparentVisual] = useState(true);
+  const [appearance, setAppearance] = useState(DEFAULT_LIVE_BACKGROUND_SETTINGS);
+  const transparentVisual = appearance.transparentVisual ?? true;
+  const { resolvedTheme, forcedTheme } = useTheme();
+  const progressAccent = getUiAccentTokensByPreset(appearance.neatPreset, (forcedTheme ?? resolvedTheme) === "light", appearance.customThemeEnabled ? appearance.customTheme : null).solid;
   const [inCall, setInCall] = useState(isCallPlaybackActive);
   const isAppRoute = pathname?.startsWith("/app") ?? false;
   const listTarget = useMediaPortalTarget("global-music-list-slot", isAppRoute);
   const chatTarget = useMediaPortalTarget("global-music-chat-slot", isAppRoute);
   const miniPlayerStyle = useMemo(() => ({ ...getChatHeaderVisualStyle(transparentVisual), border: 0, borderRadius: 999 }), [transparentVisual]);
 
+  const cancelFade = useCallback(() => {
+    fadeCancelRef.current?.();
+  }, []);
+
+  const fadeOutAndPause = useCallback((durationMs = 220): Promise<void> => {
+    if (fadePromiseRef.current) return fadePromiseRef.current;
+    const audio = audioRef.current;
+    scrub.current = null;
+    playRequestSeqRef.current++;
+    if (!audio || audio.paused) {
+      audio?.pause();
+      setPlaying(false);
+      return Promise.resolve();
+    }
+    const start = performance.now();
+    const startVolume = audio.volume;
+    const promise = new Promise<void>(resolve => {
+      let done = false;
+      const finish = (pauseAudio: boolean) => {
+        if (done) return;
+        done = true;
+        window.clearInterval(timer);
+        if (fadeCancelRef.current === abort) fadeCancelRef.current = null;
+        if (fadePromiseRef.current === promise) fadePromiseRef.current = null;
+        if (pauseAudio) {
+          audio.pause();
+          setPlaying(false);
+        }
+        audio.volume = startVolume;
+        resolve();
+      };
+      const abort = () => finish(false);
+      fadeCancelRef.current = abort;
+      const timer = window.setInterval(() => {
+        const progress = Math.min(1, (performance.now() - start) / durationMs);
+        if (progress >= 1 || audio.paused) {
+          finish(true);
+        } else {
+          audio.volume = startVolume * (1 - progress) ** 2;
+        }
+      }, 16);
+    });
+    fadePromiseRef.current = promise;
+    return promise;
+  }, []);
+
   useEffect(() => {
     const sync = () => {
       const active = isCallPlaybackActive();
       setInCall(active);
       if (active) {
-        audioRef.current?.pause();
-        playingRef.current = false;
-        setPlaying(false);
+        void fadeOutAndPause(220);
         setExpanded(false);
         window.dispatchEvent(new CustomEvent("eclipse:voice-hide"));
       }
@@ -81,10 +158,10 @@ export default function GlobalMusicPlayer() {
     sync();
     window.addEventListener(CALL_PLAYBACK_CHANGED, sync);
     return () => window.removeEventListener(CALL_PLAYBACK_CHANGED, sync);
-  }, []);
+  }, [fadeOutAndPause]);
 
   useEffect(() => {
-    const sync = () => setTransparentVisual(loadLiveBackgroundSettings().transparentVisual ?? true);
+    const sync = () => setAppearance(loadLiveBackgroundSettings());
     const onStorage = (event: StorageEvent) => {
       if (!event.key || event.key === LIVE_BACKGROUND_STORAGE_KEY) sync();
     };
@@ -97,47 +174,130 @@ export default function GlobalMusicPlayer() {
     };
   }, []);
 
-  const [volume] = useState<number>(() => {
+  const [volume, setVolume] = useState<number>(() => {
     if (typeof window !== "undefined") {
       try {
         const saved = window.localStorage.getItem("eclipse_music_volume");
         if (saved !== null) {
           const val = Number.parseFloat(saved);
-          if (Number.isFinite(val) && val > 0 && val <= 1) return val;
+          if (Number.isFinite(val) && val >= 0 && val <= 1) return val;
         }
       } catch {}
     }
     return 1;
   });
+  const [miniVolOpen, setMiniVolOpen] = useState(false);
+  const [miniVolPos, setMiniVolPos] = useState<{ top: number; left: number } | null>(null);
+  const miniVolBtnRef = useRef<HTMLButtonElement | null>(null);
+  const miniVolPanelRef = useRef<HTMLDivElement | null>(null);
+  const miniVolCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearMiniVolTimer = useCallback(() => {
+    if (miniVolCloseTimerRef.current !== null) {
+      clearTimeout(miniVolCloseTimerRef.current);
+      miniVolCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const positionMiniVol = useCallback((anchor: HTMLElement | null) => {
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const panelWidth = 34;
+    const left = Math.max(8, Math.min(window.innerWidth - panelWidth - 8, rect.left + rect.width / 2 - panelWidth / 2));
+    setMiniVolPos({ top: rect.bottom + 8, left });
+  }, []);
+
+  const openMiniVol = useCallback((anchor?: HTMLElement | null) => {
+    clearMiniVolTimer();
+    positionMiniVol(anchor ?? miniVolBtnRef.current);
+    setMiniVolOpen(true);
+  }, [clearMiniVolTimer, positionMiniVol]);
+
+  const scheduleCloseMiniVol = useCallback(() => {
+    clearMiniVolTimer();
+    miniVolCloseTimerRef.current = setTimeout(() => {
+      miniVolCloseTimerRef.current = null;
+      setMiniVolOpen(false);
+    }, 180);
+  }, [clearMiniVolTimer]);
+
+  const handleVolumeChange = useCallback((next: number) => {
+    cancelFade();
+    const clamped = Math.max(0, Math.min(1, next));
+    setVolume(clamped);
+    if (audioRef.current) {
+      audioRef.current.volume = clamped;
+      audioRef.current.muted = clamped === 0;
+    }
+    try { window.localStorage.setItem("eclipse_music_volume", String(clamped)); } catch {}
+  }, [cancelFade]);
+
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+
+  useEffect(() => () => clearMiniVolTimer(), [clearMiniVolTimer]);
+
+  useEffect(() => {
+    if (!miniVolOpen) return;
+    const panel = miniVolPanelRef.current;
+    if (!panel) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const delta = event.deltaY < 0 ? 0.05 : -0.05;
+      handleVolumeChange(Math.round((volumeRef.current + delta) * 100) / 100);
+    };
+    panel.addEventListener("wheel", onWheel, { passive: false });
+    return () => panel.removeEventListener("wheel", onWheel);
+  }, [miniVolOpen, handleVolumeChange]);
+
+  useEffect(() => {
+    if (!miniVolOpen) return;
+    if (!visible || expanded || inCall) {
+      setMiniVolOpen(false);
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (miniVolBtnRef.current?.contains(target) || miniVolPanelRef.current?.contains(target)) return;
+      setMiniVolOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMiniVolOpen(false);
+    };
+    const onResize = () => positionMiniVol(miniVolBtnRef.current);
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [miniVolOpen, visible, expanded, inCall, positionMiniVol]);
   const progressPercent = useMemo(() => {
     if (!durationMs) return 0;
     return Math.min(100, Math.max(0, (positionMs / durationMs) * 100));
   }, [durationMs, positionMs]);
 
-  useEffect(() => {
-    playingRef.current = playing;
-  }, [playing]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
       (window as any).__eclipseMusicActive = Boolean(visible && trackUrl);
     }
-    window.dispatchEvent(
-      new CustomEvent("eclipse:music-state", {
-        detail: {
-          url: trackUrl,
-          label: trackLabel,
-          title: trackTitle,
-          author: trackAuthor,
-          coverUrl: trackCoverUrl,
-          playing,
-          visible,
-          durationMs,
-          positionMs,
-        },
-      }),
-    );
-  }, [durationMs, playing, positionMs, trackAuthor, trackCoverUrl, trackLabel, trackTitle, trackUrl, visible]);
+    publishMusicState({
+      messageId: trackMessageId,
+      url: trackUrl,
+      label: trackLabel,
+      title: trackTitle,
+      author: trackAuthor,
+      coverUrl: trackCoverUrl,
+      playing,
+      visible,
+      durationMs,
+      positionMs,
+    });
+  }, [durationMs, playing, positionMs, trackAuthor, trackCoverUrl, trackLabel, trackMessageId, trackTitle, trackUrl, visible]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 767px)");
@@ -157,38 +317,35 @@ export default function GlobalMusicPlayer() {
       window.removeEventListener("eclipse:mobile-chat-visibility", onMobileChatVisibility as EventListener);
   }, []);
 
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(HISTORY_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Array<{ url: string; label?: string; title?: string; author?: string; coverUrl?: string }>;
-      if (Array.isArray(parsed)) {
-        historyRef.current = parsed
-          .filter((item) => typeof item.url === "string" && item.url.trim())
-          .map((item) => ({
-            url: item.url.trim(),
-            label: (item.label ?? "").trim(),
-            title: (item.title ?? "").trim(),
-            author: (item.author ?? "").trim(),
-            coverUrl: (item.coverUrl ?? "").trim(),
-          }));
-      }
-    } catch {
-      historyRef.current = [];
-    }
+  const releaseSource = useCallback(() => {
+    if (ownedUrl.current) URL.revokeObjectURL(ownedUrl.current);
+    ownedUrl.current = "";
   }, []);
 
-  const saveHistory = useCallback(() => {
-    try {
-      const serialized = JSON.stringify(historyRef.current.slice(0, 50));
-      window.localStorage.setItem(HISTORY_KEY, serialized);
-    } catch {
-      // ignore
-    }
-  }, []);
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      cancelFade();
+      playRequestSeqRef.current++;
+      audio?.pause();
+      releaseSource();
+    };
+  }, [cancelFade, releaseSource]);
+
+  const resumeAudio = useCallback((audio: HTMLAudioElement) => {
+    if (isCallPlaybackActive()) return;
+    cancelFade();
+    audio.volume = volume;
+    if (audio.ended) audio.currentTime = 0;
+    const seq = playRequestSeqRef.current;
+    void audio.play().catch(() => {
+      if (seq === playRequestSeqRef.current && audio.paused) setPlaying(false);
+    });
+  }, [cancelFade, volume]);
 
   const handlePlayRequest = useCallback(
-    (payload: { url?: string; label?: string; title?: string; author?: string; coverUrl?: string; userInitiated?: boolean }) => {
+    async (payload: MusicPlayRequest, fromQueue = false) => {
+      if (payload.messageId && readActiveDeletedMessages().has(payload.messageId)) return;
       if (isCallPlaybackActive()) {
         showAppToast({ type: "error", title: t("Вы сейчас в звонке.") });
         return;
@@ -196,6 +353,11 @@ export default function GlobalMusicPlayer() {
       const playSeq = ++playRequestSeqRef.current;
       const url = (payload.url ?? "").trim();
       if (!url) return;
+      if (!fromQueue) {
+        const request = { messageId: payload.messageId, tracks: [] as MusicPlayRequest[] };
+        if (payload.messageId) window.dispatchEvent(new CustomEvent("eclipse:music-queue", { detail: request }));
+        setQueue(request.tracks.filter(item => item.url && item.messageId && !readActiveDeletedMessages().has(item.messageId)));
+      }
       const title = (payload.title ?? "").trim() || deriveLabelFromUrl(url);
       const author = (payload.author ?? "").trim();
       const coverUrl = (payload.coverUrl ?? "").trim();
@@ -203,72 +365,63 @@ export default function GlobalMusicPlayer() {
       const label = author ? `${labelBase} — ${author}` : labelBase;
       window.dispatchEvent(new CustomEvent("eclipse:voice-hide"));
 
-      if (url === trackUrlRef.current) {
+      const audio = audioRef.current;
+      if (!audio) return;
+      scrub.current = null;
+      if (url === trackUrlRef.current && payload.messageId === trackMessageIdRef.current &&
+          audio.hasAttribute("src") && !audio.error) {
         // A caption edit or recovered embedded tags can update the same track.
         // Keep explicit metadata fresh without restarting its playback position.
         if (payload.title !== undefined) setTrackTitle(title);
         if (payload.author !== undefined) setTrackAuthor(author);
         if (payload.coverUrl !== undefined) setTrackCoverUrl(coverUrl);
         setTrackLabel(label);
-        historyRef.current = historyRef.current.map(track => track.url === url ? {
-          ...track, label,
-          ...(payload.title !== undefined ? { title } : {}),
-          ...(payload.author !== undefined ? { author } : {}),
-          ...(payload.coverUrl !== undefined ? { coverUrl } : {}),
-        } : track);
-        saveHistory();
-        const audio = audioRef.current;
-        if (!audio) return;
-        if (playingRef.current) {
-          audio.pause();
-          setPlaying(false);
-        } else {
-          const playPromise = audio.play();
-          if (playPromise?.catch) {
-            playPromise.catch(() => {});
-          }
-          setPlaying(true);
-        }
+        if (!audio.paused) audio.pause();
+        else resumeAudio(audio);
         setVisible(true);
         setExpanded(false);
         return;
       }
 
       setTrackUrl(url);
+      setTrackMessageId(payload.messageId);
       setTrackLabel(label);
       setTrackTitle(title);
       setTrackAuthor(author);
       setTrackCoverUrl(coverUrl);
       setVisible(true);
-      setExpanded(false);
+      if (!fromQueue) setExpanded(false);
       setPositionMs(0);
       setDurationMs(0);
       setTrackSaved(false);
 
       trackUrlRef.current = url;
-      historyRef.current = [
-        { url, label, title, author, coverUrl },
-        ...historyRef.current.filter((item) => item.url !== url),
-      ].slice(0, 50);
-      saveHistory();
-
-      const audio = audioRef.current;
-      if (!audio) return;
-      audio.src = url;
-      audio.load();
-      if (payload.userInitiated) {
-        const playPromise = audio.play();
-        if (playPromise?.catch) {
-          playPromise.catch(() => {});
+      trackMessageIdRef.current = payload.messageId;
+      audio.pause();
+      releaseSource();
+      let playableUrl = url;
+      if (url.includes("#eclipse-e2e=")) {
+        audio.removeAttribute("src");
+        audio.load();
+        try {
+          const blob = await loadEncryptedMediaBlob(url);
+          if (playSeq !== playRequestSeqRef.current || isCallPlaybackActive()) return;
+          // A cache eviction must not invalidate the active track during a seek or replay.
+          playableUrl = ownedUrl.current = URL.createObjectURL(blob);
+        } catch {
+          if (playSeq === playRequestSeqRef.current) {
+            setPlaying(false);
+            showAppToast({ type: "error", title: t("Файл недоступен") });
+          }
+          return;
         }
-        setPlaying(true);
-      } else {
-        setPlaying(false);
       }
-
-      if (playSeq !== playRequestSeqRef.current) return;
+      if (playSeq !== playRequestSeqRef.current || isCallPlaybackActive()) return;
+      audio.src = playableUrl;
+      audio.load();
+      if (payload.userInitiated) resumeAudio(audio);
     },
-    [],
+    [releaseSource, resumeAudio, t],
   );
 
   useEffect(() => {
@@ -279,20 +432,26 @@ export default function GlobalMusicPlayer() {
       setDurationMs(Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : 0);
     };
     const handleTimeUpdate = () => {
+      if (scrub.current) return;
       setPositionMs(Math.max(0, Math.round(audio.currentTime * 1000)));
     };
+    const syncPlayback = () => setPlaying(!audio.paused && !audio.ended && !audio.error);
     const handleEnded = () => {
-      setPlaying(false);
-      if (isCallPlaybackActive()) return;
-      const history = historyRef.current;
-      if (history.length > 1) {
-        const next = history[1];
-        handlePlayRequest({ ...next, userInitiated: true });
+      if (!audio.ended) return;
+      const current = queue.findIndex(track => track.messageId === trackMessageIdRef.current);
+      const next = current >= 0 ? queue[current + (reverse ? -1 : 1)] : null;
+      if (next && !audio.loop) {
+        void handlePlayRequest({ ...next, userInitiated: true }, true);
+        return;
       }
+      scrub.current = null;
+      audio.currentTime = 0;
+      setPositionMs(0);
+      setPlaying(false);
     };
-
     const handleError = () => {
-      console.warn("[GlobalMusicPlayer] Audio error:", audio?.error);
+      if (!audio.error || !audio.hasAttribute("src")) return;
+      scrub.current = null;
       setPlaying(false);
       showAppToast({
         title: t("Не удалось воспроизвести аудио"),
@@ -303,51 +462,83 @@ export default function GlobalMusicPlayer() {
 
     audio.addEventListener("loadedmetadata", handleLoaded);
     audio.addEventListener("timeupdate", handleTimeUpdate);
+    audio.addEventListener("play", syncPlayback);
+    audio.addEventListener("pause", syncPlayback);
     audio.addEventListener("ended", handleEnded);
     audio.addEventListener("error", handleError);
 
     return () => {
       audio.removeEventListener("loadedmetadata", handleLoaded);
       audio.removeEventListener("timeupdate", handleTimeUpdate);
+      audio.removeEventListener("play", syncPlayback);
+      audio.removeEventListener("pause", syncPlayback);
       audio.removeEventListener("ended", handleEnded);
       audio.removeEventListener("error", handleError);
     };
-  }, [handlePlayRequest, t]);
+  }, [t, queue, reverse, handlePlayRequest]);
 
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.volume = volume;
-      audioRef.current.muted = false;
+      audioRef.current.muted = volume === 0;
     }
   }, [trackUrl, volume]);
 
   useEffect(() => {
     const onPlay = (event: Event) => {
-      const custom = event as CustomEvent<{ url?: string; label?: string; userInitiated?: boolean }>;
+      const custom = event as CustomEvent<MusicPlayRequest>;
       handlePlayRequest(custom.detail ?? {});
     };
     const onPause = () => {
-      const audio = audioRef.current;
-      if (audio) audio.pause();
-      setPlaying(false);
+      void fadeOutAndPause(220);
     };
+    const beforeRecording = (event: Event) => {
+      const waits = (event as CustomEvent<Promise<void>[]>).detail;
+      waits.push(fadeOutAndPause(190));
+    };
+    window.addEventListener("eclipse:music-before-record", beforeRecording);
     const onHide = () => {
-      const audio = audioRef.current;
-      if (audio) audio.pause();
+      void fadeOutAndPause(220);
+      setVisible(false);
+      setExpanded(false);
+    };
+    const clearTrack = () => {
+      cancelFade();
+      scrub.current = null;
+      setQueue([]);
+      audioRef.current?.pause();
       setPlaying(false);
       setVisible(false);
       setExpanded(false);
+      audioRef.current?.removeAttribute("src");
+      audioRef.current?.load();
+      trackUrlRef.current = "";
+      trackMessageIdRef.current = undefined;
+      releaseSource();
+      setTrackMessageId(undefined);
+      setTrackUrl(""); setTrackCoverUrl("");
+    };
+    const onCacheCleared = clearTrack;
+    const onDeleted = (event: Event) => {
+      const ids = (event as CustomEvent<ReadonlySet<string>>).detail;
+      setQueue(items => items.filter(item => !item.messageId || !ids.has(item.messageId)));
+      if (trackMessageIdRef.current && ids.has(trackMessageIdRef.current)) clearTrack();
     };
 
     window.addEventListener("eclipse:music-play", onPlay as EventListener);
     window.addEventListener("eclipse:music-pause", onPause);
     window.addEventListener("eclipse:music-hide", onHide);
+    window.addEventListener("eclipse:media-cache-cleared", onCacheCleared);
+    window.addEventListener(MESSAGES_DELETED_EVENT, onDeleted);
     return () => {
+      window.removeEventListener("eclipse:music-before-record", beforeRecording);
       window.removeEventListener("eclipse:music-play", onPlay as EventListener);
       window.removeEventListener("eclipse:music-pause", onPause);
       window.removeEventListener("eclipse:music-hide", onHide);
+      window.removeEventListener("eclipse:media-cache-cleared", onCacheCleared);
+      window.removeEventListener(MESSAGES_DELETED_EVENT, onDeleted);
     };
-  }, [handlePlayRequest]);
+  }, [cancelFade, fadeOutAndPause, handlePlayRequest, releaseSource]);
 
   useEffect(() => {
     (window as any).eclipseGlobalMusicPlay = handlePlayRequest;
@@ -380,7 +571,8 @@ export default function GlobalMusicPlayer() {
   const toggle = () => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (playing) {
+    scrub.current = null;
+    if (!audio.paused && !audio.error) {
       audio.pause();
       setPlaying(false);
       return;
@@ -390,31 +582,58 @@ export default function GlobalMusicPlayer() {
       showAppToast({ type: "error", title: t("Вы сейчас в звонке.") });
       return;
     }
-    const playPromise = audio.play();
-    if (playPromise?.catch) {
-      playPromise.catch(() => {});
+    if (!audio.hasAttribute("src") || audio.error) {
+      void handlePlayRequest({ url: trackUrl, messageId: trackMessageId, title: trackTitle,
+        author: trackAuthor, coverUrl: trackCoverUrl, userInitiated: true });
+    } else {
+      resumeAudio(audio);
     }
-    setPlaying(true);
   };
 
-  const seekBy = (deltaMs: number) => {
-    const audio = audioRef.current;
-    if (!audio || !durationMs) return;
-    const next = Math.max(0, Math.min(durationMs, Math.round(audio.currentTime * 1000 + deltaMs)));
-    audio.currentTime = next / 1000;
-    setPositionMs(next);
-  };
-
-  const seekToMs = (valueMs: number) => {
-    if (!durationMs) return;
+  const index = queue.findIndex(track => track.messageId === trackMessageId);
+  const hasQueue = index >= 0 && queue.length > 1;
+  const step = (direction: -1 | 1) => {
     const audio = audioRef.current;
     if (!audio) return;
-    const next = Math.max(0, Math.min(durationMs, Math.round(valueMs)));
-    audio.currentTime = next / 1000;
-    setPositionMs(next);
+    if (direction === -1 && (!hasQueue || audio.currentTime > 5)) {
+      audio.currentTime = 0;
+      setPositionMs(0);
+      return;
+    }
+    if (!hasQueue) return;
+    const next = (index + (reverse ? -direction : direction) + queue.length) % queue.length;
+    void handlePlayRequest({ ...queue[next], userInitiated: true }, true);
+  };
+
+  const handleScrubStart = () => {
+    const audio = audioRef.current;
+    if (!audio || !durationMs || audio.error) return;
+    scrub.current = { pointerId: 1, resume: !audio.paused, position: audio.currentTime * 1000 };
+    audio.pause();
+  };
+
+  const handleScrubChange = (next: number) => {
+    const audio = audioRef.current;
+    if (!audio || !durationMs || audio.error) return;
+    const clamped = Math.max(0, Math.min(durationMs, next));
+    if (scrub.current) scrub.current.position = clamped;
+    else audio.currentTime = clamped / 1000;
+    setPositionMs(clamped);
+  };
+
+  const handleScrubEnd = (finalValue: number) => {
+    const drag = scrub.current;
+    const audio = audioRef.current;
+    if (!drag || !audio) return;
+    scrub.current = null;
+    audio.currentTime = Math.max(0, Math.min(durationMs, finalValue)) / 1000;
+    setPositionMs(Math.round(audio.currentTime * 1000));
+    if (drag.resume) resumeAudio(audio);
   };
 
   const close = () => {
+    scrub.current = null;
+    playRequestSeqRef.current++;
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
@@ -424,7 +643,33 @@ export default function GlobalMusicPlayer() {
     setExpanded(false);
   };
 
+  const openExpanded = () => {
+    if (!isMobile) {
+      const slot = document.querySelector<HTMLElement>('[data-music-mini-player="list"]') ?? document.getElementById("global-music-list-slot");
+      if (slot) {
+        const rect = slot.getBoundingClientRect();
+        setExpandOrigin({
+          x: Math.round(rect.left + rect.width / 2 - window.innerWidth / 2),
+          y: Math.round(rect.top + Math.max(18, rect.height / 2) - window.innerHeight / 2),
+        });
+      } else {
+        setExpandOrigin({ x: 0, y: 0 });
+      }
+    }
+    setExpanded(true);
+  };
+
   const closeExpanded = () => {
+    if (!isMobile) {
+      const slot = document.getElementById("global-music-list-slot");
+      if (slot) {
+        const rect = slot.getBoundingClientRect();
+        setExpandOrigin({
+          x: Math.round(rect.left + rect.width / 2 - window.innerWidth / 2),
+          y: Math.round(rect.top + 18 - window.innerHeight / 2),
+        });
+      }
+    }
     setExpanded(false);
   };
 
@@ -517,21 +762,24 @@ export default function GlobalMusicPlayer() {
   const shouldShowChatPlayer = !inCall && isAppRoute && visible && !!trackUrl && isMobile && mobileChatOpen;
   const shouldMarquee = trackLabel.trim().length > 24;
 
-  const renderMiniPlayer = (variant: "list" | "chat") => (
+  const renderMiniPlayer = (variant: "list" | "chat") => {
+    const collapseListPlayer = variant === "list" && expanded && !isMobile;
+    return (
     <motion.div
-      initial={{ opacity: 0, y: -8, scale: 0.98, filter: "blur(4px)" }}
-      animate={{ opacity: 1, y: 0, scale: 1, filter: "none" }}
-      exit={{ opacity: 0, y: -7, scale: 0.985, filter: "blur(3px)" }}
-      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-      className="w-full"
+      initial={{ opacity: 0, height: 0, y: -6 }}
+      animate={collapseListPlayer ? { opacity: 0, height: 0, y: -4 } : { opacity: 1, height: 36, y: 0 }}
+      exit={{ opacity: 0, height: 0, y: -6 }}
+      transition={{ duration: reducedMotion ? 0 : 0.3, ease: DESKTOP_EXPAND_EASE }}
+      data-music-slot-collapsed={collapseListPlayer ? "true" : undefined}
+      className={playerStyles.coveredByPanel + " w-full overflow-hidden" + (collapseListPlayer ? " pointer-events-none" : "")}
     >
       <div
-        onClick={() => setExpanded(true)}
         data-music-mini-player={variant}
         style={miniPlayerStyle}
         className="relative isolate cursor-pointer overflow-hidden rounded-full h-9 px-3 transition-colors flex items-center border-0 outline-none ring-0"
       >
-        <div className="relative flex w-full min-w-0 items-center gap-2">
+        <MiniPlayerWave glass={transparentVisual} progress={progressPercent} playing={playing} accent={progressAccent} onOpen={openExpanded} />
+        <div className="relative z-10 pointer-events-none [&>button]:pointer-events-auto flex w-full min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={(event) => {
@@ -541,7 +789,7 @@ export default function GlobalMusicPlayer() {
             className="grid h-6 w-6 shrink-0 place-items-center text-zinc-300 transition-colors hover:text-white"
             aria-label={playing ? t("Пауза") : t("Воспроизвести")}
           >
-            {playing ? <Pause size={13} fill="currentColor" strokeWidth={0} /> : <Play size={13} fill="currentColor" strokeWidth={0} className="translate-x-[1px]" />}
+            {playing ? <FaPause size={13} /> : <FaPlay size={13} className="translate-x-[1px]" />}
           </button>
 
           <div className="flex h-6 min-w-0 flex-1 items-center overflow-hidden">
@@ -566,6 +814,30 @@ export default function GlobalMusicPlayer() {
           </span>
 
           <button
+            ref={miniVolBtnRef}
+            type="button"
+            aria-label={t("Громкость")}
+            aria-expanded={miniVolOpen}
+            onPointerEnter={event => {
+              if (!isMobile && event.pointerType === "mouse") openMiniVol(event.currentTarget);
+            }}
+            onPointerLeave={event => {
+              if (!isMobile && event.pointerType === "mouse") scheduleCloseMiniVol();
+            }}
+            onClick={event => {
+              event.stopPropagation();
+              if (miniVolOpen && isMobile) {
+                setMiniVolOpen(false);
+              } else {
+                openMiniVol(event.currentTarget);
+              }
+            }}
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            {volume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
+
+          <button
             type="button"
             onClick={(event) => {
               event.stopPropagation();
@@ -577,37 +849,7 @@ export default function GlobalMusicPlayer() {
             <X size={14} />
           </button>
         </div>
-        <input
-          type="range"
-          min={0}
-          max={Math.max(1, durationMs)}
-          step={100}
-          value={Math.min(positionMs, durationMs)}
-          onClick={(event) => event.stopPropagation()}
-          onChange={(event) => seekToMs(Number(event.target.value))}
-          aria-label={t("Прогресс музыки")}
-          className="music-mini-progress absolute bottom-0 left-0 right-0 block h-[1.5px] w-full cursor-pointer"
-          style={{
-            background: `linear-gradient(to right, #ffffff ${progressPercent}%, rgba(255,255,255,0.08) ${progressPercent}%)`,
-          }}
-        />
-
         <style jsx>{`
-          .music-mini-progress {
-            appearance: none;
-            border-radius: 999px;
-          }
-          .music-mini-progress::-webkit-slider-thumb {
-            appearance: none;
-            width: 0;
-            height: 0;
-            border: 0;
-          }
-          .music-mini-progress::-moz-range-thumb {
-            width: 0;
-            height: 0;
-            border: 0;
-          }
           @keyframes track-marquee {
             0% {
               transform: translateX(0);
@@ -619,54 +861,68 @@ export default function GlobalMusicPlayer() {
         `}</style>
       </div>
     </motion.div>
-  );
+    );
+  };
 
   return (
     <>
       <AnimatePresence>
         {expanded ? (
-          <motion.div
-            className="fixed inset-0 z-[250]"
+          <motion.button
+            key="music-backdrop"
+            type="button"
+            aria-label={t("Закрыть плеер")}
+            className={playerStyles.coveredByPanel + " fixed inset-0 z-[250] bg-black/65"}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: reducedMotion ? 0 : 0.22 }}
+            onClick={closeExpanded}
+          />
+        ) : null}
+      </AnimatePresence>
+      <AnimatePresence>
+        {expanded ? (
+          <motion.div
+            key={isMobile ? "music-sheet-mobile" : "music-sheet-desktop"}
+            initial={
+              reducedMotion
+                ? false
+                : isMobile
+                  ? { y: "calc(100% + 36px)", opacity: 1 }
+                  : { x: expandOrigin.x, y: expandOrigin.y, scale: 0.34, opacity: 0, borderRadius: 64 }
+            }
+            animate={
+              isMobile
+                ? { y: 0, opacity: 1 }
+                : { x: 0, y: 0, scale: 1, opacity: 1, borderRadius: 26 }
+            }
+            exit={
+              reducedMotion
+                ? undefined
+                : isMobile
+                  ? { y: "calc(100% + 36px)", opacity: 1, transition: { duration: 0.24, ease: [0.4, 0, 0.8, 0.25] } }
+                  : { x: expandOrigin.x, y: expandOrigin.y, scale: 0.34, opacity: 0, borderRadius: 64, transition: { duration: 0.28, ease: [0.4, 0, 0.2, 1] } }
+            }
+            transition={{ duration: reducedMotion ? 0 : isMobile ? 0.34 : 0.36, ease: DESKTOP_EXPAND_EASE }}
+            style={{ borderRadius: 26 }}
+            data-expanded-music-player
+            className={playerStyles.coveredByPanel + " " + playerStyles.sheet + (isMobile ? " " + playerStyles.mobile : " " + playerStyles.desktop)}
           >
-            <button
-              type="button"
-              aria-label={t("Закрыть плеер")}
-              className="absolute inset-0 bg-black/60 backdrop-blur-[4px]"
-              onClick={closeExpanded}
-            />
-            <motion.div
-              initial={isMobile ? { y: "100%" } : { scale: 0.94, opacity: 0, y: "-46%" }}
-              animate={isMobile ? { y: 0 } : { scale: 1, opacity: 1, y: "-50%" }}
-              exit={isMobile ? { y: "100%" } : { scale: 0.94, opacity: 0, y: "-46%" }}
-              transition={
-                isMobile
-                  ? { type: "spring", damping: 30, stiffness: 350 }
-                  : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
-              }
-              className={
-                isMobile
-                  ? "absolute bottom-0 left-0 right-0 rounded-t-[32px] bg-[#161618] px-6 pb-[calc(env(safe-area-inset-bottom)+24px)] pt-6 shadow-[0_-20px_60px_rgba(0,0,0,0.7)] border-t border-white/[0.08] backdrop-blur-2xl"
-                  : "absolute left-1/2 top-1/2 w-[min(380px,calc(100vw-32px))] -translate-x-1/2 rounded-[28px] bg-[#161618] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.7)] border border-white/[0.08] backdrop-blur-2xl"
-              }
-            >
               {/* Track Row */}
               <div className="flex items-center gap-3.5">
-                <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[12px] bg-white/10 shadow-md flex items-center justify-center">
-                  {trackCoverUrl ? (
-                    <img src={trackCoverUrl} alt="" className="h-full w-full object-cover" />
+                <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[10px] bg-white/10 shadow-md flex items-center justify-center">
+                  {resolvedTrackCoverUrl ? (
+                    <img src={resolvedTrackCoverUrl} alt="" className="h-full w-full object-cover" />
                   ) : (
                     <Music2 size={22} className="text-zinc-400" />
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-semibold tracking-tight text-white leading-tight">
+                  <p className="truncate text-[17px] font-semibold tracking-tight text-white leading-tight">
                     {trackTitle || trackLabel || t("Музыка")}
                   </p>
-                  <p className="mt-0.5 truncate text-[13px] font-normal text-zinc-400 leading-tight">
+                  <p className="mt-0.5 truncate text-[15px] font-normal text-zinc-400 leading-tight">
                     {trackAuthor || t("Неизвестный исполнитель")}
                   </p>
                 </div>
@@ -676,66 +932,45 @@ export default function GlobalMusicPlayer() {
                     setExpanded(false);
                     if (pathname !== "/app") router.push("/app");
                   }}
-                  className="ml-auto grid h-9 w-9 shrink-0 place-items-center text-zinc-300 hover:text-white active:scale-95 transition disabled:opacity-40"><Share size={20} /></button>
+                  className="ml-auto grid h-9 w-9 shrink-0 place-items-center text-zinc-300 hover:text-white active:scale-95 transition disabled:opacity-40"><Share size={23} /></button>
               </div>
 
               {/* Progress Slider */}
-              <div className="mt-5 space-y-1.5">
-                <div className="relative flex items-center">
-                  <input
-                    type="range"
-                    min={0}
-                    max={Math.max(1, durationMs)}
-                    step={100}
-                    value={Math.min(positionMs, durationMs)}
-                    onChange={(event) => seekToMs(Number(event.target.value))}
-                    aria-label={t("Прогресс")}
-                    className="music-expanded-progress w-full cursor-pointer pointer-events-auto"
-                    style={{
-                      background: `linear-gradient(to right, #ffffff ${progressPercent}%, rgba(255,255,255,0.12) ${progressPercent}%)`,
-                    }}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[11px] font-medium tabular-nums text-zinc-500 px-0.5">
+              <div className="relative mt-5 space-y-1.5">
+                <LiquidSlider
+                  min={0}
+                  max={Math.max(1, durationMs)}
+                  step={1000}
+                  value={Math.min(positionMs, durationMs)}
+                  disabled={!durationMs}
+                  accentColor={progressAccent}
+                  ariaLabel={t("Прогресс")}
+                  onScrubStart={handleScrubStart}
+                  onChange={handleScrubChange}
+                  onScrubEnd={handleScrubEnd}
+                />
+                <div className="flex items-center justify-between text-[12px] font-medium tabular-nums text-zinc-400 px-0.5">
                   <span>{formatTime(positionMs)}</span>
                   <span>{formatTime(durationMs)}</span>
                 </div>
               </div>
 
-              {/* Playback Controls (Prev, Play/Pause, Next) */}
-              <div className="relative mt-5 flex items-center justify-center gap-7 px-7">
-                <button
-                  type="button"
-                  onClick={() => seekBy(-10000)}
-                  className="grid h-12 w-12 place-items-center text-white transition-transform active:scale-90 hover:opacity-80"
-                  aria-label={t("Назад")}
-                >
-                  <SkipBack size={28} fill="currentColor" />
+              <div className={playerStyles.controls}>
+                <button type="button" disabled={!hasQueue} aria-label={t("Обратный порядок")} aria-pressed={reverse} onClick={() => setReverse(value => !value)}>
+                  <ArrowUpDown size={22}/>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={toggle}
-                  className="grid h-14 w-14 place-items-center text-white transition-transform active:scale-95 hover:opacity-80"
-                  aria-label={playing ? t("Пауза") : t("Воспроизвести")}
-                >
-                  {playing ? (
-                    <Pause size={36} fill="currentColor" />
-                  ) : (
-                    <Play size={36} fill="currentColor" className="translate-x-[2px]" />
-                  )}
+                <button type="button" onClick={() => step(-1)} aria-label={hasQueue && positionMs <= 5000 ? t("Предыдущий трек") : t("В начало трека")}>
+                  <FaBackward size={37}/>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => seekBy(10000)}
-                  className="grid h-12 w-12 place-items-center text-white transition-transform active:scale-90 hover:opacity-80"
-                  aria-label={t("Вперед")}
-                >
-                  <SkipForward size={28} fill="currentColor" />
+                <button type="button" onClick={toggle} aria-label={playing ? t("Пауза") : t("Воспроизвести")}>
+                  {playing ? <FaPause size={36}/> : <FaPlay size={38}/>}
                 </button>
-                <button type="button" aria-label={t("Повторять трек")} aria-pressed={isLoop} onClick={() => setIsLoop(value => !value)}
-                  className={`absolute right-0 grid h-9 w-9 place-items-center transition-colors active:scale-95 ${isLoop ? "text-white" : "text-zinc-500 hover:text-zinc-300"}`}><ArrowLeftRight size={20} /></button>
+                <button type="button" disabled={!hasQueue} onClick={() => step(1)} aria-label={t("Следующий трек")}>
+                  <FaForward size={37}/>
+                </button>
+                <button type="button" aria-label={t("Повторять трек")} aria-pressed={isLoop} onClick={() => setIsLoop(value => !value)}>
+                  <Repeat size={22}/>
+                </button>
               </div>
 
               {/* Profile Sync Button */}
@@ -743,49 +978,10 @@ export default function GlobalMusicPlayer() {
                 type="button"
                 disabled={savingToProfile || checkingProfileMusic || !trackUrl.trim()}
                 onClick={() => void (trackSaved ? removeCurrentTrackFromProfile() : saveCurrentTrackToProfile())}
-                className="mt-6 inline-flex h-12 w-full items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.12] active:scale-[0.99] px-4 text-[14px] font-semibold text-white transition-all disabled:opacity-40 disabled:pointer-events-none"
+                className={playerStyles.profileAction}
               >
                 {trackSaved ? t("Удалить из профиля") : t("Добавить в профиль")}
               </button>
-              <style jsx>{`
-                .music-expanded-progress {
-                  -webkit-appearance: none;
-                  appearance: none;
-                  border-radius: 999px;
-                  background-color: rgba(255, 255, 255, 0.08);
-                  height: 4px;
-                  transition: height 0.15s ease;
-                }
-                .music-expanded-progress:hover {
-                  height: 6px;
-                }
-                .music-expanded-progress::-webkit-slider-thumb {
-                  -webkit-appearance: none;
-                  appearance: none;
-                  width: 12px;
-                  height: 12px;
-                  border-radius: 999px;
-                  background: #ffffff;
-                  border: none;
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.4);
-                  cursor: pointer;
-                }
-                .music-expanded-progress::-moz-range-thumb {
-                  width: 12px;
-                  height: 12px;
-                  border-radius: 999px;
-                  background: #ffffff;
-                  border: none;
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.4);
-                  cursor: pointer;
-                }
-                .music-expanded-progress::-moz-range-track {
-                  height: 4px;
-                  border-radius: 999px;
-                  background: transparent;
-                }
-              `}</style>
-            </motion.div>
           </motion.div>
         ) : null}
       </AnimatePresence>
@@ -802,6 +998,55 @@ export default function GlobalMusicPlayer() {
         ? createPortal(
             <AnimatePresence>{shouldShowChatPlayer ? renderMiniPlayer("chat") : null}</AnimatePresence>,
             chatTarget,
+          )
+        : null}
+      {typeof document !== "undefined"
+        ? createPortal(
+            <AnimatePresence>
+              {miniVolOpen && miniVolPos && (shouldShowListPlayer || shouldShowChatPlayer) ? (
+                <motion.div
+                  ref={miniVolPanelRef}
+                  key="mini-player-volume-panel"
+                  data-music-volume-panel
+                  data-liquid-glass
+                  role="dialog"
+                  aria-label={t("Громкость")}
+                  initial={reducedMotion ? false : { opacity: 0, y: -6, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.94 }}
+                  transition={{ duration: reducedMotion ? 0 : 0.18, ease: DESKTOP_EXPAND_EASE }}
+                  style={{
+                    ...getProfileMenuVisualStyle(transparentVisual),
+                    top: miniVolPos.top,
+                    left: miniVolPos.left,
+                    width: 34,
+                    transformOrigin: "top center",
+                  }}
+                  onPointerEnter={clearMiniVolTimer}
+                  onPointerLeave={event => {
+                    if (!isMobile && event.pointerType === "mouse") scheduleCloseMiniVol();
+                  }}
+                  onPointerDown={event => event.stopPropagation()}
+                  onClick={event => event.stopPropagation()}
+                  className={playerStyles.coveredByPanel + " fixed z-[260] flex flex-col items-center rounded-full px-1 py-2.5 shadow-xl select-none"}
+                >
+                  <div className="flex h-[80px] items-center justify-center">
+                    <LiquidSlider
+                      orientation="vertical"
+                      size="compact"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={volume}
+                      accentColor={progressAccent}
+                      ariaLabel={t("Громкость")}
+                      onChange={handleVolumeChange}
+                    />
+                  </div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
           )
         : null}
     </>

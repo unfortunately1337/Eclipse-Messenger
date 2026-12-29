@@ -2,12 +2,14 @@
 
 import { type ChatImageGalleryItem, type ConversationResponse } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
-import { ReactNode, memo } from "react";
+import { memo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { MediaViewerTopBar } from "../components/common/MediaViewerTopBar";
+import { MediaPinchZoom } from "@/components/ui/media-pinch-zoom";
 import { LIQUID_GLASS_STYLE } from "@/components/ui/skiper91";
-import { getEncryptedMediaPreview, resolveEncryptedMediaUrl } from "@/lib/client/media-crypto";
+import { getEncryptedMediaPreview } from "@/lib/client/media-crypto";
+import { useResolvedMediaUrl } from "@/lib/client/use-resolved-media-url";
 import { ChatImageThumb } from "./media-thumbnails";
 
 export interface ConversationImageViewerProps {
@@ -33,10 +35,14 @@ export interface ConversationImageViewerProps {
 }
 
 export const ConversationImageViewer = memo(function ConversationImageViewer({ imageViewer, setImageViewer, setImageViewerIndex, setImageViewerPanelVisible, setImageViewerMenuOpen, t, imageViewerPanelVisible, chatImageGallery, imageViewerIndex, activeConversation, handleImageViewerAuthorClick, imageViewerMenuOpen, deleteMessage, deletingMessageId, handleImageViewerTouchStart, handleImageViewerTouchEnd, stepImageViewer, imageViewerDirection, renderLinkifiedText }: ConversationImageViewerProps) {
+  const mediaUrl = useResolvedMediaUrl(imageViewer?.src ?? "", true, true);
+  const [zoomed, setZoomed] = useState(false);
+  const zoomedRef = useRef(false);
+  zoomedRef.current = zoomed;
   return (
     <AnimatePresence>
       {imageViewer ? (
-        <motion.div
+        <motion.div data-media-viewer
           className="fixed inset-0 z-[96] flex items-center justify-center bg-black text-white md:bg-black/84 md:backdrop-blur-[2px]"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -54,43 +60,42 @@ export const ConversationImageViewer = memo(function ConversationImageViewer({ i
             }}
             aria-label={t("Закрыть просмотр фото")}
           />
-          {imageViewerPanelVisible ? (
-            <MediaViewerTopBar
-              authorName={imageViewer.authorName}
-              authorAvatarUrl={imageViewer.authorAvatarUrl}
-              dateText={imageViewer.dateText}
-              galleryText={
-                chatImageGallery.length > 1 && imageViewerIndex >= 0
-                  ? t("{0} из {1}", { 0: imageViewerIndex + 1, 1: chatImageGallery.length })
-                  : null
-              }
-              src={resolveEncryptedMediaUrl(imageViewer.src)}
-              downloadLabel={t("Сохранить фото")}
-              isMine={Boolean(imageViewer.isMine || activeConversation?.chatType === "saved" || imageViewer.authorName === "Вы")}
-              onAuthorClick={handleImageViewerAuthorClick}
-              menuOpen={imageViewerMenuOpen}
-              onToggleMenu={() => setImageViewerMenuOpen((prev) => !prev)}
-              onClose={() => {
-                setImageViewer(null);
-                setImageViewerIndex(-1);
-                setImageViewerPanelVisible(true);
-                setImageViewerMenuOpen(false);
-              }}
-              onDelete={imageViewer.canDelete ? () => {
-                const messageId = imageViewer.messageId;
-                setImageViewer(null);
-                setImageViewerIndex(-1);
-                setImageViewerPanelVisible(true);
-                setImageViewerMenuOpen(false);
-                void deleteMessage(messageId);
-              } : undefined}
-              deleting={deletingMessageId === imageViewer.messageId}
-            />
-          ) : null}
+          <MediaViewerTopBar
+            visible={imageViewerPanelVisible}
+            authorName={imageViewer.authorName}
+            authorAvatarUrl={imageViewer.authorAvatarUrl}
+            dateText={imageViewer.dateText}
+            galleryText={
+              chatImageGallery.length > 1 && imageViewerIndex >= 0
+                ? t("{0} из {1}", { 0: imageViewerIndex + 1, 1: chatImageGallery.length })
+                : null
+            }
+            src={mediaUrl}
+            downloadLabel={t("Сохранить фото")}
+            isMine={Boolean(imageViewer.isMine || activeConversation?.chatType === "saved" || imageViewer.authorName === "Вы")}
+            onAuthorClick={handleImageViewerAuthorClick}
+            menuOpen={imageViewerMenuOpen}
+            onToggleMenu={() => setImageViewerMenuOpen((prev) => !prev)}
+            onClose={() => {
+              setImageViewer(null);
+              setImageViewerIndex(-1);
+              setImageViewerPanelVisible(true);
+              setImageViewerMenuOpen(false);
+            }}
+            onDelete={imageViewer.canDelete ? () => {
+              const messageId = imageViewer.messageId;
+              setImageViewer(null);
+              setImageViewerIndex(-1);
+              setImageViewerPanelVisible(true);
+              setImageViewerMenuOpen(false);
+              void deleteMessage(messageId);
+            } : undefined}
+            deleting={deletingMessageId === imageViewer.messageId}
+          />
           <div
-            onTouchStart={handleImageViewerTouchStart}
-            onTouchEnd={handleImageViewerTouchEnd}
-            className="relative z-[1] flex h-full w-full items-center justify-center p-2 sm:p-4 pt-[68px] sm:pt-[72px] pb-10 sm:pb-12 md:px-[80px] md:py-[72px] select-none touch-pan-y overflow-hidden"
+            onTouchStart={e => { if (!zoomedRef.current) handleImageViewerTouchStart(e); }}
+            onTouchEnd={e => { if (!zoomedRef.current) handleImageViewerTouchEnd(e); }}
+            className="relative z-[1] flex h-full w-full items-center justify-center p-0 md:px-[80px] md:py-[72px] select-none overflow-hidden"
           >
             {chatImageGallery.length > 1 && imageViewerPanelVisible ? (
               <>
@@ -120,14 +125,14 @@ export const ConversationImageViewer = memo(function ConversationImageViewer({ i
                 </div>
               </>
             ) : null}
-            <button
-              type="button"
-              onClick={() => {
+            <MediaPinchZoom
+              resetKey={imageViewer.src}
+              onZoomChange={setZoomed}
+              onTap={() => {
                 setImageViewerPanelVisible((prev) => !prev);
                 setImageViewerMenuOpen(false);
               }}
               className="relative flex h-full w-full items-center justify-center p-0"
-              aria-label={t("Показать или скрыть панель")}
             >
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.div
@@ -139,20 +144,20 @@ export const ConversationImageViewer = memo(function ConversationImageViewer({ i
                   className="flex h-full w-full items-center justify-center"
                 >
                   <ChatImageThumb
-                    src={resolveEncryptedMediaUrl(imageViewer.src)}
+                    src={mediaUrl}
                     preview={getEncryptedMediaPreview(imageViewer.src)}
                     viewer
                     alt={t("Фотография")}
-                    className="h-full w-full max-h-[calc(100dvh-150px)] max-w-[calc(100vw-16px)] sm:max-w-[calc(100vw-32px)] md:max-h-[calc(100dvh-160px)] md:max-w-[min(88vw,1200px)] object-contain rounded-2xl md:rounded-3xl shadow-2xl select-none pointer-events-none"
+                    className="h-full w-full max-h-[100dvh] max-w-[100vw] md:max-h-[calc(100dvh-160px)] md:max-w-[min(88vw,1200px)] object-contain rounded-none md:rounded-3xl shadow-2xl select-none pointer-events-none"
                   />
                 </motion.div>
               </AnimatePresence>
-            </button>
+            </MediaPinchZoom>
             {imageViewerPanelVisible && Boolean(imageViewer.caption?.trim()) ? (
               <div
                 data-media-viewer-caption
                 onClick={(e) => e.stopPropagation()}
-                style={LIQUID_GLASS_STYLE}
+                data-liquid-glass style={LIQUID_GLASS_STYLE}
                 className="pointer-events-auto absolute bottom-[max(env(safe-area-inset-bottom),16px)] left-1/2 z-30 flex max-h-[160px] w-[min(580px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl px-4 py-2.5 text-white shadow-2xl border"
               >
                 <div className="overflow-y-auto no-scrollbar pr-0.5">

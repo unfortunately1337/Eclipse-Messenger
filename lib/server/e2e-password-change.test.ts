@@ -1,6 +1,8 @@
+vi.mock("./account-security-write", () => ({ accountSecurityLockName: (id: string) => id, assertAccountSecurityWrite: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ userRead: vi.fn(), keysRead: vi.fn(), keyUpdate: vi.fn(), userUpdate: vi.fn() }));
 vi.mock("./prisma", () => ({ prisma: { $transaction: async (callback: (tx: unknown) => unknown) => callback({
+  $executeRaw: async () => 0,
   userE2EKey: { findMany: mocks.keysRead, updateMany: mocks.keyUpdate },
   user: { findUnique: mocks.userRead, updateMany: mocks.userUpdate },
 }) } }));
@@ -12,7 +14,7 @@ vi.mock("./e2e-storage", () => ({
 import { updatePasswordAndE2EBackups } from "./e2e-password-change";
 
 describe("password and key-backup atomic update", () => {
-  const input = { userId: "alice", oldPasswordHash: "old-hash", passwordHash: "new-hash", backups: [{ publicKey: "active", privateKey: "wrapped-active" }, { publicKey: "old", privateKey: "wrapped-old" }] };
+  const input = { sessionId: "session", userId: "alice", oldPasswordHash: "old-hash", passwordHash: "new-hash", backups: [{ publicKey: "active", privateKey: "wrapped-active" }, { publicKey: "old", privateKey: "wrapped-old" }] };
   beforeEach(() => {
     vi.resetAllMocks(); mocks.userRead.mockResolvedValue({ publicKey: "enc:active" });
     mocks.keysRead.mockResolvedValue([{ publicKey: "enc:active" }, { publicKey: "enc:old" }]);

@@ -10,7 +10,8 @@ import { type ReadonlyURLSearchParams } from "next/dist/client/components/readon
 import { createChatBottomScroll } from "@/lib/client/chat-bottom-scroll";
 import { deleteSecretDeviceKeys } from "@/lib/client/secret-device-keys";
 import { CSSProperties, UIEvent } from "react";
-import { apiRequest } from "@/lib/client/http";
+import { realtimeApiRequest as apiRequest } from "@/lib/client/realtime/requests";
+import { currentRealtime } from "@/lib/client/realtime/connection";
 import { ECLIPSE_DIALOG_LINK } from "@/lib/eclipse-system";
 import { saveMutedChatIds } from "@/lib/client/realtime/notifications";
 import { LIVE_BACKGROUND_STORAGE_KEY, LIVE_BACKGROUND_UPDATED_EVENT, type LiveBackgroundNeatPreset, loadLiveBackgroundSettings } from "@/lib/client/live-background";
@@ -21,7 +22,8 @@ import { mergeSecretChatSummaries } from "../chat-realtime-chatlist";
 import { profileByIdInMemoryCache, savePinnedChatLinks, clearConversationCaches, removeChatFromListCaches, saveReadMarkers, saveReadReceipts, chatMemory, decryptedPayloadTextCache, decryptedPayloadFailureCache, readProfileDetailsMemoryCache, loadProfilePersistentCache, writeProfileDetailsMemoryCache, saveProfilePersistentCache, canDecryptSharedPayload, loadLatestSelfProfilePersistentCache, loadInitialStoryFeedSnapshot, loadInitialChatListSnapshot, normalizeCachedChatsForSelf } from "./chat-cache";
 import { formatMessageDayLabel } from "./message-presentation";
 import { isLikelyPublicLink } from "./message-links";
-import { MOBILE_CHAT_HEADER_HIDE_DISTANCE, CHAT_LIST_SCROLL_STATE_STEP, CHAT_ITEM_ESTIMATED_HEIGHT, SCROLL_TO_BOTTOM_BUTTON_THRESHOLD, MESSAGE_HISTORY_LOAD_THRESHOLD, MESSAGE_SCROLL_STATE_STEP, GROUP_MODAL_CACHE_TTL_MS, CHANNEL_MODAL_CACHE_TTL_MS, SHARED_KEY_WARMUP_COOLDOWN_MS, CHAT_PREVIEW_SHARED_KEY_WARMUP_LIMIT } from "./config";
+import { MOBILE_CHAT_HEADER_HIDE_DISTANCE, CHAT_LIST_SCROLL_STATE_STEP, SCROLL_TO_BOTTOM_BUTTON_THRESHOLD, MESSAGE_SCROLL_STATE_STEP, GROUP_MODAL_CACHE_TTL_MS, CHANNEL_MODAL_CACHE_TTL_MS, SHARED_KEY_WARMUP_COOLDOWN_MS, CHAT_PREVIEW_SHARED_KEY_WARMUP_LIMIT } from "./config";
+import { historyPrefetchDistance } from "./virtualization";
 import { contactDisplayName } from "./profile-primitives";
 import { parsedMessageCache } from "./message-content";
 import { isSharedChat, resolveSharedChatIdFromSummary } from "./chat-previews";
@@ -105,7 +107,7 @@ export function observePeerPresence({ selfId, profileData, roleModalMember, acti
     }
   };
   void refresh();
-  const timer = window.setInterval(refresh, 15_000);
+  const timer = window.setInterval(()=>{if(currentRealtime()?.state!=="connected")void refresh();},15_000);
   window.addEventListener("eclipse:presence-refresh", requestRefresh);
   window.addEventListener("focus", refresh);
   document.addEventListener("visibilitychange", refresh);
@@ -118,11 +120,12 @@ export interface ObserveChatAppearanceContext {
   setLiveBackgroundMotionSpeed: React.Dispatch<React.SetStateAction<number>>;
   setMessageThemeEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   setTransparentVisual: React.Dispatch<React.SetStateAction<boolean>>;
+  setGlassMessages: React.Dispatch<React.SetStateAction<boolean>>;
   setCustomTheme: React.Dispatch<React.SetStateAction<CustomChatTheme | null | undefined>>;
   setCustomThemeEnabled: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-export function observeChatAppearance({ setLiveBackgroundPreset, setLiveBackgroundOpacity, setLiveBackgroundMotionSpeed, setMessageThemeEnabled, setTransparentVisual, setCustomTheme, setCustomThemeEnabled }: ObserveChatAppearanceContext): () => void {
+export function observeChatAppearance({ setLiveBackgroundPreset, setLiveBackgroundOpacity, setLiveBackgroundMotionSpeed, setMessageThemeEnabled, setTransparentVisual, setGlassMessages, setCustomTheme, setCustomThemeEnabled }: ObserveChatAppearanceContext): () => void {
   function syncLivePreset() {
     const nextSettings = loadLiveBackgroundSettings();
     setLiveBackgroundPreset(nextSettings.neatPreset);
@@ -130,6 +133,7 @@ export function observeChatAppearance({ setLiveBackgroundPreset, setLiveBackgrou
     setLiveBackgroundMotionSpeed(nextSettings.motionSpeed);
     setMessageThemeEnabled(nextSettings.messageThemeEnabled);
     setTransparentVisual(nextSettings.transparentVisual ?? true);
+    setGlassMessages(nextSettings.glassMessages === true);
     setCustomTheme(nextSettings.customTheme ?? null);
     setCustomThemeEnabled(Boolean(nextSettings.customThemeEnabled));
   }
@@ -435,8 +439,7 @@ export function handleChatListScrollAction({ lastChatListScrollTopRef, pendingCh
     const nextCommittedTop = pendingChatListScrollTopRef.current;
     const shouldCommitChatTop =
       Math.abs(nextCommittedTop - committedTop) >= CHAT_LIST_SCROLL_STATE_STEP ||
-      nextCommittedTop <= 4 ||
-      viewport.scrollHeight - (nextCommittedTop + viewport.clientHeight) <= CHAT_ITEM_ESTIMATED_HEIGHT;
+      (nextCommittedTop === 0 && committedTop !== 0);
     if (shouldCommitChatTop) {
       lastCommittedChatListScrollTopRef.current = nextCommittedTop;
       setChatListScrollTop(nextCommittedTop);
@@ -493,9 +496,6 @@ export function handleMessagesScrollAction({ lastObservedMessagesScrollTopRef, c
   }
   const shouldShowScrollButton = userScrolledUpRef.current && distanceToBottom > SCROLL_TO_BOTTOM_BUTTON_THRESHOLD && !isScrollingToBottomRef.current;
   if (shouldShowScrollButton !== showScrollToBottomButton) setShowScrollToBottomButton(shouldShowScrollButton);
-  if (userScrolledUpRef.current && !chat.initial && !programmaticScrollRef.current && nextTop <= MESSAGE_HISTORY_LOAD_THRESHOLD && hasMoreMessagesBefore && !loadingOlderMessages) {
-    void loadOlderMessagesRef.current?.();
-  }
   if (messagesScrollRafRef.current !== null) {
     return;
   }
@@ -503,7 +503,16 @@ export function handleMessagesScrollAction({ lastObservedMessagesScrollTopRef, c
     messagesScrollRafRef.current = null;
     if (chatScrollRef.current !== chat || messagesViewportRef.current !== viewport) return;
     const nextTop = viewport.scrollTop;
-    if (userScrolledUpRef.current && !programmaticScrollRef.current && nextTop !== previousTop) saveChatReadingPosition(viewport);
+    if (userScrolledUpRef.current && !programmaticScrollRef.current && nextTop !== previousTop) {
+      saveChatReadingPosition(viewport);
+      // Start one page while there is still about a screen of unread history
+      // above the viewport. A jump, opening the chat, and scrolling down don't
+      // speculate on history.
+      if (!chat.initial && nextTop < previousTop && nextTop <= historyPrefetchDistance(viewport.clientHeight)
+        && hasMoreMessagesBefore && !loadingOlderMessages) {
+        void loadOlderMessagesRef.current?.();
+      }
+    }
     const committedTop = lastCommittedMessagesScrollTopRef.current;
     const shouldCommitMessagesTop =
       Math.abs(nextTop - committedTop) >= (bottomScrollAnimationRef.current ? 240 : MESSAGE_SCROLL_STATE_STEP) ||

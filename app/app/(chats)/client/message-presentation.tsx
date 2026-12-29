@@ -77,20 +77,33 @@ export function pickGroupNameColor(seed?: string | null) {
 }
 
 export const messageTimeLabelCache = new Map<string, string>();
+const time24Formatter = new Intl.DateTimeFormat([], {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  hourCycle: "h23",
+});
+const dayMonthFormatters = new Map<string, Intl.DateTimeFormat>();
+const dayMonthYearFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatDayMonth(date: Date, locale: string, includeYear: boolean) {
+  const map = includeYear ? dayMonthYearFormatters : dayMonthFormatters;
+  let formatter = map.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, includeYear
+      ? { day: "numeric", month: "long", year: "numeric" }
+      : { day: "numeric", month: "long" });
+    map.set(locale, formatter);
+  }
+  return formatter.format(date);
+}
 
 export function formatMessageTimeLabel(iso: string) {
   const key = iso || "";
   const cached = messageTimeLabelCache.get(key);
-  if (cached) return cached;
+  if (cached !== undefined) return cached;
   const target = new Date(iso || "");
-  const label = Number.isNaN(target.getTime())
-    ? ""
-    : target.toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-      hourCycle: "h23",
-    });
+  const label = Number.isNaN(target.getTime()) ? "" : time24Formatter.format(target);
   if (messageTimeLabelCache.size > MESSAGE_TIME_LABEL_CACHE_MAX) {
     messageTimeLabelCache.clear();
   }
@@ -170,6 +183,7 @@ export type ReactionBadgeItemProps = {
   messageId: string;
   reaction: ReactionSummary;
   isWhiteBubble: boolean;
+  overlay?: boolean;
   isPulsing: boolean;
   pulseVersion: number;
   pillStyle: CSSProperties;
@@ -183,6 +197,7 @@ export const ReactionBadgeItem = memo(function ReactionBadgeItem({
   reaction,
   disabled,
   isWhiteBubble,
+  overlay,
   isPulsing,
   pulseVersion,
   pillStyle,
@@ -200,7 +215,7 @@ export const ReactionBadgeItem = memo(function ReactionBadgeItem({
       key={`${messageId}-${reaction.emoji}`}
       layout="position"
       type="button"
-      data-reaction-button="true"
+      data-reaction-button="true" data-message-reaction data-reacted={reaction.reacted} data-liquid-glass={overlay || undefined}
       disabled={disabled}
       onPointerDown={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()}
@@ -241,12 +256,7 @@ export const ReactionBadgeItem = memo(function ReactionBadgeItem({
       <motion.span
         animate={isPulsing ? { scale: [1, 1.16, 1] } : { scale: 1 }}
         transition={{ duration: 0.25, ease: "easeOut" }}
-        className={cn(
-          "inline-flex min-w-[8px] items-center justify-center text-[11.5px] md:text-[12px] leading-none font-semibold pl-0.5",
-          isWhiteBubble
-            ? reaction.reacted ? "text-zinc-900" : "text-zinc-600"
-            : reaction.reacted ? "text-white" : "text-zinc-100",
-        )}
+        className="inline-flex min-w-[8px] items-center justify-center text-[11.5px] md:text-[12px] leading-none font-semibold pl-0.5 text-inherit"
       >
         {reaction.count}
       </motion.span>
@@ -267,16 +277,14 @@ export function renderBubbleMeta(options: {
   const { timeText, showChannelViews, channelViewsText, showDeliveryStatus, isRead, overlay = false, overlayClassName } = options;
   return (
     <span
-      data-message-meta className={`inline-flex min-h-4 items-center gap-1 font-sans text-[11px] font-medium leading-4 tabular-nums ${overlay
+      data-message-meta data-liquid-glass={overlay || undefined} className={`inline-flex min-h-4 items-center gap-1 font-sans text-[11px] font-medium leading-4 tabular-nums ${overlay
         ? "h-5 rounded-full px-1.5 py-0 text-white [&_.message-status-ticks]:text-white"
         : "text-inherit opacity-70"
         } ${overlayClassName ?? ""}`}
       style={overlay ? {
-        backgroundColor: "rgba(24, 24, 24, 0.65)",
+        backgroundColor: "rgba(24, 24, 24, 0.85)",
         border: "1px solid rgba(255, 255, 255, 0.08)",
         boxShadow: "0 6px 18px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.055)",
-        backdropFilter: "blur(16px) saturate(1.05)",
-        WebkitBackdropFilter: "blur(16px) saturate(1.05)",
       } : undefined}
     >
       {showChannelViews ? (
@@ -308,15 +316,10 @@ export function formatChatListTimeLabel(iso: string) {
       const WEEKDAYS_SHORT_RU = [t("Вс"), t("Пн"), t("Вт"), t("Ср"), t("Чт"), t("Пт"), t("Сб")] as const;
       label = WEEKDAYS_SHORT_RU[target.getDay()] ?? "";
     } else {
-      label = target.toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-        hourCycle: "h23",
-      });
+      label = time24Formatter.format(target);
     }
   }
-  if (messageTimeLabelCache.size > MESSAGE_TIME_LABEL_CACHE_MAX) {
+  if (chatListTimeLabelCache.size > MESSAGE_TIME_LABEL_CACHE_MAX) {
     chatListTimeLabelCache.clear();
   }
   chatListTimeLabelCache.set(key, label);
@@ -329,13 +332,13 @@ export function getReplyPreviewText(value: string) {
   return truncateEmojiText(base, 80);
 }
 
-export function replyQuoteColors(isMine: boolean, mineThemeStyle?: CSSProperties, lineColor?: string) {
-  const accent = isMine ? (mineThemeStyle ? "rgba(255,255,255,0.9)" : "#09090b") : lineColor || "var(--ui-accent, #38bdf8)";
+export function replyQuoteColors(isMine: boolean, _mineThemeStyle?: CSSProperties, _lineColor?: string) {
+  const foreground = isMine ? "var(--outgoing-message-text, #ffffff)" : "var(--incoming-message-text, #fafafa)";
   return {
-    background: `var(--reply-preview-background, ${isMine && !mineThemeStyle ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.12)"})`,
-    lineColor: isMine ? "var(--reply-preview-line-outgoing, #9ca3af)" : "var(--reply-preview-line-incoming, #e4e4e7)",
-    authorColor: `var(--reply-preview-text, ${accent})`,
-    previewColor: `var(--reply-preview-text, ${isMine ? (mineThemeStyle ? "rgba(255,255,255,0.86)" : "#27272a") : "#d4d4d8"})`,
+    background: `var(--reply-preview-background, color-mix(in srgb, ${foreground} 10%, transparent))`,
+    lineColor: "var(--ui-accent-solid, #8052d9)",
+    authorColor: `var(--reply-preview-text, ${isMine ? foreground : "var(--ui-accent-text, #a78bfa)"})`,
+    previewColor: `var(--reply-preview-text, color-mix(in srgb, ${foreground} 86%, transparent))`,
   };
 }
 
@@ -345,8 +348,9 @@ export function renderReplyBubblePreview(options: {
 }) {
   const colors = replyQuoteColors(options.detached ? false : options.isMine, options.mineThemeStyle, options.lineColor);
   if (options.detached) {
-    colors.background = "var(--reply-preview-background, rgba(255,255,255,0.06))";
-    colors.authorColor = "#ffffff";
+    colors.background = "var(--detached-annotation-background, rgba(30,29,33,.48))";
+    colors.authorColor = "var(--ui-accent-text, #a78bfa)";
+    colors.previewColor = "var(--glass-ink, #f3f5fa)";
   }
   return <ReplyQuote author={options.author} preview={renderEmojiText(options.preview, { size: 14 })} onClick={options.onClick}
     {...colors} />;
@@ -411,9 +415,7 @@ export function formatMessageDayLabel(iso: string) {
   }
 
   const sameYear = date.getFullYear() === now.getFullYear();
-  const label = date.toLocaleDateString(dateLocale(), sameYear
-    ? { day: "numeric", month: "long" }
-    : { day: "numeric", month: "long", year: "numeric" });
+  const label = formatDayMonth(date, dateLocale(), !sameYear);
   if (messageDayLabelCache.size > MESSAGE_DAY_LABEL_CACHE_MAX) {
     messageDayLabelCache.clear();
   }

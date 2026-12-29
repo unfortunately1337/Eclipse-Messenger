@@ -1,4 +1,11 @@
 "use client";
+import { VirtualGrid } from "../components/common/VirtualGrid";
+import type { ProfileTab } from "../types";
+import { accountPanelMotion, anchoredMenuMotion, type PanelOverlayMotion } from "@/lib/client/panel-motion";
+import { MediaDownloadLink } from "@/components/MediaDownloadLink";
+import { ProfileVoicePlayButton } from "./ProfileVoicePlayButton";
+import { ProfileVerificationNotice } from "../components/common/ProfileVerificationNotice";
+import { ProfileGifts } from "../components/gifts/ProfileGifts";
 import type { GroupMember } from "../types";
 
 /* eslint-disable @next/next/no-img-element */
@@ -6,39 +13,45 @@ import { type ConversationChatType, type ChatSummary, type ProfilePreview, type 
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { VerifiedTitle } from "../components/common/VerifiedTitle";
 import { type ReactionMode } from "@/lib/reaction-policy";
-import { CommunityDescription } from "../components/common/CommunitySettingsPanel";
 import { PanelNavigation } from "../components/common/PanelNavigation";
+import { usePanelEscape } from "@/lib/client/use-panel-escape";
 import { CSSProperties, Fragment, UIEvent, memo } from "react";
-import { ArrowLeft, AtSign, Bell, Check, Download, Image as ImageIcon, Info, Lock, MoreVertical, Music2, Pause, Play, Plus, Search, X, UserRoundPlus } from "lucide-react";
-import { PiQrCodeBold as QrCode } from "react-icons/pi";
+import { ArrowLeft, Check, Download, Image as ImageIcon, Lock, MoreVertical, Music2, Plus, Search, X, UserRoundPlus } from "lucide-react";
+import { FaPlay, FaPause } from "react-icons/fa";
 import { MdEdit } from "react-icons/md";
-import { AnimatePresence, motion } from "framer-motion";
-import { MediaAvatar, MediaBanner, isRealMediaAvatar } from "@/components/ui/media";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { MediaAvatar, isRealMediaAvatar } from "@/components/ui/media";
 import { OnlineStatusDot } from "@/components/ui/online-status-dot";
 import { Spinner } from "@/components/ui/spinner";
 import { getPresenceStatusText } from "@/lib/client/presence-status";
-import { showAppToast, appToast as toast } from "@/lib/client/app-toast";
 import { EclipseBotAvatar, EclipseVerifiedTitle } from "../EclipseChatUi";
 import { cn } from "@/lib/utils";
 import { SavedMessagesAvatar } from "../components/common/Avatars";
 import ChatQrPanel, { preloadChatQrPanel } from "@/components/ChatQrPanel";
+import { ProfileDescriptionField, ProfileUsernameField } from "../components/common/ProfileInfoFields";
 import { type LiveBackgroundNeatPreset } from "@/lib/client/live-background";
 import { getEffectiveProfileGradient, getEffectiveProfileAccentColor, isMediaBackgroundUrl } from "@/lib/profile-gradients";
 import { splitContactAliasParts } from "../helpers";
 import { ProfileMusicCaption } from "../components/common/ProfileMusicCaption";
+import { ProfileMoonBalance } from "../components/common/ProfileMoonBalance";
+import { ProfileBannerBackdrop } from "../components/common/ProfileBannerBackdrop";
+import { CollapsingProfileTitle } from "../components/common/CollapsingProfileTitle";
 import { StoryAvatarRing } from "../components/story/StoryAvatarRing";
 import { telegramSubViewVariants } from "./config";
-import { ScrollableTabsBar, CommunityDetailsSkeleton } from "./profile-primitives";
+import { ProfileMediaEmptyEmoji, ProfileMediaTab, ScrollableTabsBar } from "./profile-primitives";
+import { ProfilePendingControls } from "../components/common/ProfilePendingControls";
 import { formatSharedFileSize } from "./media-thumbnails";
 import { ProfileMediaThumb } from "./ProfileMediaThumb";
 import { formatDurationFromSeconds } from "./media-recording";
 import { formatSearchCount } from "./virtualization";
 
 export interface DesktopDetailsPanelProps {
+  ownProfile?: boolean;
   desktopDetailsPanelOpen: boolean;
   liveBackgroundPreset: LiveBackgroundNeatPreset;
   desktopDetailsPanelThemeStyle: React.CSSProperties | undefined;
-  detailsPanelMotion: { initial: { opacity: number; y: string | number; x?: undefined; } | { opacity: number; x: string | number; y?: undefined; }; onAnimationStart: (() => void) | undefined; animate: { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; y: string | number; x?: undefined; } | { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; x: string | number; y?: undefined; }; exit: { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; y: string | number; x?: undefined; } | { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; x: string | number; y?: undefined; }; };
+  detailsPanelMotion: PanelOverlayMotion;
+  profileMediaSummary?: string;
   profileSubView: "qrcode" | "contact_editor" | "secret_chat" | null;
   groupSubView: "type" | "members" | "settings" | "qrcode" | "reactions" | "admins" | "add_members" | null;
   channelSubView: "type" | "subscribers" | "settings" | "qrcode" | "reactions" | "admins" | "add_subscribers" | null;
@@ -55,8 +68,14 @@ export interface DesktopDetailsPanelProps {
   t: (source: string, values?: TranslationValues | undefined) => string;
   setDesktopDetailsPanelOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setInspectedDetailsEntity: React.Dispatch<React.SetStateAction<{ type: "direct" | "group" | "channel"; link: string; } | null>>;
+  openOwnProfileEditor: () => void;
+  walletOwnerId?: string;
+  moonViewerId?: string;
+  moonVisitorLink?: string;
+  openSettingsMoons: (trigger?: HTMLElement) => void;
   profileData: ProfilePreview | null;
   contactExists: boolean;
+  contactDetailsReady?: boolean;
   contactDraftDisplayName: string;
   profileHeaderStatusText: string;
   saveCommunityReactions: (kind: "group" | "channel") => Promise<void>;
@@ -84,13 +103,12 @@ export interface DesktopDetailsPanelProps {
   setContactLastName: React.Dispatch<React.SetStateAction<string>>;
   setProfileMoreOpen: React.Dispatch<React.SetStateAction<boolean>>;
   profileMoreOpen: boolean;
-  wallpaperTargetRef: React.RefObject<string | null>;
-  wallpaperFileInputRef: React.RefObject<HTMLInputElement | null>;
+  profileHasWallpaper: boolean;
+  onProfileWallpaper: () => void;
   uploadingWallpaper: boolean;
   openSecretChatFromProfile: () => Promise<void>;
   handleProfileScroll: (event: React.UIEvent<HTMLDivElement>) => void;
   profileLoading: boolean;
-  renderProfileDetailsSkeleton: () => React.JSX.Element;
   profileNavDirection: "forward" | "backward";
   renderContactEditorContent: () => React.JSX.Element | null;
   renderSecretChatPanelContent: () => React.JSX.Element;
@@ -106,8 +124,8 @@ export interface DesktopDetailsPanelProps {
   setCollectibleModalUsername: React.Dispatch<React.SetStateAction<string | null>>;
   toggleChatMutedState: (link: string) => void;
   mutedChatLinkSet: Set<string>;
-  setProfileActiveTab: React.Dispatch<React.SetStateAction<"voice" | "music" | "members" | "media" | "files" | "links">>;
-  profileActiveTab: "voice" | "music" | "members" | "media" | "files" | "links";
+  setProfileActiveTab: React.Dispatch<React.SetStateAction<ProfileTab>>;
+  profileActiveTab: ProfileTab;
   profileMediaVisible: boolean;
   chatSharedFilesList: { id: string; messageId: string; name: string; size?: number | undefined; src: string; dateText: string; timeText: string; extension: string; }[];
   chatSharedVoiceList: { id: string; messageId: string; src: string; durationMs?: number | undefined; dateText: string; timeText: string; authorName: string; authorAvatarUrl: string | null; isMine: boolean; }[];
@@ -139,7 +157,7 @@ export interface DesktopDetailsPanelProps {
   groupNameDraft: string;
   groupAvatarDraft: string | null;
   renderCommunityProfileActions: (kind: "group" | "channel") => React.JSX.Element | null;
-  renderCommunitySharedTabs: (includeVoice?: boolean) => React.JSX.Element;
+  renderCommunitySharedTabs: (includeVoice?: boolean, includeMembers?: boolean) => React.JSX.Element;
   groupModalError: string | null;
   channelModalLoading: boolean;
   channelNavDirection: "forward" | "backward";
@@ -148,23 +166,40 @@ export interface DesktopDetailsPanelProps {
   channelModalError: string | null;
 }
 
-function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPreset, desktopDetailsPanelThemeStyle, detailsPanelMotion, profileSubView, groupSubView, channelSubView, effectiveDetailsChatType, profileScrollTop, inspectedDetailsEntity, activeChat, setProfileSubView, setGroupSubView, groupMembersReturnViewRef, closeAddMembersView, setChannelSubView, channelMembersReturnViewRef, t, setDesktopDetailsPanelOpen, setInspectedDetailsEntity, profileData, contactExists, contactDraftDisplayName, profileHeaderStatusText, saveCommunityReactions, groupSaving, channelSaving, reactionSettingsDraft, saveCommunityType, canManageGroup, isGroupDirty, saveGroupSettings, channelModalData, isChannelDirty, saveChannelSettings, submitAddCommunityMembers, addingMembers, selectedContactIds, openAddMembersModal, saveContact, contactSaving, profileIsBot, profileIsSaved, selfId, setContactEditorTarget, setContactFirstName, setContactLastName, setProfileMoreOpen, profileMoreOpen, wallpaperTargetRef, wallpaperFileInputRef, uploadingWallpaper, openSecretChatFromProfile, handleProfileScroll, profileLoading, renderProfileDetailsSkeleton, profileNavDirection, renderContactEditorContent, renderSecretChatPanelContent, storyGroupByAuthorId, openStoryViewerByAuthorId, openAvatarViewer, profileIsEclipse, selfProfile, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, renderUserProfileActions, setCollectibleModalUsername, toggleChatMutedState, mutedChatLinkSet, setProfileActiveTab, profileActiveTab, profileMediaVisible, chatSharedFilesList, chatSharedVoiceList, profilePlayingAudioUrl, setProfilePlayingAudioUrl, chatSharedLinksList, openExternalLinkPrompt, chatSharedMusicList, chatSharedMediaList, setVideoViewer, setImageViewer, profileError, groupModalLoading, groupModalData, groupNavDirection, renderCommunityReactions, renderCommunityType, renderCommunitySettings, memberLongPress, openCommunityProfile, readProfileFromCache, memberSearchQuery, setMemberSearchQuery, addMembersContactQuery, setAddMembersContactQuery, addMembersContactsLoading, contactsForAdd, setSelectedContactIds, groupNameDraft, groupAvatarDraft, renderCommunityProfileActions, renderCommunitySharedTabs, groupModalError, channelModalLoading, channelNavDirection, channelNameDraft, channelAvatarDraft, channelModalError }: DesktopDetailsPanelProps) {
+function DesktopDetailsPanelSurface({ openOwnProfileEditor, walletOwnerId, moonViewerId, moonVisitorLink, openSettingsMoons, ownProfile, desktopDetailsPanelOpen, liveBackgroundPreset, desktopDetailsPanelThemeStyle, detailsPanelMotion, profileMediaSummary, profileSubView, groupSubView, channelSubView, effectiveDetailsChatType, profileScrollTop, inspectedDetailsEntity, activeChat, setProfileSubView, setGroupSubView, groupMembersReturnViewRef, closeAddMembersView, setChannelSubView, channelMembersReturnViewRef, t, setDesktopDetailsPanelOpen, setInspectedDetailsEntity, profileData, contactExists, contactDetailsReady = true, contactDraftDisplayName, profileHeaderStatusText, saveCommunityReactions, groupSaving, channelSaving, reactionSettingsDraft, saveCommunityType, canManageGroup, isGroupDirty, saveGroupSettings, channelModalData, isChannelDirty, saveChannelSettings, submitAddCommunityMembers, addingMembers, selectedContactIds, openAddMembersModal, saveContact, contactSaving, profileIsBot, profileIsSaved, selfId, setContactEditorTarget, setContactFirstName, setContactLastName, setProfileMoreOpen, profileMoreOpen, profileHasWallpaper, onProfileWallpaper, uploadingWallpaper, openSecretChatFromProfile, handleProfileScroll, profileLoading, profileNavDirection, renderContactEditorContent, renderSecretChatPanelContent, storyGroupByAuthorId, openStoryViewerByAuthorId, openAvatarViewer, profileIsEclipse, selfProfile, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, renderUserProfileActions, setCollectibleModalUsername, toggleChatMutedState, mutedChatLinkSet, setProfileActiveTab, profileActiveTab, profileMediaVisible, chatSharedFilesList, chatSharedVoiceList, profilePlayingAudioUrl, setProfilePlayingAudioUrl, chatSharedLinksList, openExternalLinkPrompt, chatSharedMusicList, chatSharedMediaList, setVideoViewer, setImageViewer, profileError, groupModalLoading, groupModalData, groupNavDirection, renderCommunityReactions, renderCommunityType, renderCommunitySettings, memberLongPress, openCommunityProfile, readProfileFromCache, memberSearchQuery, setMemberSearchQuery, addMembersContactQuery, setAddMembersContactQuery, addMembersContactsLoading, contactsForAdd, setSelectedContactIds, groupNameDraft, groupAvatarDraft, renderCommunityProfileActions, renderCommunitySharedTabs, groupModalError, channelModalLoading, channelNavDirection, channelNameDraft, channelAvatarDraft, channelModalError }: DesktopDetailsPanelProps) {
+  const reducedMenuMotion = useReducedMotion();
+  const profilePresent = useIsPresent() && desktopDetailsPanelOpen;
+  const awaitingDetails = (effectiveDetailsChatType === "direct" && profileLoading) ||
+    (effectiveDetailsChatType === "group" && groupModalLoading) || (effectiveDetailsChatType === "channel" && channelModalLoading);
+  usePanelEscape(profilePresent && !profileSubView && !groupSubView && !channelSubView, () => {
+    setDesktopDetailsPanelOpen(false);
+    setInspectedDetailsEntity(null);
+  }, "[data-settings-drawer]");
   return (
-    <motion.aside data-community-details
+    <motion.aside data-community-details data-profile-surface data-own-profile-panel={ownProfile || undefined} inert={!profilePresent}
           className={cn(
-            "absolute inset-y-2.5 right-2.5 flex min-h-0 w-[324px] lg:w-[344px] flex-col overflow-hidden rounded-[26px] text-zinc-100 border-0 shadow-2xl shadow-black/50",
+            "absolute inset-y-2.5 flex min-h-0 flex-col overflow-hidden rounded-[26px] text-zinc-100 border-0 shadow-2xl shadow-black/50",
+            ownProfile ? "z-30 left-2.5 w-[350px] lg:w-[370px]" : "z-20 right-2.5 w-[324px] lg:w-[344px]",
             liveBackgroundPreset === "none" ? "bg-[#1c1c1e] dark:bg-[#1c1c1e]" : "",
           )}
-          data-app-panel style={desktopDetailsPanelThemeStyle}
-          {...detailsPanelMotion}
+          data-app-panel data-profile-awaiting-data={awaitingDetails || undefined} style={desktopDetailsPanelThemeStyle}
+          {...(ownProfile ? accountPanelMotion(reducedMenuMotion, true) : detailsPanelMotion)}
         >
           <AnimatePresence initial={false}><Fragment key="details-content">
-          {(() => {
+          {awaitingDetails ? <ProfilePendingControls own={ownProfile} inset label={t("Загрузка...")} closeLabel={t(ownProfile ? "Назад" : "Закрыть")}
+            onClose={() => { setDesktopDetailsPanelOpen(false); setInspectedDetailsEntity(null); }} /> : (() => {
             if (profileSubView === "qrcode" || groupSubView === "qrcode" || channelSubView === "qrcode") {
               return null;
             }
             const isTransparentDetailsHeader = (effectiveDetailsChatType === "direct" && profileSubView === null);
             const isCollapsedDetailsHeader = isTransparentDetailsHeader && profileScrollTop > 140;
+            const compactTitle = isTransparentDetailsHeader && profileData
+              ? { key: profileData.id || profileData.link, title: contactExists && contactDraftDisplayName ? contactDraftDisplayName : profileData.displayName, status: profileHeaderStatusText, label: ownProfile ? t("Мой профиль") : t("Информация") }
+              : effectiveDetailsChatType === "group" && groupSubView === null && groupModalData?.group
+                ? { key: groupModalData.group.link, title: groupNameDraft || groupModalData.group.name, status: formatSearchCount(groupModalData.members.length, t("участник"), t("участника"), t("участников")), label: t("Информация о группе") }
+                : effectiveDetailsChatType === "channel" && channelSubView === null && channelModalData?.channel
+                  ? { key: channelModalData.channel.link, title: channelNameDraft || channelModalData.channel.name, status: formatSearchCount(channelModalData.channel.subscribersCount, t("подписчик"), t("подписчика"), t("подписчиков")), label: t("Информация о канале") }
+                  : null;
             const isInspectingForeign = Boolean(
               inspectedDetailsEntity &&
               (!activeChat ||
@@ -178,13 +213,13 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
             );
             return (
               <div
-                style={isCollapsedDetailsHeader ? { backgroundColor: desktopDetailsPanelThemeStyle?.backgroundColor } : undefined}
+                data-profile-header
+                data-on-color={isTransparentDetailsHeader && !isCollapsedDetailsHeader && profileData && !profileLoading && !profileError && Boolean(isMediaBackgroundUrl(profileData.backgroundUrl) || getEffectiveProfileGradient(profileData.backgroundUrl, profileData.displayName, profileData.link)) || undefined}
+                style={isCollapsedDetailsHeader && !profileData ? { backgroundColor: desktopDetailsPanelThemeStyle?.backgroundColor } : undefined}
                 className={cn(
-                  "flex h-14 shrink-0 items-center gap-3 px-4 transition-[background-color] duration-150 ease-out",
+                  "isolate flex h-14 shrink-0 items-center gap-3 px-4 transition-[background-color] duration-150 ease-out",
                   isTransparentDetailsHeader
-                    ? isCollapsedDetailsHeader
-                      ? "absolute top-0 left-0 right-0 z-30 bg-[#1c1c1e] text-white border-0 shadow-none"
-                      : "absolute top-0 left-0 right-0 z-20 bg-transparent text-white border-0"
+                    ? "absolute top-0 left-0 right-0 z-30 bg-transparent text-white border-0"
                     : "bg-transparent relative z-20"
                 )}
               >
@@ -249,12 +284,13 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                         setInspectedDetailsEntity(null);
                       }}
                       className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-zinc-300 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
-                      aria-label={t("Закрыть")}
+                      aria-label={ownProfile ? t("Назад") : t("Закрыть")}
                     >
-                      <X size={22} />
+                      {ownProfile ? <ArrowLeft size={22} /> : <X size={22} />}
                     </button>
                   )}
-                  <div className={cn("flex flex-col min-w-0 flex-1", isCollapsedDetailsHeader && "pointer-events-none absolute left-16 right-16 items-center text-center")}>
+                  {compactTitle ? <CollapsingProfileTitle onEditSelf={ownProfile ? openOwnProfileEditor : undefined} key={compactTitle.key} title={compactTitle.title} status={compactTitle.status}
+                    label={compactTitle.label} background={desktopDetailsPanelThemeStyle?.backgroundColor} mediaSummary={profileMediaSummary} /> : <div className={cn("flex flex-col min-w-0 flex-1", isCollapsedDetailsHeader && "pointer-events-none absolute left-16 right-16 items-center text-center")}>
                     <h2 className={cn("min-w-0 max-w-full truncate font-semibold text-zinc-100 transition-opacity duration-150", effectiveDetailsChatType === "direct" ? "text-[17px] leading-tight" : "text-[20px] leading-none")}>
                       {effectiveDetailsChatType === "direct" && profileSubView === null
                         ? isCollapsedDetailsHeader && profileData
@@ -289,7 +325,7 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                         {profileHeaderStatusText}
                       </span>
                     ) : null}
-                  </div>
+                  </div>}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1">
@@ -381,7 +417,7 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                   )}
                   {effectiveDetailsChatType === "direct" && profileData && profileSubView === null && (
                     <>
-                      {!profileIsBot && !profileIsSaved && profileData.id !== selfId && (
+                      {!ownProfile && contactDetailsReady && !profileIsBot && !profileIsSaved && profileData.id !== selfId && (
                         <button
                           type="button"
                           onClick={() => {
@@ -401,7 +437,7 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                           <MdEdit size={21} />
                         </button>
                       )}
-                      {(profileIsBot || profileIsSaved || profileData.id === selfId) && (<div className="relative">
+                      {(profileIsBot || profileIsSaved) && (<div className="relative">
                         <button
                           type="button"
                           onClick={() => setProfileMoreOpen((value) => !value)}
@@ -413,24 +449,21 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                         <AnimatePresence>
                           {profileMoreOpen ? (
                             <motion.div
-                              className="absolute right-0 top-11 z-[150] w-52 overflow-hidden rounded-[18px] bg-[#1e1e1e]/95 p-1 shadow-[0_18px_38px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.08] backdrop-blur-2xl"
-                              initial={{ opacity: 0, scale: 0.9, y: -4, transformOrigin: "top right" }}
-                              animate={{ opacity: 1, scale: 1, y: 0, transformOrigin: "top right" }}
-                              exit={{ opacity: 0, scale: 0.9, y: -4, transformOrigin: "top right" }}
-                              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                              data-liquid-glass className="absolute right-0 top-11 z-[150] w-52 overflow-hidden rounded-[18px] bg-[#1e1e1e]/95 p-1 shadow-[0_18px_38px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.08] backdrop-blur-2xl"
+                              style={{ transformOrigin: "calc(100% - 20px) -24px" }}
+                              {...anchoredMenuMotion(reducedMenuMotion, "right")}
                             >
                               <button
                                 type="button"
                                 onClick={() => {
                                   setProfileMoreOpen(false);
-                                  wallpaperTargetRef.current = profileData.link;
-                                  wallpaperFileInputRef.current?.click();
+                                  onProfileWallpaper();
                                 }}
                                 disabled={uploadingWallpaper}
                                 className="flex h-10 w-full items-center gap-2.5 rounded-[14px] px-3 text-left text-[13.5px] font-semibold text-zinc-100 transition-colors hover:bg-white/[0.08] active:scale-[0.98] cursor-pointer disabled:opacity-50"
                               >
                                 <ImageIcon size={16} className="text-zinc-400" />
-                                <span>{uploadingWallpaper ? t("Загрузка...") : t("Поставить обои")}</span>
+                                <span>{uploadingWallpaper ? t("Загрузка...") : t(profileHasWallpaper ? "Убрать обои" : "Поставить обои")}</span>
                               </button>
                               {!profileIsBot && !profileIsSaved && <button
                                 type="button"
@@ -463,11 +496,9 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
             );
           })()}
           <div className={cn("relative z-[1] flex min-h-0 w-full flex-1 flex-col", (profileSubView === "qrcode" || groupSubView === "qrcode" || channelSubView === "qrcode" || (effectiveDetailsChatType === "direct" && profileSubView === null)) ? "h-full" : "h-[calc(100%-56px)]")}>
-            <div key={`${effectiveDetailsChatType}:${inspectedDetailsEntity?.link ?? activeChat?.link ?? ""}`} onScroll={handleProfileScroll} className={cn("min-h-0 flex-1 h-full flex flex-col no-scrollbar", (profileSubView === "qrcode" || profileSubView === "secret_chat" || groupSubView === "qrcode" || channelSubView === "qrcode") ? "overflow-hidden" : "overflow-y-auto pb-5")}>
+            <div data-profile-scroll key={`${effectiveDetailsChatType}:${inspectedDetailsEntity?.link ?? activeChat?.link ?? ""}`} onScroll={handleProfileScroll} className={cn("min-h-0 flex-1 h-full flex flex-col no-scrollbar", (profileSubView === "qrcode" || profileSubView === "secret_chat" || groupSubView === "qrcode" || channelSubView === "qrcode") ? "overflow-hidden" : "overflow-y-auto pb-5")}>
               {effectiveDetailsChatType === "direct" ? (
-                profileLoading ? (
-                  renderProfileDetailsSkeleton()
-                ) : profileData ? (
+                profileLoading ? null : profileData ? (
                   <PanelNavigation direction={profileNavDirection} className={profileSubView === "qrcode" || profileSubView === "secret_chat" ? "min-h-0 flex-1 h-full grid-rows-[minmax(0,1fr)]" : "shrink-0"}>
                     {profileSubView === "qrcode" ? (
                       <motion.div
@@ -535,24 +566,14 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
 
                           return (
                             <div
-                              className={cn("relative flex flex-col items-center pt-14 pb-0 text-center transition-colors duration-150 overflow-hidden", effectiveGradient || isMediaBg || profileData.musicUrl?.trim() ? "mb-3" : "mb-2")}
-                              style={{
-                                background: effectiveGradient || "transparent",
-                              }}
+                              data-on-color={Boolean(effectiveGradient || isMediaBg) || undefined}
+                              data-user-profile-banner
+                              data-profile-music={Boolean(profileData.musicUrl?.trim()) || undefined}
+                                className={cn("profile-banner-transition relative flex flex-col items-center pt-14 pb-0 text-center transition-colors duration-150 overflow-hidden", effectiveGradient || isMediaBg ? "mb-0" : profileData.musicUrl?.trim() ? "mb-1" : "mb-2")}
+
                             >
-                              {isMediaBg ? (
-                                <>
-                                  <MediaBanner
-                                    src={profileData.backgroundUrl}
-                                    className="absolute inset-0"
-                                    mediaClassName="object-cover"
-                                    autoPlay={desktopDetailsPanelOpen}
-                                    alt={t("Фон профиля")}
-                                  />
-                                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/25 pointer-events-none" />
-                                </>
-                              ) : null}
-                              <div className={cn("relative z-10 flex flex-col items-center px-5", effectiveGradient || isMediaBg || profileData.musicUrl?.trim() ? "pb-6 sm:pb-7" : "pb-2")}>
+                              <ProfileBannerBackdrop gradient={effectiveGradient} src={isMediaBg ? profileData.backgroundUrl : null} autoPlay={desktopDetailsPanelOpen} alt={t("Фон профиля")} hasMusic={Boolean(profileData.musicUrl?.trim())} />
+                              <div data-profile-banner-header className={cn("relative z-10 flex flex-col items-center px-5", profileData.musicUrl?.trim() ? "pb-3" : effectiveGradient || isMediaBg ? "pb-9" : "pb-2")}>
                                 <div className="relative">
                                   <div className="relative w-[124px] h-[124px] flex items-center justify-center">
                                     {/* Subtle soft white ambient halo behind avatar like in Telegram */}
@@ -627,15 +648,16 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                                   </div>
                                 </div>
 
-                                <h3 className="mt-2.5 max-w-full truncate text-[20px] font-semibold leading-tight text-white tracking-tight">
+                                <h3 data-profile-banner-identity className="mt-2.5 max-w-full truncate text-[20px] font-semibold leading-tight text-white tracking-tight">
                                   {profileIsEclipse ? <EclipseVerifiedTitle showDetails title="Eclipse" /> : profileIsSaved ? t("Избранное") : <VerifiedTitle showDetails kind="user" link={profileData.link} isBot={profileIsBot}>{contactExists && contactDraftDisplayName ? contactDraftDisplayName : profileData.displayName}</VerifiedTitle>}
                                 </h3>
 
                                 <div
+                                  data-profile-banner-identity
                                   className="mt-1 flex items-center justify-center text-[13.5px] font-medium text-white/80"
                                 >
                                   <span>
-                                    {profileIsSaved ? t("ваше облачное хранилище") : profileIsBot ? t("бот") : t(getPresenceStatusText(
+                                    {profileData.id === selfId ? t("в сети") : profileIsSaved ? t("ваше облачное хранилище") : profileIsBot ? t("бот") : t(getPresenceStatusText(
                                       profileData.id,
                                       onlineUserIds,
                                       lastOfflineAtByUserId,
@@ -647,495 +669,331 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                                 </div>
                               </div>
 
-                              {profileData.musicUrl ? (
-                                <div className="w-full relative z-10">
-                                  <ProfileMusicCaption
-                                    url={profileData.musicUrl}
-                                    title={profileData.musicTitle}
-                                    author={profileData.musicAuthor}
-                                    coverUrl={profileData.musicCoverUrl}
-                                  />
-                                </div>
-                              ) : null}
+                              <ProfileMoonBalance profileId={profileData.id} walletOwnerId={profilePresent && !profileIsSaved ? walletOwnerId : undefined}
+                                viewerId={moonViewerId} visitorLink={profilePresent && !profileIsSaved && !profileIsEclipse && !profileIsBot ? moonVisitorLink : undefined}
+                                onOpen={openSettingsMoons} alignStandaloneToMusic className="pb-3">
+                                {profileData.musicUrl ? (
+                                  <div data-profile-music-slot className="w-full relative z-10 pb-4">
+                                    <ProfileMusicCaption
+                                      url={profileData.musicUrl}
+                                      title={profileData.musicTitle}
+                                      author={profileData.musicAuthor}
+                                      coverUrl={profileData.musicCoverUrl}
+                                    />
+                                  </div>
+                                ) : null}
+                              </ProfileMoonBalance>
                             </div>
                           );
                         })()}
 
-                        {renderUserProfileActions()}
+                        {profileData.id !== selfId && renderUserProfileActions()}
 
-                        {/* User Info Card */}
-                        <div hidden={profileIsSaved || (profileData.usernameHidden && !profileData.description?.trim() && !profileIsBot && profileData.id !== selfId)} className="mx-4 overflow-hidden rounded-[24px] bg-white/[0.04] p-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.12)] space-y-0.5">
-                          {/* Username Row */}
-                          {!profileData.usernameHidden && <div
-                            className="mx-0.5 w-[calc(100%-4px)] rounded-[16px] flex min-h-[52px] items-center gap-3.5 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.06]"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!profileData.usernameHidden) {
-                                  const cleanLink = `@${profileData.link.replace(/^@+/, "")}`;
-                                  void navigator.clipboard?.writeText(cleanLink);
-                                  showAppToast({
-                                    title: t("Уникальное имя скопировано"),
-                                    type: "success",
-                                    icon: "copy",
-                                  });
-                                }
-                              }}
-                              className="flex flex-1 min-w-0 items-center gap-3.5 text-left bg-transparent border-0 p-0 cursor-pointer"
-                            >
-                              <span className="grid h-9 w-9 shrink-0 place-items-center text-zinc-400">
-                                <AtSign size={21} />
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                {(() => {
-                                  const cleanMainLink = profileData.link.replace(/^@+/, "");
-                                  const secondaryUsernames = (profileData.secondaryLinks || []).filter(
-                                    (l) => l && l.trim().replace(/^@+/, "").toLowerCase() !== cleanMainLink.toLowerCase(),
-                                  );
-                                  return (
-                                    <>
-                                      <span className="block text-[15px] font-semibold leading-5 text-white break-words">
-                                        {profileData.usernameHidden ? (
-                                          t("Скрыт")
-                                        ) : (
-                                          <>
-                                            <span>@{cleanMainLink}</span>
-                                            {secondaryUsernames.length > 0 && (
-                                              <span className="block text-[13.5px] font-normal text-zinc-400 mt-0.5">
-                                                {t("а также")}{" "}
-                                                <span className="text-white font-semibold">
-                                                  {secondaryUsernames.map((l, idx) => (
-                                                    <Fragment key={l}>
-                                                      {idx > 0 && ", "}
-                                                      <span
-                                                        role="button"
-                                                        tabIndex={0}
-                                                        onClick={(e) => {
-                                                          e.stopPropagation();
-                                                          setCollectibleModalUsername(l);
-                                                        }}
-                                                        className="cursor-pointer transition-colors duration-150 inline-block rounded-[6px] px-1 py-0.5 -mx-1 -my-0.5 hover:bg-white/10 active:bg-white/15 text-white select-none"
-                                                      >
-                                                        @{l.replace(/^@+/, "")}
-                                                      </span>
-                                                    </Fragment>
-                                                  ))}
-                                                </span>
-                                              </span>
-                                            )}
-                                          </>
-                                        )}
-                                      </span>
-                                      <span className="mt-0.5 block text-[12.5px] leading-4 text-zinc-400">
-                                        {secondaryUsernames.length > 0
-                                          ? t("Уникальные имена")
-                                          : t("Уникальное имя")}
-                                      </span>
-                                    </>
-                                  );
-                                })()}
-                              </span>
-                            </button>
-                            {!profileData.usernameHidden && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setProfileSubView("qrcode");
-                                }}
-                                className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-zinc-400 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-                                aria-label={t("QR код")} onPointerEnter={preloadChatQrPanel} onFocus={preloadChatQrPanel}
-                              >
-                                <QrCode size={19} />
-                              </button>
-                            )}
-                          </div>}
-
-                          {/* Bio Row */}
-                          {profileData.description?.trim() ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (profileData.description?.trim()) {
-                                  void navigator.clipboard?.writeText(profileData.description.trim());
-                                  showAppToast({
-                                    title: t("Описание скопировано"),
-                                    type: "success",
-                                    icon: "copy",
-                                  });
-                                }
-                              }}
-                              className="mx-0.5 w-[calc(100%-4px)] rounded-[16px] flex min-h-[52px] items-center gap-3.5 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.06] active:scale-[0.99] cursor-pointer"
-                            >
-                              <span className="grid h-9 w-9 shrink-0 place-items-center text-zinc-400">
-                                <Info size={21} />
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block whitespace-pre-wrap text-[15px] font-semibold text-white leading-5">
-                                  {profileData.id === "system:importbot" ? t(profileData.description.trim()) : profileData.description.trim()}
-                                </span>
-                                <span className="mt-0.5 block text-[12.5px] leading-4 text-zinc-400">{t("О себе")}</span>
-                              </span>
-                            </button>
-                          ) : null}
-
-                          {/* Notifications Row */}
-                          {(profileIsBot || profileIsSaved || profileData.id === selfId) && (<button
-                            type="button"
-                            onClick={() => toggleChatMutedState(profileData.link)}
-                            className="mx-0.5 w-[calc(100%-4px)] rounded-[16px] flex min-h-[52px] items-center justify-between gap-3.5 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.06] active:scale-[0.99] cursor-pointer"
-                            aria-pressed={!mutedChatLinkSet.has(profileData.link)}
-                          >
-                            <span className="grid h-9 w-9 shrink-0 place-items-center text-zinc-400">
-                              <Bell size={21} />
-                            </span>
-                            <span className="min-w-0 flex-1 text-[15px] font-semibold text-white">
-                              {t("Уведомления")}</span>
-                            <span
-                              className={cn(
-                                "relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out cursor-pointer",
-                                mutedChatLinkSet.has(profileData.link) ? "bg-zinc-700" : "bg-[var(--ui-accent-solid,#38bdf8)]",
-                              )}
-                            >
-                              <span
-                                className={cn(
-                                  "pointer-events-none inline-block h-5 w-5 rounded-full shadow ring-0 transition duration-200 ease-in-out",
-                                  mutedChatLinkSet.has(profileData.link)
-                                    ? "translate-x-0 bg-white"
-                                    : "translate-x-5 bg-zinc-950",
-                                )}
-                              />
-                            </span>
-                          </button>)}
+                        <div hidden={profileIsSaved || (profileData.usernameHidden && !profileData.description?.trim() && (profileIsBot || profileData.id !== selfId))} className="profile-info-card relative mx-4">
+                          {!profileData.usernameHidden && (
+                            <ProfileUsernameField
+                              link={profileData.link}
+                              secondaryLinks={profileData.secondaryLinks}
+                              onSelectSecondary={setCollectibleModalUsername}
+                              onOpenQr={() => setProfileSubView("qrcode")}
+                              preloadQr={preloadChatQrPanel}
+                            />
+                          )}
+                          <ProfileDescriptionField description={profileData.description} about translate={profileData.id === "system:importbot"} />
                         </div>
 
-                        {/* Tabs: Media, Files, Voice, Links, Music */}
+                        <ProfileVerificationNotice kind="user" link={profileData.link} isBot={profileIsBot || profileIsEclipse} />
+                        {!profileIsBot && !profileIsSaved && !profileIsEclipse && profileData.id && profileData.id === selfId && (
+                          <ProfileGifts key={profileData.id} profile={profileData} />
+                        )}
+                      {profileData.id !== selfId && (<>
                         <div className="py-2 px-4">
                           <ScrollableTabsBar>
-                            {[
+                            {([
+                              ...(!profileIsBot && !profileIsSaved && !profileIsEclipse ? [{ id: "gifts" as const, label: t("Подарки") }] : []),
                               { id: "media", label: t("Медиа") },
                               { id: "files", label: t("Файлы") },
                               { id: "voice", label: t("Голосовые") },
                               { id: "links", label: t("Ссылки") },
                               { id: "music", label: t("Музыка") },
-                            ].map((tab) => (
-                              <button
+                            ] as const).map((tab) => (
+                              <ProfileMediaTab
                                 key={tab.id}
-                                type="button"
-                                onClick={() => setProfileActiveTab(tab.id as any)}
-                                className={cn(
-                                  "shrink-0 rounded-[16px] px-4 py-2 text-center text-[14px] font-semibold transition-all duration-200 cursor-pointer min-h-[38px] flex items-center justify-center",
-                                  profileActiveTab === tab.id
-                                    ? "bg-white/[0.10] text-white shadow-sm"
-                                    : "bg-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
-                                )}
+                                selected={profileActiveTab === tab.id}
+                                onClick={() => setProfileActiveTab(tab.id)}
                               >
                                 {tab.label}
-                              </button>
+                              </ProfileMediaTab>
                             ))}
                           </ScrollableTabsBar>
                         </div>
 
-                        {/* Tab Content */}
-                        {!profileMediaVisible ? null : profileActiveTab === "files" ? (
-                          <div>
-                            {chatSharedFilesList.length === 0 ? (
-                              <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                                <img
-                                  src="/gifs/thinking.gif"
-                                  alt=""
-                                  className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-                                />
-                                <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет файлов")}</h4>
-                                <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
-                                  {t("Документы и файлы из этого чата будут отображаться здесь")}</p>
-                              </div>
-                            ) : (
-                              <div className="space-y-1 px-3 pb-16 pt-1">
-                                {chatSharedFilesList.map((file) => {
-                                  const ext = file.extension.toLowerCase();
-                                  const isPdf = ext === "pdf";
-                                  const isApk = ext === "apk";
-                                  const isDoc = ext === "doc" || ext === "docx" || ext === "txt";
-                                  const isZip = ext === "zip" || ext === "rar" || ext === "7z" || ext === "tar";
-                                  const badgeColor = isPdf
-                                    ? "bg-red-500/90 text-white"
-                                    : isApk
-                                      ? "bg-emerald-500/90 text-white"
-                                      : isDoc
-                                        ? "bg-blue-500/90 text-white"
-                                        : isZip
-                                          ? "bg-amber-500/90 text-white"
-                                          : "bg-indigo-500/90 text-white";
+                        <div data-profile-tab-stack>
+                          {profileMediaVisible && !profileIsBot && !profileIsSaved && !profileIsEclipse && profileData.id && (
+                            <div data-profile-tab-content hidden={profileActiveTab !== "gifts"}>
+                              <ProfileGifts key={profileData.id} profile={profileData} />
+                            </div>
+                          )}
+                          {profileMediaVisible && profileActiveTab !== "gifts" && (
+                            <div data-profile-tab-content key={profileActiveTab}>
+                              {profileActiveTab === "files" ? (
+                                <div>
+                                  {chatSharedFilesList.length === 0 ? (
+                                    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                                      <ProfileMediaEmptyEmoji />
+                                      <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет файлов")}</h4>
+                                      <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
+                                        {t("Документы и файлы из этого чата будут отображаться здесь")}</p>
+                                    </div>
+                                  ) : (
+                                    <VirtualGrid items={chatSharedFilesList} className="grid grid-cols-1 gap-1 px-3 pb-16 pt-1"
+                                      render={(file, index) => {
+                                        const ext = file.extension.toLowerCase();
+                                        const isPdf = ext === "pdf";
+                                        const isApk = ext === "apk";
+                                        const isDoc = ext === "doc" || ext === "docx" || ext === "txt";
+                                        const isZip = ext === "zip" || ext === "rar" || ext === "7z" || ext === "tar";
+                                        const badgeColor = isPdf
+                                          ? "bg-red-500/90 text-white"
+                                          : isApk
+                                            ? "bg-emerald-500/90 text-white"
+                                            : isDoc
+                                              ? "bg-blue-500/90 text-white"
+                                              : isZip
+                                                ? "bg-amber-500/90 text-white"
+                                                : "bg-indigo-500/90 text-white";
 
-                                  return (
-                                    <a
-                                      key={file.id}
-                                      href={file.src || undefined} aria-disabled={!file.src}
-                                      download={file.name}
-                                      className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04] active:scale-[0.99] cursor-pointer group"
-                                    >
-                                      <div className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-[12px] text-[12px] font-bold uppercase shadow-sm tracking-wider", badgeColor)}>
-                                        {ext.slice(0, 4)}
-                                      </div>
-                                      <div className="min-w-0 flex-1">
-                                        <p className="truncate text-[14.5px] font-semibold text-white group-hover:text-white transition-colors">
-                                          {file.name}
-                                        </p>
-                                        <p className="mt-0.5 truncate text-[12.5px] text-zinc-400">
-                                          {formatSharedFileSize(file.size)} • {file.dateText}
-                                        </p>
-                                      </div>
-                                      <Download size={18} className="text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 mr-1" />
-                                    </a>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        ) : profileActiveTab === "voice" ? (
-                          <div>
-                            {chatSharedVoiceList.length === 0 ? (
-                              <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                                <img
-                                  src="/gifs/thinking.gif"
-                                  alt=""
-                                  className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-                                />
-                                <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет голосовых сообщений")}</h4>
-                                <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
-                                  {t("Голосовые записи из этого чата будут отображаться здесь")}</p>
-                              </div>
-                            ) : (
-                              <div className="space-y-1 px-3 pb-16 pt-1">
-                                {chatSharedVoiceList.map((voice) => {
-                                  const isPlaying = profilePlayingAudioUrl === voice.src;
-                                  return (
-                                    <div
-                                      key={voice.id}
-                                      className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04]"
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (isPlaying) {
-                                            setProfilePlayingAudioUrl(null);
-                                          } else {
-                                            setProfilePlayingAudioUrl(voice.src);
-                                            const audio = new Audio(voice.src);
-                                            audio.play().catch(() => undefined);
-                                            audio.onended = () => setProfilePlayingAudioUrl(null);
-                                          }
-                                        }}
-                                        disabled={!voice.src} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--ui-accent-solid,#38bdf8)] text-[color:var(--ui-accent-contrast,#ffffff)] hover:opacity-90 transition-opacity shadow-sm cursor-pointer"
-                                      >
-                                        {isPlaying ? <Pause size={18} fill="currentColor" strokeWidth={0} /> : <Play size={18} fill="currentColor" strokeWidth={0} className="translate-x-0.5" />}
-                                      </button>
-                                      <div className="min-w-0 flex-1">
-                                        <p className="truncate text-[14.5px] font-semibold text-white">
-                                          {voice.authorName}
-                                        </p>
-                                        <p className="mt-0.5 truncate text-[12.5px] text-zinc-400">
-                                          {formatDurationFromSeconds(Math.round((voice.durationMs ?? 0) / 1000))}
-                                        </p>
-                                      </div>
-                                      <span className="text-[12px] text-zinc-500 shrink-0 pr-1">{voice.timeText}</span>
+                                        return (
+                                          <MediaDownloadLink data-grid-index={index}
+                                            src={file.src}
+                                            filename={file.name}
+                                            className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04] active:scale-[0.99] cursor-pointer group"
+                                          >
+                                            <div className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-[12px] text-[12px] font-bold uppercase shadow-sm tracking-wider", badgeColor)}>
+                                              {ext.slice(0, 4)}
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                              <p className="truncate text-[14.5px] font-semibold text-white group-hover:text-white transition-colors">
+                                                {file.name}
+                                              </p>
+                                              <p className="mt-0.5 truncate text-[12.5px] text-zinc-400">
+                                                {formatSharedFileSize(file.size)} • {file.dateText}
+                                              </p>
+                                            </div>
+                                            <Download size={18} className="text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 mr-1" />
+                                          </MediaDownloadLink>
+                                        );
+                                      }} />
+                                  )}
+                                </div>
+                              ) : profileActiveTab === "voice" ? (
+                                <div>
+                                  {chatSharedVoiceList.length === 0 ? (
+                                    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                                      <ProfileMediaEmptyEmoji />
+                                      <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет голосовых сообщений")}</h4>
+                                      <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
+                                        {t("Голосовые записи из этого чата будут отображаться здесь")}</p>
                                     </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        ) : profileActiveTab === "links" ? (
-                          <div>
-                            {chatSharedLinksList.length === 0 ? (
-                              <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                                <img
-                                  src="/gifs/thinking.gif"
-                                  alt=""
-                                  className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-                                />
-                                <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет ссылок")}</h4>
-                                <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
-                                  {t("Отправленные ссылки из этого чата будут отображаться здесь")}</p>
-                              </div>
-                            ) : (
-                              <div className="space-y-1 px-3 pb-16 pt-1">
-                                {chatSharedLinksList.map((link) => (
-                                  <button
-                                    key={link.id}
-                                    type="button"
-                                    onClick={() => openExternalLinkPrompt(link.url)}
-                                    className="flex w-full items-start gap-3.5 rounded-[18px] p-2.5 text-left transition-colors hover:bg-white/[0.04] cursor-pointer group"
-                                  >
-                                    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-[var(--ui-accent-solid,#38bdf8)]/18 text-[color:var(--ui-accent-solid,#38bdf8)] font-bold text-[16px] shadow-sm uppercase mt-0.5">
-                                      {link.domain.slice(0, 1) || "L"}
+                                  ) : (
+                                    <VirtualGrid items={chatSharedVoiceList} className="grid grid-cols-1 gap-1 px-3 pb-16 pt-1"
+                                      render={(voice, index) => {
+                                        return (
+                                          <div
+                                            data-grid-index={index}
+                                            className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04]"
+                                          >
+                                            <ProfileVoicePlayButton voice={voice} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--ui-accent-solid,#38bdf8)] text-[color:var(--ui-accent-contrast,#ffffff)] hover:opacity-90 transition-opacity shadow-sm cursor-pointer" />
+                                            <div className="min-w-0 flex-1">
+                                              <p className="truncate text-[14.5px] font-semibold text-white">
+                                                {voice.authorName}
+                                              </p>
+                                              <p className="mt-0.5 truncate text-[12.5px] text-zinc-400">
+                                                {formatDurationFromSeconds(Math.round((voice.durationMs ?? 0) / 1000))}
+                                              </p>
+                                            </div>
+                                            <span className="text-[12px] text-zinc-500 shrink-0 pr-1">{voice.timeText}</span>
+                                          </div>
+                                        );
+                                      }} />
+                                  )}
+                                </div>
+                              ) : profileActiveTab === "links" ? (
+                                <div>
+                                  {chatSharedLinksList.length === 0 ? (
+                                    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                                      <ProfileMediaEmptyEmoji />
+                                      <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет ссылок")}</h4>
+                                      <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
+                                        {t("Отправленные ссылки из этого чата будут отображаться здесь")}</p>
                                     </div>
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <p className="truncate text-[14.5px] font-semibold text-white group-hover:text-white transition-colors">
-                                          {link.domain}
-                                        </p>
-                                        <span className="text-[11.5px] text-zinc-500 shrink-0">{link.dateText}</span>
-                                      </div>
-                                      {link.snippet ? (
-                                        <p className="mt-0.5 line-clamp-2 text-[12.5px] text-zinc-300 leading-snug">
-                                          {link.snippet}
-                                        </p>
-                                      ) : null}
-                                      <p className="mt-0.5 truncate text-[12.5px] text-sky-400/90 font-medium">
-                                        {link.url}
-                                      </p>
+                                  ) : (
+                                    <div className="space-y-1 px-3 pb-16 pt-1">
+                                      {chatSharedLinksList.map((link) => (
+                                        <button
+                                          key={link.id}
+                                          type="button"
+                                          onClick={() => openExternalLinkPrompt(link.url)}
+                                          className="flex w-full items-start gap-3.5 rounded-[18px] p-2.5 text-left transition-colors hover:bg-white/[0.04] cursor-pointer group"
+                                        >
+                                          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-[var(--ui-accent-solid,#38bdf8)]/18 text-[color:var(--ui-accent-solid,#38bdf8)] font-bold text-[16px] shadow-sm uppercase mt-0.5">
+                                            {link.domain.slice(0, 1) || "L"}
+                                          </div>
+                                          <div className="min-w-0 flex-1">
+                                            <div className="flex items-center justify-between gap-2">
+                                              <p className="truncate text-[14.5px] font-semibold text-white group-hover:text-white transition-colors">
+                                                {link.domain}
+                                              </p>
+                                              <span className="text-[11.5px] text-zinc-500 shrink-0">{link.dateText}</span>
+                                            </div>
+                                            {link.snippet ? (
+                                              <p className="mt-0.5 line-clamp-2 text-[12.5px] text-zinc-300 leading-snug">
+                                                {link.snippet}
+                                              </p>
+                                            ) : null}
+                                            <p className="mt-0.5 truncate text-[12.5px] text-sky-400/90 font-medium">
+                                              {link.url}
+                                            </p>
+                                          </div>
+                                        </button>
+                                      ))}
                                     </div>
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        ) : profileActiveTab === "music" ? (
-                          <div>
-                            {chatSharedMusicList.length === 0 ? (
-                              <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                                <img
-                                  src="/gifs/thinking.gif"
-                                  alt=""
-                                  className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-                                />
-                                <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет музыки")}</h4>
-                                <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
-                                  {t("Аудиозаписи и треки из этого чата будут отображаться здесь")}</p>
-                              </div>
-                            ) : (
-                              <div className="space-y-1 px-3 pb-16 pt-1">
-                                {chatSharedMusicList.map((track) => {
-                                  const isPlaying = profilePlayingAudioUrl === track.url;
-                                  return (
-                                    <div
-                                      key={track.id}
-                                      className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04]"
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          window.dispatchEvent(
-                                            new CustomEvent("eclipse:music-play", {
-                                              detail: {
-                                                url: track.url,
-                                                title: track.title,
-                                                author: track.author,
-                                                coverUrl: track.coverUrl,
-                                                userInitiated: true,
-                                              },
-                                            }),
-                                          );
-                                        }}
-                                        disabled={!track.url} className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[12px] bg-zinc-800 text-white overflow-hidden shadow-sm cursor-pointer group disabled:cursor-wait"
-                                      >
-                                        {track.coverUrl ? (
-                                          <ProfileMediaThumb src={track.coverUrl} className="object-cover" />
-                                        ) : (
-                                          <Music2 size={20} className="text-zinc-400" />
-                                        )}
-                                        <div className="absolute inset-0 bg-black/40 grid place-items-center">
-                                          {isPlaying ? <Pause size={16} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" strokeWidth={0} className="translate-x-0.5" />}
-                                        </div>
-                                      </button>
-                                      <div className="min-w-0 flex-1">
-                                        <p className="truncate text-[14.5px] font-semibold text-white">
-                                          {track.title}
-                                        </p>
-                                        <p className="mt-0.5 truncate text-[12.5px] text-zinc-400">
-                                          {track.durationMs ? `${formatDurationFromSeconds(Math.round(track.durationMs / 1000))} • ` : ""}{track.author} • {track.dateText}
-                                        </p>
-                                      </div>
+                                  )}
+                                </div>
+                              ) : profileActiveTab === "music" ? (
+                                <div>
+                                  {chatSharedMusicList.length === 0 ? (
+                                    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                                      <ProfileMediaEmptyEmoji />
+                                      <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет музыки")}</h4>
+                                      <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
+                                        {t("Аудиозаписи и треки из этого чата будут отображаться здесь")}</p>
                                     </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div>
-                            {chatSharedMediaList.length === 0 ? (
-                              <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                                <img
-                                  src="/gifs/thinking.gif"
-                                  alt=""
-                                  className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-                                />
-                                <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет медиафайлов")}</h4>
-                                <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
-                                  {t("Фотографии и видео из этого чата будут отображаться здесь")}</p>
-                              </div>
-                            ) : (
-                              <div className="grid grid-cols-3 gap-0.5 p-1 pb-16">
-                                {chatSharedMediaList.map((item) => (
-                                  <button
-                                    key={item.id}
-                                    type="button"
-                                    onClick={() => {
-                                      if (item.kind === "video") {
-                                        setVideoViewer({
-                                          src: item.src,
-                                          caption: item.caption || "",
-                                          timeText: item.timeText,
-                                          dateText: item.dateText,
-                                          messageId: item.messageId,
-                                          authorName: item.authorName,
-                                          authorAvatarUrl: item.authorAvatarUrl,
-                                          authorLink: item.authorLink,
-                                          canDelete: item.canDelete,
-                                          isMine: item.isMine,
-                                        });
-                                      } else {
-                                        setImageViewer({
-                                          src: item.src,
-                                          caption: item.caption || "",
-                                          timeText: item.timeText,
-                                          dateText: item.dateText,
-                                          messageId: item.messageId,
-                                          authorName: item.authorName,
-                                          authorAvatarUrl: item.authorAvatarUrl,
-                                          authorLink: item.authorLink,
-                                          canDelete: item.canDelete,
-                                          isMine: item.isMine,
-                                        });
-                                      }
-                                    }}
-                                    className="group relative aspect-square overflow-hidden bg-zinc-900 focus:outline-none cursor-pointer"
-                                  >
-                                    {item.kind === "video" ? (
-                                      <>
-                                        <ProfileMediaThumb src={item.src} preview={item.preview} video className="object-cover transition-transform duration-200 group-hover:scale-105" />
-                                        <div className="absolute inset-0 bg-black/15 transition-opacity group-hover:bg-black/0" />
-                                        <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-[6px] bg-black/60 px-1.5 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm">
-                                          <Play size={10} className="fill-white" />
-                                          <span>{formatDurationFromSeconds(Math.round((item.durationMs ?? 0) / 1000))}</span>
-                                        </div>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <ProfileMediaThumb src={item.src} preview={item.preview} alt={item.caption || ""} className="object-cover transition-transform duration-200 group-hover:scale-105" />
-                                        <div className="absolute inset-0 bg-black/0 transition-colors group-hover:bg-white/5" />
-                                      </>
-                                    )}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
+                                  ) : (
+                                    <VirtualGrid items={chatSharedMusicList} className="grid grid-cols-1 gap-1 px-3 pb-16 pt-1"
+                                      render={(track, index) => {
+                                        const isPlaying = profilePlayingAudioUrl === track.url;
+                                        return (
+                                          <div
+                                            data-grid-index={index}
+                                            className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04]"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                window.dispatchEvent(
+                                                  new CustomEvent("eclipse:music-play", {
+                                                    detail: {
+                                                      messageId: track.messageId,
+                                                      url: track.url,
+                                                      title: track.title,
+                                                      author: track.author,
+                                                      coverUrl: track.coverUrl,
+                                                      userInitiated: true,
+                                                    },
+                                                  }),
+                                                );
+                                              }}
+                                              disabled={!track.url} className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[12px] bg-zinc-800 text-white overflow-hidden shadow-sm cursor-pointer group disabled:cursor-wait"
+                                            >
+                                              {track.coverUrl ? (
+                                                <ProfileMediaThumb src={track.coverUrl} className="object-cover" />
+                                              ) : (
+                                                <Music2 size={20} className="text-zinc-400" />
+                                              )}
+                                              <div className="absolute inset-0 bg-black/40 grid place-items-center">
+                                                {isPlaying ? <FaPause size={16} /> : <FaPlay size={16} className="translate-x-0.5" />}
+                                              </div>
+                                            </button>
+                                            <div className="min-w-0 flex-1">
+                                              <p className="truncate text-[14.5px] font-semibold text-white">
+                                                {track.title}
+                                              </p>
+                                              <p className="mt-0.5 truncate text-[12.5px] text-zinc-400">
+                                                {track.durationMs ? `${formatDurationFromSeconds(Math.round(track.durationMs / 1000))} • ` : ""}{track.author} • {track.dateText}
+                                              </p>
+                                            </div>
+                                          </div>
+                                        );
+                                      }} />
+                                  )}
+                                </div>
+                              ) : (
+                                <div>
+                                  {chatSharedMediaList.length === 0 ? (
+                                    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                                      <ProfileMediaEmptyEmoji />
+                                      <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет медиафайлов")}</h4>
+                                      <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
+                                        {t("Фотографии и видео из этого чата будут отображаться здесь")}</p>
+                                    </div>
+                                  ) : (
+                                    <VirtualGrid items={chatSharedMediaList} columns={3} overscan={2} className="grid grid-cols-3 gap-0.5 p-1 pb-16"
+                                      render={(item, index) => (
+                                        <button
+                                          data-grid-index={index}
+                                          type="button"
+                                          onClick={() => {
+                                            if (item.kind === "video") {
+                                              setVideoViewer({
+                                                src: item.src,
+                                                caption: item.caption || "",
+                                                timeText: item.timeText,
+                                                dateText: item.dateText,
+                                                messageId: item.messageId,
+                                                authorName: item.authorName,
+                                                authorAvatarUrl: item.authorAvatarUrl,
+                                                authorLink: item.authorLink,
+                                                canDelete: item.canDelete,
+                                                isMine: item.isMine,
+                                              });
+                                            } else {
+                                              setImageViewer({
+                                                src: item.src,
+                                                caption: item.caption || "",
+                                                timeText: item.timeText,
+                                                dateText: item.dateText,
+                                                messageId: item.messageId,
+                                                authorName: item.authorName,
+                                                authorAvatarUrl: item.authorAvatarUrl,
+                                                authorLink: item.authorLink,
+                                                canDelete: item.canDelete,
+                                                isMine: item.isMine,
+                                              });
+                                            }
+                                          }}
+                                          className="group relative aspect-square overflow-hidden bg-zinc-900 focus:outline-none cursor-pointer"
+                                        >
+                                          {item.kind === "video" ? (
+                                            <>
+                                              <ProfileMediaThumb src={item.src} preview={item.preview} video className="object-cover transition-transform duration-200 group-hover:scale-105" />
+                                              <div className="absolute inset-0 bg-black/15 transition-opacity group-hover:bg-black/0" />
+                                              <div data-on-color data-media-duration className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-[6px] bg-black/70 px-1.5 py-0.5 text-[10.5px] font-medium text-white">
+                                                <FaPlay size={10} className="fill-white" />
+                                                <span>{formatDurationFromSeconds(Math.round((item.durationMs ?? 0) / 1000))}</span>
+                                              </div>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <ProfileMediaThumb src={item.src} preview={item.preview} alt={item.caption || ""} className="object-cover transition-transform duration-200 group-hover:scale-105" />
+                                              <div className="absolute inset-0 bg-black/0 transition-colors group-hover:bg-white/5" />
+                                            </>
+                                          )}
+                                        </button>
+                                      )} />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </>)}
                       </motion.div>
                     )}
                   </PanelNavigation>
-                ) : (
-                  <div className="px-4 py-8 text-sm text-red-400">{profileError || t("Не удалось загрузить профиль")}</div>
-                )
+                ) : null
               ) : effectiveDetailsChatType === "group" ? (
-                groupModalLoading ? (
-                  <CommunityDetailsSkeleton withMembers />
-                ) : groupModalData?.group ? (
+                groupModalLoading ? null : groupModalData?.group ? (
                   <div className={cn("relative min-h-full flex flex-col", groupSubView === "qrcode" ? "h-full pb-0 flex-1" : "pb-32")}>
                     <PanelNavigation direction={groupNavDirection} className={groupSubView === "qrcode" ? "min-h-0 flex-1 h-full" : ""}>
                       {groupSubView === "reactions" ? renderCommunityReactions("group", false) : groupSubView === "type" ? renderCommunityType("group", false) : groupSubView === "settings" ? (
@@ -1513,59 +1371,32 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
 
                           {/* Profile actions and community information */}
                           {renderCommunityProfileActions("group")}
-                          {(groupModalData.group.description?.trim() || groupModalData.group.isPublic) ? (<div className="mt-5 overflow-hidden rounded-[24px] bg-white/[0.04] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.12)]">
+                          {(groupModalData.group.description?.trim() || groupModalData.group.isPublic) ? (<div className="profile-info-card mt-5">
 
-                            {groupModalData.group.isPublic && groupModalData.group.link ? (
-                              <div
-                                onClick={() => {
-                                  navigator.clipboard.writeText(`@${groupModalData.group.link.replace(/^@+/, "")}`);
-                                  toast.success(t("Ссылка скопирована"));
-                                }}
-                                className="flex min-h-[52px] w-full items-center justify-between px-3.5 py-2 rounded-[18px] transition-colors hover:bg-white/[0.06] active:scale-[0.99] cursor-pointer"
-                              >
-                                <div className="flex items-center gap-3.5 min-w-0">
-                                  <AtSign size={20} className="shrink-0 text-zinc-400" />
-                                  <div className="min-w-0 flex-1">
-                                    <span className="block truncate text-[15px] font-semibold leading-5 text-zinc-100">
-                                      {`@${groupModalData.group.link.replace(/^@+/, "")}`}
-                                    </span>
-                                    <span className="mt-0.5 block text-[12.5px] leading-4 text-zinc-400">{t("Уникальное имя")}</span>
-                                  </div>
-                                </div>
-                                {canManageGroup && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setGroupSubView("qrcode");
-                                    }}
-                                    className="grid h-8 w-8 place-items-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                                    aria-label={t("QR-код")} onPointerEnter={preloadChatQrPanel} onFocus={preloadChatQrPanel}
-                                  >
-                                    <QrCode size={18} />
-                                  </button>
-                                )}
-                              </div>
-                            ) : null}
-                            <CommunityDescription description={groupModalData.group.description} />
+                            {groupModalData.group.isPublic && (
+                              <ProfileUsernameField
+                                link={groupModalData.group.link}
+                                copyAsLink
+                                onOpenQr={canManageGroup ? () => setGroupSubView("qrcode") : undefined}
+                                preloadQr={preloadChatQrPanel}
+                              />
+                            )}
+                            <ProfileDescriptionField description={groupModalData.group.description} />
 
                           </div>) : null}
 
-                          {/* Group Community Media, Files, Voice, Links, Music */}
+                          <ProfileVerificationNotice kind="group" link={groupModalData.group.link} className="mx-0" />
+{/* Group Community Media, Files, Voice, Links, Music */}
                           <div className="mt-3">
-                            {renderCommunitySharedTabs(true)}
+                            {renderCommunitySharedTabs(true, true)}
                           </div>
                         </motion.div>
                       )}
                     </PanelNavigation>
                   </div>
-                ) : (
-                  <div className="px-4 py-8 text-sm text-red-400">{groupModalError || t("Не удалось загрузить группу")}</div>
-                )
+                ) : null
               ) : effectiveDetailsChatType === "channel" ? (
-                channelModalLoading ? (
-                  <CommunityDetailsSkeleton />
-                ) : channelModalData?.channel ? (
+                channelModalLoading ? null : channelModalData?.channel ? (
                   <div className={cn("relative min-h-full flex flex-col", channelSubView === "qrcode" ? "h-full pb-0 flex-1" : "pb-32")}>
                     <PanelNavigation direction={channelNavDirection} className={channelSubView === "qrcode" ? "min-h-0 flex-1 h-full" : ""}>
                       {channelSubView === "reactions" ? renderCommunityReactions("channel", false) : channelSubView === "type" ? renderCommunityType("channel", false) : channelSubView === "settings" ? (
@@ -1651,7 +1482,7 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                                           autoPlay
                                         />
                                         <div className="min-w-0">
-                                          <p className="truncate text-[14.5px] font-semibold text-zinc-100">{sub.displayName}</p>
+                                          <p className="truncate text-[14.5px] font-semibold text-zinc-100"><VerifiedTitle kind="user" link={sub.link ?? ""}>{sub.displayName}</VerifiedTitle></p>
                                           <p className={cn("mt-0.5 truncate text-[12px] font-normal leading-normal", onlineUserIds.has(sub.id) ? "text-[var(--ui-accent-solid,#38bdf8)]" : "text-zinc-400")}>
                                             {t(getPresenceStatusText(
                                               sub.id,
@@ -1755,7 +1586,7 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                                           autoPlay
                                         />
                                         <div className="min-w-0">
-                                          <p className="truncate text-[14.5px] font-semibold text-zinc-100">{sub.displayName}</p>
+                                          <p className="truncate text-[14.5px] font-semibold text-zinc-100"><VerifiedTitle kind="user" link={sub.link ?? ""}>{sub.displayName}</VerifiedTitle></p>
                                           <p className={cn("mt-0.5 truncate text-[12px] font-normal leading-normal", onlineUserIds.has(sub.id) ? "text-[var(--ui-accent-solid,#38bdf8)]" : "text-zinc-400")}>
                                             {t(getPresenceStatusText(
                                               sub.id,
@@ -1968,43 +1799,22 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
 
                           {/* Profile actions and community information */}
                           {renderCommunityProfileActions("channel")}
-                          {(channelModalData.channel.description?.trim() || channelModalData.channel.isPublic) ? (<div className="mt-5 overflow-hidden rounded-[24px] bg-white/[0.04] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.12)]">
+                          {(channelModalData.channel.description?.trim() || channelModalData.channel.isPublic) ? (<div className="profile-info-card mt-5">
 
-                            {channelModalData.channel.isPublic && channelModalData.channel.link ? (
-                              <div
-                                onClick={() => {
-                                  navigator.clipboard.writeText(`@${channelModalData.channel.link.replace(/^@+/, "")}`);
-                                  toast.success(t("Ссылка скопирована"));
-                                }}
-                                className="flex min-h-[52px] w-full items-center justify-between px-3.5 py-2 rounded-[18px] transition-colors hover:bg-white/[0.06] active:scale-[0.99] cursor-pointer"
-                              >
-                                <div className="flex items-center gap-3.5 min-w-0">
-                                  <AtSign size={20} className="shrink-0 text-zinc-400" />
-                                  <div className="min-w-0 flex-1">
-                                    <span className="block truncate text-[15px] font-semibold leading-5 text-zinc-100">
-                                      {`@${channelModalData.channel.link.replace(/^@+/, "")}`}
-                                    </span>
-                                    <span className="mt-0.5 block text-[12.5px] leading-4 text-zinc-400">{t("Уникальное имя")}</span>
-                                  </div>
-                                </div>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setChannelSubView("qrcode");
-                                    }}
-                                    className="grid h-8 w-8 place-items-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                                    aria-label={t("QR-код")} onPointerEnter={preloadChatQrPanel} onFocus={preloadChatQrPanel}
-                                  >
-                                    <QrCode size={18} />
-                                  </button>
-                              </div>
-                            ) : null}
-                            <CommunityDescription description={channelModalData.channel.description} />
+                            {channelModalData.channel.isPublic && (
+                              <ProfileUsernameField
+                                link={channelModalData.channel.link}
+                                copyAsLink
+                                onOpenQr={() => setChannelSubView("qrcode")}
+                                preloadQr={preloadChatQrPanel}
+                              />
+                            )}
+                            <ProfileDescriptionField description={channelModalData.channel.description} />
 
                           </div>) : null}
 
-                          {/* Channel Media, Files, Voice, Links, Music */}
+                          <ProfileVerificationNotice kind="channel" link={channelModalData.channel.link} className="mx-0" />
+{/* Channel Media, Files, Voice, Links, Music */}
                           <div className="mt-3">
                             {renderCommunitySharedTabs(true)}
                           </div>
@@ -2012,9 +1822,7 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
                       )}
                     </PanelNavigation>
                   </div>
-                ) : (
-                  <div className="px-4 py-8 text-sm text-red-400">{channelModalError || t("Не удалось загрузить канал")}</div>
-                )
+                ) : null
               ) : null}
             </div>
           </div>
@@ -2023,16 +1831,14 @@ function DesktopDetailsPanelSurface({ desktopDetailsPanelOpen, liveBackgroundPre
   );
 }
 
-export const DesktopDetailsPanel = memo(function DesktopDetailsPanel(props: DesktopDetailsPanelProps) {
-  return <div data-details-reveal className="relative hidden min-w-0 overflow-visible md:block" aria-hidden={!props.desktopDetailsPanelOpen} inert={!props.desktopDetailsPanelOpen}>
+export const DesktopDetailsPanel = memo(function DesktopDetailsPanel({ details }: { details: DesktopDetailsPanelProps | null }) {
+  return <div data-details-reveal className="hidden md:contents" aria-hidden={!details} inert={!details}>
     <AnimatePresence>
-      {props.desktopDetailsPanelOpen && <DesktopDetailsPanelSurface key="desktop-details" {...props} />}
+      {details && <DesktopDetailsPanelSurface key={details.ownProfile ? "own-profile" : "desktop-details"} {...details} />}
     </AnimatePresence>
   </div>;
-}, (previous, next) => {
-  // A closed panel contains only its inert layout slot. Keep its exit animation
-  // mounted, but don't revisit the whole profile tree for each composer change.
-  if (!previous.desktopDetailsPanelOpen && !next.desktopDetailsPanelOpen) return true;
+}, ({ details: previous }, { details: next }) => {
+  if (!previous || !next) return previous === next;
   return Object.keys(next).every(key => Object.is(
     previous[key as keyof DesktopDetailsPanelProps], next[key as keyof DesktopDetailsPanelProps],
   ));

@@ -1,0 +1,1 @@
+ALTER TABLE "Channel" ADD COLUMN "subscriberCountOffset" INTEGER NOT NULL DEFAULT 0;

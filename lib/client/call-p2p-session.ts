@@ -332,12 +332,12 @@ export class P2PCallSession extends CallMediaEvents implements CallMediaSession,
   }
   private async camera(enabled: boolean, facingMode: CameraRestartOptions["facingMode"] = "user") {
     if (!enabled) { await this.transceivers.get("camera")?.sender.replaceTrack(null); this.localTracks.get("camera")?.stop(); this.self.camera = false; this.emit("update"); await this.sendMedia().catch(() => {}); return; }
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode } });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 }, facingMode } });
     const track = stream.getVideoTracks()[0]; track.contentHint = "motion"; await this.replace("camera", track);
   }
   async restartCamera(options: CameraRestartOptions) {
     this.localTracks.get("camera")?.mediaStreamTrack.stop();
-    const resolution = options.resolution ?? { width: 1280, height: 720, frameRate: 30 };
+    const resolution = options.resolution ?? { width: 1920, height: 1080, frameRate: 30 };
     const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: resolution.width }, height: { ideal: resolution.height }, frameRate: { ideal: resolution.frameRate, max: 30 }, facingMode: options.facingMode, deviceId: options.deviceId } });
     await this.replace("camera", stream.getVideoTracks()[0]);
   }

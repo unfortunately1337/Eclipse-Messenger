@@ -4,6 +4,7 @@ import { getServerTranslation } from "@/lib/i18n/server";
 import { notFound } from "next/navigation";
 import { Metadata } from "next";
 import Profile from "@/app/app/[username]/profile";
+import { GiftProvider } from "@/app/app/(chats)/components/gifts/GiftProvider";
 import { prisma } from "@/lib/server/prisma";
 import { getCurrentUser } from "@/lib/server/auth";
 import { normalizeLink } from "@/lib/server/validation";
@@ -54,6 +55,8 @@ export default async function PublicProfilePage({ params }: Params) {
     where: { link: { equals: normalized, mode: "insensitive" } },
     select: {
       id: true,
+      isBot: true,
+      isSystemAccount: true,
       displayName: true,
       link: true,
       link2: true,
@@ -83,6 +86,8 @@ export default async function PublicProfilePage({ params }: Params) {
       },
       select: {
         id: true,
+        isBot: true,
+        isSystemAccount: true,
         displayName: true,
         link: true,
         link2: true,
@@ -117,9 +122,11 @@ export default async function PublicProfilePage({ params }: Params) {
         (l): l is string => typeof l === "string" && l.trim().length > 0,
       );
 
-  return (
+  const profile = (
     <Profile
+      giftsEnabled={!!currentUser?.verified && !!currentUser.email && !user.isBot && !user.isSystemAccount}
       isOwner={currentUser?.id === user.id}
+      balanceVisitorLink={currentUser?.id !== user.id && !user.isBot && !user.isSystemAccount ? normalized : undefined}
       profile={{
         id: user.id,
         displayName,
@@ -136,4 +143,5 @@ export default async function PublicProfilePage({ params }: Params) {
       }}
     />
   );
+  return currentUser ? <GiftProvider viewerId={currentUser.id}>{profile}</GiftProvider> : profile;
 }

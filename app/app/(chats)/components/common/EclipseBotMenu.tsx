@@ -4,13 +4,13 @@ import { useTranslation } from "@/components/LocaleProvider";
 
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { BotKeyboardMenu } from "./BotKeyboardMenu";
 import { apiRequest } from "@/lib/client/http";
 import { messageRateLimit } from "@/lib/client/message-send-limit";
 import type { BotManagementAction, BotManagementResult, BotManagementState } from "@/lib/bot-management";
 import type { EclipseSystemMessage } from "@/lib/eclipse-system";
 import { cn } from "@/lib/utils";
-import { toast } from "sonner";
+import { appToast as toast } from "@/lib/client/app-toast";
 
 export function useEclipseBotManagement({ enabled, ownerId, onMessages }: {
   enabled: boolean; ownerId: string | null; onMessages: (messages: EclipseSystemMessage[]) => void;
@@ -86,8 +86,7 @@ export function EclipseBotMenu({ controller, material }: { controller: ReturnTyp
     <button key={`${action}:${botId ?? ""}`} type="button" disabled={busy || !state} onClick={() => void act(action, { botId })}
       className={cn("min-h-10 rounded-[14px] border border-white/8 px-3 py-2.5 text-[13.5px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-colors hover:bg-white/10 active:scale-[0.98] disabled:opacity-40 cursor-pointer", extraClass)} style={material}>{label}</button>
   );
-  return <>
-    <AnimatePresence initial={false}>{menuOpen && <motion.div id="eclipse-bot-menu" key="menu" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+  return <BotKeyboardMenu id="eclipse-bot-menu" open={menuOpen}>
       <div className="grid grid-cols-2 gap-2 px-0.5 pb-0.5 pt-2" aria-label={t("Меню системного бота")}>
         {step === "root" && button(t("Боты"), "bots", undefined, "col-span-2")}
         {step === "bots" && <>{button(t("Создать бота"), "create")}{button(t("Мои боты"), "mine")}{button(t("Документация"), "documentation", undefined, "col-span-2")}</>}
@@ -99,6 +98,5 @@ export function EclipseBotMenu({ controller, material }: { controller: ReturnTyp
         {step === "avatar" && button(t("Пропустить"), "skip", undefined, "col-span-2")}
         {step !== "root" && button(step === "delete_confirm" ? t("Отмена") : t("Назад"), "back", undefined, "col-span-2")}
       </div>
-    </motion.div>}</AnimatePresence>
-  </>;
+  </BotKeyboardMenu>;
 }

@@ -52,7 +52,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="/opt/messenger")
     parser.add_argument("--public-ip", required=True)
-    parser.add_argument("--domain", default="eclpse.ru")
+    parser.add_argument("--domain", default="eclip.su")
     args = parser.parse_args()
     ip = str(ipaddress.IPv4Address(args.public_ip))
     if not re.fullmatch(r"[a-z0-9.-]+", args.domain):

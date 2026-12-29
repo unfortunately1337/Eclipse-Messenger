@@ -28,11 +28,14 @@ const blockedInlineMimeTypes = new Set([
   "application/x-csh",
   "text/x-php",
   "application/x-httpd-php",
+  "text/xml",
+  "application/xml",
 ]);
 
 const dangerousExtensions = new Set([
   "exe", "bat", "cmd", "sh", "php", "phtml", "php3", "php4", "php5", "phps",
-  "js", "mjs", "cjs", "vbs", "ps1", "html", "htm", "xhtml", "jar", "com", "scr", "msi"
+  "js", "mjs", "cjs", "vbs", "ps1", "html", "htm", "xhtml", "jar", "com", "scr", "msi",
+  "svg", "svgz", "xml", "xsl",
 ]);
 
 function getSizeLimit(kind: string) {

@@ -14,54 +14,26 @@ import type { EclipseMessageAction, EclipseSystemPayload } from "@/lib/eclipse-s
 import { ECLIPSE_LIST_STATUS } from "@/lib/eclipse-system";
 import { cn } from "@/lib/utils";
 import { formatGroupCallDuration } from "@/lib/call-history";
-import { Popover } from "radix-ui";
 import ImportPackCard from "@/components/ImportPackCard";
 import TelegramImportConnect from "@/components/TelegramImportConnect";
 import { BotInlineActions, BOT_INLINE_ACTION_CLASS_NAME } from "@/components/BotInlineActions";
+import { appToast } from "@/lib/client/app-toast";
 
 export const ECLIPSE_INLINE_ACTION_CLASS_NAME = BOT_INLINE_ACTION_CLASS_NAME;
 
-export function VerifiedBadge({ className, kind = "user", showDetails = false, size = 16 }: { className?: string; kind?: "user" | "bot" | "group" | "channel"; showDetails?: boolean; size?: number }) {
+export function VerifiedBadge({ className, kind = "user", size = 18 }: { className?: string; kind?: "user" | "bot" | "group" | "channel"; showDetails?: boolean; size?: number }) {
   const t = useTranslation();
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const supportsHover = () => typeof window !== "undefined" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
   const label = kind === "bot" ? t("Подтверждённый бот") : kind === "group" ? t("Подтверждённая группа") : kind === "channel" ? t("Подтверждённый канал") : t("Подтверждённый аккаунт");
-  const description = kind === "bot" ? t("Бот подтверждён Eclipse") : kind === "group" ? t("Группа подтверждена Eclipse") : kind === "channel" ? t("Канал подтверждён Eclipse") : t("Аккаунт подтверждён Eclipse");
-  if (!showDetails) return (
-    <span data-verification-badge style={{width:size,height:size}} role="img" aria-label={label} className={cn("relative inline-flex h-4 w-4 shrink-0 items-center justify-center text-white", className)}>
-      <span data-verification-core style={{width:size*.625,height:size*.625}} className="absolute h-2.5 w-2.5 rounded-full bg-zinc-950" />
-      <VscVerifiedFilled className="relative z-10 text-white" size={size} aria-hidden />
-    </span>
-  );
-  return (
-    <Popover.Root open={detailsOpen} onOpenChange={setDetailsOpen}>
-      <Popover.Trigger asChild>
-        <span data-verification-badge style={{width:size,height:size}} role="button" tabIndex={0} aria-label={label} onClick={event => { event.stopPropagation(); if (supportsHover() && event.detail !== 0) event.preventDefault(); }}
-          onPointerEnter={event => { if (event.pointerType === "mouse" && supportsHover()) setDetailsOpen(true); }}
-          onPointerLeave={event => { if (event.pointerType === "mouse" && supportsHover()) setDetailsOpen(false); }}
-          onPointerDown={event => event.stopPropagation()}
-          onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }}
-          className={cn("relative inline-flex cursor-pointer items-center justify-center h-4 w-4 shrink-0 rounded-full text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70", className)}>
-          <span data-verification-core style={{width:size*.625,height:size*.625}} className="absolute h-2.5 w-2.5 rounded-full bg-zinc-950" />
-          <VscVerifiedFilled className="relative z-10 text-white" size={size} aria-hidden />
-        </span>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content data-slot="dropdown-menu-content" data-verification-details side="bottom" sideOffset={8} collisionPadding={12} align="center"
-          onClick={event => { event.stopPropagation(); if (!supportsHover()) setDetailsOpen(false); }} onPointerDown={event => event.stopPropagation()}
-          className="z-[500] flex h-9 max-w-[calc(100vw-24px)] items-center gap-2 rounded-[14px] border border-white/8 bg-[#1c1c1e] px-3 text-left text-zinc-100 shadow-xl outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-150">
-          <span className="ml-0.5 grid h-[18px] w-[18px] shrink-0 place-items-center"><VscVerifiedFilled size={18} className="block text-white" aria-hidden /></span>
-          <p className="m-0 whitespace-nowrap text-[12px] font-bold leading-4">{description}</p>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
+  return <span data-verification-badge style={{ width: size, height: size }} role="img" aria-label={label} className={cn("relative isolate inline-flex shrink-0 items-center justify-center", className)}>
+    <span data-verification-core style={{ width: size * .625, height: size * .625 }} className="absolute rounded-full" />
+    <VscVerifiedFilled className="relative z-[1]" size={size} aria-hidden />
+  </span>;
 }
 
 export function EclipseBotAvatar({ className = "h-10 w-10" }: { className?: string }) {
   const t = useTranslation();
   return (
-    <div
+    <div data-on-color
       className={cn(
         "grid place-items-center rounded-full bg-black text-white overflow-hidden shrink-0",
         className,
@@ -85,7 +57,7 @@ export function EclipseVerifiedTitle({ title, className, showDetails = false }: 
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
       <span className="truncate">{title}</span>
-      <VerifiedBadge className="text-white" kind="bot" showDetails={showDetails} />
+      <VerifiedBadge kind="bot" showDetails={showDetails} />
     </span>
   );
 }
@@ -101,13 +73,16 @@ function EclipseActionButton({
 }) {
   const t = useTranslation();
   const router = useRouter();
+  const [busy, setBusy] = useState(false);
 
   return (
     <button
       type="button"
-      disabled={disabled}
+      disabled={disabled || busy}
       onClick={async (event) => {
         event.stopPropagation();
+        if (busy) return;
+        setBusy(true);
         try {
           const result = await apiRequest<{ redirectTo?: string }>("/api/eclipse/actions", {
             method: "POST",
@@ -116,9 +91,9 @@ function EclipseActionButton({
           if (result.redirectTo) {
             router.push(result.redirectTo);
           }
-        } catch {
-          // ignore action errors for now
-        }
+          if (action.action.startsWith("terminate")) { appToast.success(t("Сессия завершена")); window.dispatchEvent(new Event("eclipse:sessions-changed")); }
+        } catch (error) { appToast.error(t(error instanceof Error ? error.message : "Действие недоступно")); }
+        finally { setBusy(false); }
       }}
       className={ECLIPSE_INLINE_ACTION_CLASS_NAME}
     >
@@ -178,7 +153,9 @@ export function EclipseSystemMessageBubble({
     && payload.title === "Eclipse API" && payload.body === "Выберите раздел в меню."
     ? "Eclipse" : payload.title;
 
-  const visibleActions = isExpired
+  const visibleActions = payload.eventType === "new_login"
+    ? (payload.actions?.filter(action => ["terminate_session", "terminate_sessions", "terminate_other_sessions"].includes(action.action)).slice(0, 1).map(action => ({ ...action, label: "Завершить сессию" })) ?? [])
+    : isExpired
     ? []
     : (payload.actions?.filter((action) => action.action !== "not_me") ?? []);
 
@@ -195,7 +172,7 @@ export function EclipseSystemMessageBubble({
   }
 
   const renderImporterBody = (body: ReactNode, { showTime = true } = {}) => (
-        <div data-importer-message-body className={cn("relative px-3 py-2 border-0", bubbleShapeClass ?? (isMine ? "rounded-[16px] rounded-br-none" : "rounded-[16px] rounded-bl-none"), bubbleClassName ?? (isMine ? "bg-white text-zinc-950" : "bg-[#212121] text-zinc-50"))} style={isMine ? mineGradientStyle : undefined}>
+        <div data-importer-message-body data-system-message-bubble className={cn("relative px-3 py-2 border-0", bubbleShapeClass ?? (isMine ? "rounded-[16px] rounded-br-none" : "rounded-[16px] rounded-bl-none"), bubbleClassName ?? (isMine ? "bg-white text-zinc-950" : "bg-[#212121] text-zinc-50"))} style={isMine ? mineGradientStyle : undefined}>
           <MessageBubbleTail isMine={isMine} hasTail={hasTail} mineGradientStyle={mineGradientStyle} />
           <div className="relative z-[2]">{body}{showTime && <span data-importer-message-time className="absolute bottom-[2px] right-0 text-[11px] leading-none opacity-75 select-none">{timeText}</span>}</div>
         </div>
@@ -208,7 +185,7 @@ export function EclipseSystemMessageBubble({
 
   return (
     <div className="min-w-0 max-w-[86%] sm:max-w-[82%] md:max-w-[60%] xl:max-w-[56%] flex flex-col items-stretch">
-      <div className={cn("relative px-3 py-2 border-0", bubbleShapeClass ?? (isMine ? "rounded-[16px] rounded-br-none" : "rounded-[16px] rounded-bl-none"), bubbleClassName ?? (isMine ? "bg-white text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.18)]" : "bg-[#212121] text-zinc-50 shadow-[0_1px_2px_rgba(0,0,0,0.24)]"))} style={isMine ? mineGradientStyle : undefined}>
+      <div data-system-message-bubble className={cn("relative px-3 py-2 border-0", bubbleShapeClass ?? (isMine ? "rounded-[16px] rounded-br-none" : "rounded-[16px] rounded-bl-none"), bubbleClassName ?? (isMine ? "bg-white text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.18)]" : "bg-[#212121] text-zinc-50 shadow-[0_1px_2px_rgba(0,0,0,0.24)]"))} style={isMine ? mineGradientStyle : undefined}>
         <MessageBubbleTail isMine={isMine} hasTail={hasTail} mineGradientStyle={mineGradientStyle} />
         <div className="relative z-[2]">
           {!payload.metadata?.importerNotice && payload.title && <div className="text-[14.5px] font-semibold leading-snug">{payload.botRole === "user" ? messageTitle : localizeSystemText(messageTitle ?? "")}{!payload.body && <span className="inline-block w-11" aria-hidden />}</div>}

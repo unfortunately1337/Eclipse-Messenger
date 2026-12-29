@@ -1,3 +1,4 @@
+vi.mock("@/lib/server/account-security-write", () => ({ withAccountSecurityWrite: async (_user: string, _sid: string, work: (tx: unknown) => unknown) => work({ user: { updateMany: mock.update } }) }));
 import { NextRequest } from "next/server";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ confirm: vi.fn(), rate: vi.fn(), find: vi.fn(), update: vi.fn(), pending: vi.fn(), consume: vi.fn(), verify: vi.fn() }));

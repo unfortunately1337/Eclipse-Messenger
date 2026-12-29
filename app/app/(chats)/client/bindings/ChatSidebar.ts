@@ -15,12 +15,13 @@ import type { ProfileDetailsModel } from "../controllers/useProfileDetails";
 import type { ChatAppearanceModel } from "../controllers/useChatAppearance";
 
 export interface ChatSidebarSources {
+  readonly callbacks: Pick<import("../controllers/chat-page-callbacks").ChatPageCallbacks, "openProfileModal">;
   readonly presentation: Pick<ConversationPresentationModel, "mobileChatOpen">;
   readonly page: Pick<ChatPageStateModel, "reducedPanelMotion" | "settingsPanelOpen" | "settingsPanelCovered" | "chatSearchOpen" | "chatSearchInputRef" | "t" | "otherAccountsUnreadCount" | "chatListMenuOpen" | "setChatListMenuOpen" | "setSettingsPanelOpen" | "router" | "isMobile" | "storyFeed" | "onlineUserIds" | "lastOfflineAtByUserId" | "presenceNowTs"> & {
     notificationAndContacts: Pick<ChatPageStateModel["notificationAndContacts"], "liveBackgroundPreset" | "chatListHelper" | "setChatListHelper" | "pinnedChatLinkSet" | "mutedChatLinkSet" | "setDirectChatDeleteConfirm">;
     settingsControls: Pick<ChatPageStateModel["settingsControls"], "createChatKind">;
     directorySearch: Pick<ChatPageStateModel["directorySearch"], "chatSearchQuery" | "setChatSearchQuery" | "chatSearchScope" | "setChatSearchScope" | "chatSearchLoading" | "chatSearchError" | "chatSearchSaved" | "chatSearchEclipse" | "chatSearchUsers">;
-    directoryMenu: Pick<ChatPageStateModel["directoryMenu"], "chatListMenuPosition" | "chatListMenuOrigin" | "connectedAccounts" | "setIsAccountsExpanded" | "isAccountsExpanded" | "setMenuShowMore" | "menuShowMore">;
+    directoryMenu: Pick<ChatPageStateModel["directoryMenu"], "chatListMenuPosition" | "chatListMenuOrigin" | "connectedAccounts" | "switchingAccountId" | "setIsAccountsExpanded" | "isAccountsExpanded" | "setMenuShowMore" | "menuShowMore">;
     account: Pick<ChatPageStateModel["account"], "selfProfile">;
     storyDraft: Pick<ChatPageStateModel["storyDraft"], "storiesLoading">;
     selection: Pick<ChatPageStateModel["selection"], "selectedLink" | "setSelectedLink">;
@@ -98,11 +99,13 @@ export function bindChatSidebar(sources: ChatSidebarSources): React.ComponentPro
     "setChatListMenuOpen": setChatListMenuOpen,
     "chatListMenuPosition": chatListMenuPosition,
     "chatListMenuOrigin": chatListMenuOrigin,
+    "openProfileModal": sources.callbacks.openProfileModal,
     "setSettingsPanelOpen": setSettingsPanelOpen,
     "selfProfile": selfProfile,
     "selfStoryGroup": selfStoryGroup,
     "selfGroupIndex": selfGroupIndex,
     "connectedAccounts": connectedAccounts,
+    "switchingAccountId": sources.page.directoryMenu.switchingAccountId,
     "setIsAccountsExpanded": setIsAccountsExpanded,
     "isAccountsExpanded": isAccountsExpanded,
     "handleSwitchAccount": sidebarActions.handleSwitchAccount,

@@ -1,3 +1,4 @@
+import type { ArtworkSelection } from "@/lib/artwork-crop";
 
 
 export interface ChatPageCallbacks {
@@ -6,7 +7,7 @@ export interface ChatPageCallbacks {
   declineSecretChat: () => Promise<void>;
   openSecretChatFromProfile: () => Promise<void>;
   openSecretChatCreate: () => void;
-  submitCreateSecretChat: () => Promise<void>;
+  submitCreateSecretChat: (options?: { codeword?: string }) => Promise<void>;
   sendReadReceipt: (link: string, chatType: import("@/app/app/(chats)/types").ConversationChatType, messageIds: string[]) => Promise<void>;
   processPickedFiles: (files: File[]) => Promise<void>;
   onPickMedia: (event: React.ChangeEvent<HTMLInputElement, Element>) => Promise<void>;
@@ -14,7 +15,7 @@ export interface ChatPageCallbacks {
   sendMessage: () => Promise<void>;
   sendWelcomeSticker: () => Promise<void>;
   sendStickerFromPicker: (src: string, emoji?: string | undefined) => Promise<void>;
-  sendPollMessage: (question: string, options: string[], quizMode: boolean, correctOptionIndex: number | null, expiresInHours: number | null) => Promise<void>;
+  sendPollMessage: (question: string, options: string[], quizMode: boolean, draft: import("@/lib/poll").PollDraft, expiresInHours: number | null) => Promise<void>;
   openForwardAuthorProfile: (author: import("@/lib/client/message-forwarding").ForwardAuthor) => void;
   beginForwardMessages: (source: import("@/app/app/(chats)/types").DecryptedMessage[]) => void;
   chooseForwardRecipient: (recipient: import("@/app/app/(chats)/components/common/ForwardRecipientPicker").ForwardRecipient) => void;
@@ -37,7 +38,7 @@ export interface ChatPageCallbacks {
   ensureCreateChatContacts: (force?: boolean | undefined) => Promise<void>;
   openCreateChat: (kind: import("@/app/app/(chats)/types").CreateChatKind) => void;
   closeCreateChat: () => void;
-  pickCreateChatPhoto: (event: React.ChangeEvent<HTMLInputElement, Element>) => Promise<void>;
+  pickCreateChatPhoto: (selection: ArtworkSelection) => Promise<void>;
   toggleCreateChatContact: (id: string) => void;
   continueCreateChatDetails: () => void;
   submitCreateChat: () => Promise<void>;
@@ -52,10 +53,12 @@ export interface ChatPageCallbacks {
   addMembersToGroup: () => Promise<void>;
   addSubscribersToChannel: () => Promise<void>;
   submitAddCommunityMembers: () => void;
-  onGroupAvatarSelected: (event: React.ChangeEvent<HTMLInputElement, Element>) => Promise<void>;
-  onChannelAvatarSelected: (event: React.ChangeEvent<HTMLInputElement, Element>) => Promise<void>;
+  onGroupAvatarSelected: (selection: ArtworkSelection) => Promise<void>;
+  onChannelAvatarSelected: (selection: ArtworkSelection) => Promise<void>;
   openChannelModal: (link: string, options?: {
     forceRefresh?: boolean | undefined;
+    sharedChannelId?: string;
+    fromShare?: boolean;
 
   } | undefined) => Promise<void>;
   subscribeToActiveChannel: () => Promise<void>;

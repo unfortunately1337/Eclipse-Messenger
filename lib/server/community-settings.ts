@@ -8,7 +8,7 @@ import { grantCommunityArtwork } from "@/lib/server/media-artwork";
 import { invalidateChatListPayloadCache } from "@/lib/server/chat-list";
 import { triggerRealtimeChannels, userPrivateChannel } from "@/lib/server/realtime";
 
-import { canonicalReaction, normalizeAllowedReactions } from "@/lib/reaction-policy";
+import { AVAILABLE_REACTIONS, canonicalReaction, normalizeAllowedReactions } from "@/lib/reaction-policy";
 
 export const communitySettingsSchema = z.object({
   name: z.string().trim().min(2).max(60).optional(),
@@ -17,7 +17,7 @@ export const communitySettingsSchema = z.object({
   isPublic: z.boolean().optional(),
   link: linkSchema.optional(),
   reactionMode: z.enum(["all", "some", "none"]).optional(),
-  allowedReactions: z.array(z.string().max(16).refine(emoji => Boolean(canonicalReaction(emoji)), "Unsupported reaction")).max(100).transform(normalizeAllowedReactions).optional(),
+  allowedReactions: z.array(z.string().max(16).refine(emoji => Boolean(canonicalReaction(emoji)), "Unsupported reaction")).max(AVAILABLE_REACTIONS.length).transform(normalizeAllowedReactions).optional(),
 });
 
 export async function assertCommunityLinkAvailable(tx: Prisma.TransactionClient, link: string) {
@@ -37,10 +37,10 @@ export async function updateCommunitySettings(kind: "group" | "channel", userId:
       ? await tx.group.findUnique({ where: { link } })
       : await tx.channel.findUnique({ where: { link } });
     if (!entity) throw new HttpError(404, kind === "group" ? "Группа не найдена" : "Канал не найден");
-    const member = kind === "group"
+    const owner = entity.ownerId === userId;
+    const member = owner ? null : kind === "group"
       ? await tx.groupMember.findUnique({ where: { groupId_userId: { groupId: entity.id, userId } } })
       : await tx.channelSubscriber.findUnique({ where: { channelId_userId: { channelId: entity.id, userId } } });
-    const owner = entity.ownerId === userId;
     if (!owner && !member) throw new HttpError(403, "У вас нет доступа к настройкам");
     if ((payload.name !== undefined || payload.description !== undefined) && !owner && !(member?.role === "admin" && member.canChangeName)) {
       throw new HttpError(403, "У вас нет прав на изменение названия и описания");
@@ -76,15 +76,18 @@ export async function updateCommunitySettings(kind: "group" | "channel", userId:
     const updated = kind === "group"
       ? await tx.group.update({ where: { id: entity.id }, data })
       : await tx.channel.update({ where: { id: entity.id }, data });
-    const members = kind === "group"
-      ? await tx.groupMember.findMany({ where: { groupId: entity.id }, select: { userId: true } })
-      : await tx.channelSubscriber.findMany({ where: { channelId: entity.id }, select: { userId: true } });
-    return { updated, previousLink: entity.link, recipients: [...new Set([entity.ownerId, ...members.map(member => member.userId)])] };
+    return { updated, previousLink: entity.link };
   });
-  await invalidateChatListPayloadCache(result.recipients);
+  await invalidateChatListPayloadCache(userId);
   after(async () => {
     try {
-      await triggerRealtimeChannels({ channels: result.recipients.map(userPrivateChannel), name: `${kind}:updated`,
+      const { id, ownerId } = result.updated;
+      const members = kind === "group"
+        ? await prisma.groupMember.findMany({ where: { groupId: id }, select: { userId: true } })
+        : await prisma.channelSubscriber.findMany({ where: { channelId: id }, select: { userId: true } });
+      const recipients = [...new Set([ownerId, userId, ...members.map(member => member.userId)])];
+      await invalidateChatListPayloadCache(recipients.filter(id => id !== userId));
+      await triggerRealtimeChannels({ channels: recipients.map(userPrivateChannel), name: `${kind}:updated`,
         data: { ...result.updated, previousLink: result.previousLink } });
     } catch (error) { console.warn("Community update notification failed:", error); }
   });

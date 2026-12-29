@@ -1,3 +1,4 @@
+import { notifyCommunityMembership } from "@/lib/server/community-realtime";
 import { NextRequest } from "next/server";
 import { randomUUID } from "crypto";
 import { requireUserFromRequest } from "@/lib/server/auth";
@@ -97,6 +98,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       WHERE "groupId" = ${group.id}
     `;
 
+    await notifyCommunityMembership("group",group.id,group.link).catch(()=>{});
     const res = jsonOk({
       joined: true,
       membersCount: Number(countRows[0]?.value ?? 1),

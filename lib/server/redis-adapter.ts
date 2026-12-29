@@ -1,10 +1,30 @@
 import type Redis from "ioredis";
 import type { RedisLike } from "./redis";
+import { SECURITY_SESSION_SCRIPT, type SecuritySessionResult } from "./session-security-state";
 
 // Security state has one authority across processes. Never authorize using
 // a cached session after Redis has deleted it or become unavailable.
 export function createRemoteRedis(real: Redis): RedisLike {
   return {
+    async securitySession(command) {
+      const raw = await real.eval(SECURITY_SESSION_SCRIPT, 0, JSON.stringify(command));
+      if (typeof raw !== "string") throw new Error("Invalid session security result");
+      return JSON.parse(raw) as SecuritySessionResult;
+    },
+    async enqueuePush(job) { await real.xadd("realtime:v1:push", "*", "job", job); },
+    async take(key) { return real.getdel(key); },
+    async appendRealtime(users, envelope) {
+      if (!users.length) return;
+      // History and its wakeup are atomic; pub/sub is only a latency hint.
+      await real.eval(`
+        for _, user in ipairs(cjson.decode(ARGV[1])) do
+          local key = 'realtime:v1:user:' .. user
+          redis.call('XADD', key, 'MAXLEN', '~', 512, '*', 'event', ARGV[2])
+          redis.call('EXPIRE', key, 86400)
+          redis.call('PUBLISH', 'realtime:v1:notify:' .. user, '1')
+        end
+        return 1`, 0, JSON.stringify(users), envelope);
+    },
     async appendBoundedEvent(key, counterKey, json, seconds, maxCount, maxBytes) {
       // Sequence allocation and publication are one operation. Otherwise a
       // concurrent poll could advance its cursor past an unpublished SDP.

@@ -1,6 +1,8 @@
 import type { P2PCallConnection } from "@/lib/calls";
 import { CALL_SIGNAL_HINT_EVENT, type CallSignalInbox, type CallSignalInput, type CallSignalMessage, type CallSignalPayload } from "@/lib/call-signaling";
 import { apiRequest } from "./http";
+import { realtimeRequest } from "./realtime/requests";
+import { currentRealtime } from "./realtime/connection";
 
 export interface P2PSignaling {
   send(payload: CallSignalPayload): Promise<void>;
@@ -36,7 +38,8 @@ export function createP2PSignaling(connection: P2PCallConnection): P2PSignaling 
       const operation = async () => {
         for (let attempt = 0; attempt < 3 && !closed; attempt++) {
           try {
-            await apiRequest(`/api/calls/${connection.callId}/signal`, { method: "POST", body: JSON.stringify(input), timeoutMs: 8000, signal: abort.signal });
+            await realtimeRequest("call-signal-send", { callId: connection.callId, message: input },
+              () => apiRequest(`/api/calls/${connection.callId}/signal`, { method: "POST", body: JSON.stringify(input), timeoutMs: 8000, signal: abort.signal }), abort.signal);
             return;
           } catch (error) {
             if (closed || attempt === 2) throw error;
@@ -60,7 +63,8 @@ export function createP2PSignaling(connection: P2PCallConnection): P2PSignaling 
         pending = true;
         if (timer) clearTimeout(timer);
         try {
-          const result = await apiRequest<CallSignalInbox>(`/api/calls/${connection.callId}/signal?clientId=${connection.clientId}&after=${cursor}`, { signal: abort.signal, timeoutMs: 8000 });
+          const result = await realtimeRequest<CallSignalInbox>("call-signal-read", { callId: connection.callId, clientId: connection.clientId, after: cursor },
+            () => apiRequest<CallSignalInbox>(`/api/calls/${connection.callId}/signal?clientId=${connection.clientId}&after=${cursor}`, { signal: abort.signal, timeoutMs: 8000 }), abort.signal);
           if (closed) return;
           if (result.reset) { cursor = result.cursor; reset(); return; }
           for (const message of result.messages) {
@@ -73,7 +77,7 @@ export function createP2PSignaling(connection: P2PCallConnection): P2PSignaling 
         finally {
           pending = false;
           if (!closed) {
-            const delay = again ? 0 : connected() ? 12_000 : 650;
+            const delay = again ? 0 : currentRealtime()?.state === "connected" ? 30_000 : connected() ? 12_000 : 650;
             again = false; timer = setTimeout(() => void poll(), delay);
           }
         }

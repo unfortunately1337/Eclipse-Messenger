@@ -1,24 +1,26 @@
 "use client";
+import type { PanelOverlayMotion } from "@/lib/client/panel-motion";
+import { ProfileVerificationNotice } from "../components/common/ProfileVerificationNotice";
 import { panelPropsEquality } from "@/lib/client/panel-props-equality";
 import type { GroupMember } from "../types";
 
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type ChannelModalData, type ProfileBatchItem } from "../types";
 import { VerifiedTitle } from "../components/common/VerifiedTitle";
-import { CommunityDescription } from "../components/common/CommunitySettingsPanel";
 import { PanelNavigation } from "../components/common/PanelNavigation";
 import { CSSProperties, Fragment, memo } from "react";
-import { ArrowLeft, AtSign, Check, Search, X, UserRoundPlus } from "lucide-react";
-import { PiQrCodeBold as QrCode } from "react-icons/pi";
+import { ArrowLeft, Check, Search, UserRoundPlus } from "lucide-react";
+import { MobileCommunityProfileHeader } from "../components/common/CollapsingProfileTitle";
 import { AnimatePresence, motion } from "framer-motion";
 import { MediaAvatar, isRealMediaAvatar } from "@/components/ui/media";
 import { OnlineStatusDot } from "@/components/ui/online-status-dot";
 import { Spinner } from "@/components/ui/spinner";
 import { getPresenceStatusText } from "@/lib/client/presence-status";
 import { cn } from "@/lib/utils";
-import { appToast as toast } from "@/lib/client/app-toast";
 import ChatQrPanel, { preloadChatQrPanel } from "@/components/ChatQrPanel";
-import { CommunityDetailsSkeleton } from "./profile-primitives";
+import { ProfileDescriptionField, ProfileUsernameField } from "../components/common/ProfileInfoFields";
+import { ProfilePendingControls } from "../components/common/ProfilePendingControls";
+import { usePanelEscape } from "@/lib/client/use-panel-escape";
 import { telegramSubViewVariants } from "./config";
 import { formatSearchCount } from "./virtualization";
 
@@ -28,7 +30,8 @@ export interface MobileChannelProfileProps {
   setChannelModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   t: (source: string, values?: TranslationValues | undefined) => string;
   desktopDetailsPanelThemeStyle: React.CSSProperties | undefined;
-  detailsPanelMotion: { initial: { opacity: number; y: string | number; x?: undefined; } | { opacity: number; x: string | number; y?: undefined; }; onAnimationStart: (() => void) | undefined; animate: { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; y: string | number; x?: undefined; } | { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; x: string | number; y?: undefined; }; exit: { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; y: string | number; x?: undefined; } | { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; x: string | number; y?: undefined; }; };
+  detailsPanelMotion: PanelOverlayMotion;
+  profileMediaSummary?: string;
   channelModalLoading: boolean;
   channelModalError: string | null;
   channelModalData: ChannelModalData | null;
@@ -65,10 +68,11 @@ export interface MobileChannelProfileProps {
   channelAvatarDraft: string | null;
   openAvatarViewer: (params: { mediaUrl?: string | null | undefined; title: string; subtitle?: string | undefined; timestamp?: string | number | Date | null | undefined; showUploadTimestamp?: boolean | undefined; fallbackText?: string | undefined; }) => void;
   renderCommunityProfileActions: (kind: "group" | "channel") => React.JSX.Element | null;
-  renderCommunitySharedTabs: (includeVoice?: boolean) => React.JSX.Element;
+  renderCommunitySharedTabs: (includeVoice?: boolean, includeMembers?: boolean) => React.JSX.Element;
 }
 
-export const MobileChannelProfile = memo(function MobileChannelProfile({ isDesktop, channelModalOpen, setChannelModalOpen, t, desktopDetailsPanelThemeStyle, detailsPanelMotion, channelModalLoading, channelModalError, channelModalData, channelNavDirection, channelSubView, renderCommunityReactions, renderCommunityType, setChannelSubView, isChannelDirty, saveChannelSettings, channelSaving, renderCommunitySettings, channelMembersReturnViewRef, openAddMembersModal, memberSearchQuery, setMemberSearchQuery, memberLongPress, openCommunityProfile, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, readProfileFromCache, closeAddMembersView, submitAddCommunityMembers, addingMembers, selectedContactIds, addMembersContactQuery, setAddMembersContactQuery, addMembersContactsLoading, contactsForAdd, setSelectedContactIds, channelNameDraft, channelAvatarDraft, openAvatarViewer, renderCommunityProfileActions, renderCommunitySharedTabs }: MobileChannelProfileProps) {
+export const MobileChannelProfile = memo(function MobileChannelProfile({ isDesktop, channelModalOpen, setChannelModalOpen, t, desktopDetailsPanelThemeStyle, detailsPanelMotion, profileMediaSummary, channelModalLoading, channelModalData, channelNavDirection, channelSubView, renderCommunityReactions, renderCommunityType, setChannelSubView, isChannelDirty, saveChannelSettings, channelSaving, renderCommunitySettings, channelMembersReturnViewRef, openAddMembersModal, memberSearchQuery, setMemberSearchQuery, memberLongPress, openCommunityProfile, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, readProfileFromCache, closeAddMembersView, submitAddCommunityMembers, addingMembers, selectedContactIds, addMembersContactQuery, setAddMembersContactQuery, addMembersContactsLoading, contactsForAdd, setSelectedContactIds, channelNameDraft, channelAvatarDraft, openAvatarViewer, renderCommunityProfileActions, renderCommunitySharedTabs }: MobileChannelProfileProps) {
+  usePanelEscape(!isDesktop && channelModalOpen && channelModalLoading, () => setChannelModalOpen(false), "[data-own-profile-panel], [data-settings-drawer]");
   return (
     <AnimatePresence>
       {!isDesktop && channelModalOpen ? (
@@ -77,7 +81,8 @@ export const MobileChannelProfile = memo(function MobileChannelProfile({ isDeskt
         >
           <motion.button
             type="button"
-            className="absolute inset-0 bg-black/35"
+            className="absolute inset-0"
+            tabIndex={-1} aria-hidden
             onClick={() => setChannelModalOpen(false)}
             aria-label={t("Закрыть")}
             initial={{ opacity: 0 }}
@@ -87,17 +92,14 @@ export const MobileChannelProfile = memo(function MobileChannelProfile({ isDeskt
           />
           <motion.div
             className="relative flex h-full w-full flex-col overflow-hidden bg-[#171719] text-zinc-100 shadow-[-18px_0_42px_rgba(0,0,0,0.36)]"
-            data-app-panel style={desktopDetailsPanelThemeStyle}
+            data-app-panel data-profile-awaiting-data={channelModalLoading || undefined}
+            data-profile-surface={channelModalLoading || undefined} style={desktopDetailsPanelThemeStyle}
             {...detailsPanelMotion}
           >
             <AnimatePresence initial={false}><Fragment key="profile-content">
 
             {channelModalLoading ? (
-              <div className="relative z-[1]">
-                <CommunityDetailsSkeleton />
-              </div>
-            ) : channelModalError ? (
-              <div className="relative z-[1] p-2 text-sm text-red-500">{t(channelModalError ?? "")}</div>
+              <ProfilePendingControls inset label={t("Загрузка...")} closeLabel={t("Закрыть")} onClose={() => setChannelModalOpen(false)} />
             ) : channelModalData?.channel ? (
               <div className="relative z-[1] flex h-full min-h-0 flex-col">
                 <PanelNavigation direction={channelNavDirection} className="min-h-0 flex-1 h-full grid-rows-[minmax(0,1fr)]">
@@ -540,93 +542,70 @@ export const MobileChannelProfile = memo(function MobileChannelProfile({ isDeskt
                       initial="initial"
                       animate="animate"
                       exit="exit"
-                      className="flex flex-col pb-20 overflow-y-auto no-scrollbar"
+                      data-profile-surface
+                      className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
                     >
-                      <div className="flex h-14 shrink-0 items-center gap-3 px-4">
-                        <button
-                          type="button"
-                          onClick={() => setChannelModalOpen(false)}
-                          className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
-                          aria-label={t("Закрыть")}
-                        >
-                          <X size={22} />
-                        </button>
-                        <h2 className="min-w-0 flex-1 truncate text-[20px] font-semibold leading-none">{t("Информация о канале")}</h2>
-
-                      </div>
-                      <div className="flex flex-col px-4 pt-2">
-                        <div className="flex flex-col items-center text-center">
-                          <div
-                            onClick={() => {
-                              const avatar = channelAvatarDraft || channelModalData.channel.avatarUrl;
-                              if (isRealMediaAvatar(avatar)) {
-                                openAvatarViewer({
-                                  mediaUrl: avatar,
-                                  title: channelNameDraft || channelModalData.channel.name,
-                                  timestamp: channelAvatarDraft ? new Date() : (channelModalData.channel.avatarUploadedAt || channelModalData.channel.updatedAt || channelModalData.channel.createdAt),
-                                  fallbackText: (channelNameDraft || "C").slice(0, 1),
-                                });
-                              }
-                            }}
-                            className={cn(
-                              "rounded-full",
-                              isRealMediaAvatar(channelAvatarDraft || channelModalData.channel.avatarUrl) &&
-                              "cursor-pointer active:scale-[0.97] transition-transform"
-                            )}
-                          >
-                            <MediaAvatar
-                              src={(channelAvatarDraft || channelModalData.channel.avatarUrl) ?? undefined}
-                              alt={channelNameDraft || t("Канал")}
-                              className="h-[92px] w-[92px] shadow-[0_14px_34px_rgba(0,0,0,0.24)]"
-                              fallbackText={(channelNameDraft || "C").slice(0, 1)}
-                              autoPlay
-                            />
-                          </div>
-                          <p className="mt-4 max-w-full truncate text-[20px] font-semibold text-white"><VerifiedTitle showDetails kind="channel" link={channelModalData!.channel.link}>{channelNameDraft}</VerifiedTitle></p>
-                          <p className="mt-1 text-sm text-zinc-400">{formatSearchCount(channelModalData.channel.subscribersCount, t("подписчик"), t("подписчика"), t("подписчиков"))}</p>
-                        </div>
-
-                        {/* Profile actions and community information */}
-                        {renderCommunityProfileActions("channel")}
-                        {(channelModalData.channel.description?.trim() || channelModalData.channel.isPublic) ? (<div className="mt-5 overflow-hidden rounded-[24px] bg-white/[0.04] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.12)]">
-
-                          {channelModalData.channel.isPublic && channelModalData.channel.link ? (
+                      <MobileCommunityProfileHeader
+                        key={"header:" + channelModalData.channel.link}
+                        title={channelNameDraft || channelModalData.channel.name}
+                        status={formatSearchCount(channelModalData.channel.subscribersCount, t("подписчик"), t("подписчика"), t("подписчиков"))}
+                        label={t("Информация о канале")} closeLabel={t("Закрыть")}
+                        mediaSummary={profileMediaSummary} onClose={() => setChannelModalOpen(false)}
+                      />
+                      <div data-profile-scroll key={channelModalData.channel.link} className="min-h-0 flex-1 overflow-y-auto no-scrollbar pb-20">
+                        <div className="flex flex-col px-4 pt-2">
+                          <div className="flex flex-col items-center text-center">
                             <div
                               onClick={() => {
-                                navigator.clipboard.writeText(`@${channelModalData.channel.link.replace(/^@+/, "")}`);
-                                toast.success(t("Ссылка скопирована"));
+                                const avatar = channelAvatarDraft || channelModalData.channel.avatarUrl;
+                                if (isRealMediaAvatar(avatar)) {
+                                  openAvatarViewer({
+                                    mediaUrl: avatar,
+                                    title: channelNameDraft || channelModalData.channel.name,
+                                    timestamp: channelAvatarDraft ? new Date() : (channelModalData.channel.avatarUploadedAt || channelModalData.channel.updatedAt || channelModalData.channel.createdAt),
+                                    fallbackText: (channelNameDraft || "C").slice(0, 1),
+                                  });
+                                }
                               }}
-                              className="flex min-h-[52px] w-full items-center justify-between px-3.5 py-2 rounded-[18px] transition-colors hover:bg-white/[0.06] active:scale-[0.99] cursor-pointer"
+                              className={cn(
+                                "rounded-full",
+                                isRealMediaAvatar(channelAvatarDraft || channelModalData.channel.avatarUrl) &&
+                                "cursor-pointer active:scale-[0.97] transition-transform"
+                              )}
                             >
-                              <div className="flex items-center gap-3.5 min-w-0">
-                                <AtSign size={20} className="shrink-0 text-zinc-400" />
-                                <div className="min-w-0 flex-1">
-                                  <span className="block truncate text-[15px] font-semibold leading-5 text-zinc-100">
-                                    {`@${channelModalData.channel.link.replace(/^@+/, "")}`}
-                                  </span>
-                                  <span className="mt-0.5 block text-[12.5px] leading-4 text-zinc-400">{t("Уникальное имя")}</span>
-                                </div>
-                              </div>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setChannelSubView("qrcode");
-                                  }}
-                                  className="grid h-8 w-8 place-items-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                                  aria-label={t("QR-код")} onPointerEnter={preloadChatQrPanel} onFocus={preloadChatQrPanel}
-                                >
-                                  <QrCode size={18} />
-                                </button>
+                              <MediaAvatar
+                                src={(channelAvatarDraft || channelModalData.channel.avatarUrl) ?? undefined}
+                                alt={channelNameDraft || t("Канал")}
+                                className="h-[92px] w-[92px] shadow-[0_14px_34px_rgba(0,0,0,0.24)]"
+                                fallbackText={(channelNameDraft || "C").slice(0, 1)}
+                                autoPlay
+                              />
                             </div>
-                          ) : null}
-                          <CommunityDescription description={channelModalData.channel.description} />
+                            <p className="mt-4 max-w-full truncate text-[20px] font-semibold text-white"><VerifiedTitle showDetails kind="channel" link={channelModalData!.channel.link}>{channelNameDraft}</VerifiedTitle></p>
+                            <p className="mt-1 text-sm text-zinc-400">{formatSearchCount(channelModalData.channel.subscribersCount, t("подписчик"), t("подписчика"), t("подписчиков"))}</p>
+                          </div>
 
-                        </div>) : null}
+                          {/* Profile actions and community information */}
+                          {renderCommunityProfileActions("channel")}
+                          {(channelModalData.channel.description?.trim() || channelModalData.channel.isPublic) ? (<div className="profile-info-card mt-5">
 
-                        {/* Channel Community Shared Tabs */}
-                        <div className="mt-3">
-                          {renderCommunitySharedTabs(true)}
+                            {channelModalData.channel.isPublic && (
+                              <ProfileUsernameField
+                                link={channelModalData.channel.link}
+                                copyAsLink
+                                onOpenQr={() => setChannelSubView("qrcode")}
+                                preloadQr={preloadChatQrPanel}
+                              />
+                            )}
+                            <ProfileDescriptionField description={channelModalData.channel.description} />
+
+                          </div>) : null}
+
+                          <ProfileVerificationNotice kind="channel" link={channelModalData.channel.link} className="mx-0" />
+                          {/* Channel Community Shared Tabs */}
+                          <div className="mt-3">
+                            {renderCommunitySharedTabs(true)}
+                          </div>
                         </div>
                       </div>
                     </motion.div>

@@ -6,12 +6,13 @@ import { useTranslation } from "@/components/LocaleProvider";
 import type { InputHTMLAttributes, ReactNode } from "react";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, ChevronLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, ChevronLeft } from "lucide-react";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
 import { Button } from "@/components/ui/button";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { TelegramDoodleWallpaper } from "@/app/app/(chats)/components/common/TelegramDoodleWallpaper";
-import { MdManageAccounts } from "react-icons/md";
+import { MdManageAccounts, MdDarkMode, MdSunny } from "react-icons/md";
+import { useAnimatedTheme } from "@/lib/client/use-animated-theme";
 import { cn } from "@/lib/utils";
 import { LanguagePicker } from "@/components/LanguagePicker";
 
@@ -30,11 +31,19 @@ export const authStepMotion = {
 
 export function AuthScreen({ children, className }: { children: ReactNode; className?: string }) {
   const t = useTranslation();
+  const { resolvedTheme, changeTheme } = useAnimatedTheme();
+  const light = resolvedTheme === "light";
   return (
-    <main className={cn("relative min-h-dvh w-full flex items-center justify-center bg-[#090a0d] px-4 pb-8 pt-20 sm:px-6 sm:py-20 text-zinc-100 select-none overflow-hidden", className)}>
+    <main data-auth-screen className={cn("relative min-h-dvh w-full flex items-center justify-center bg-[#090a0d] px-4 pb-8 pt-20 sm:px-6 sm:py-20 text-zinc-100 select-none overflow-hidden", className)}>
       {/* Official Telegram Web black-and-white / dark vector pattern */}
       <TelegramDoodleWallpaper presetId="none" opacity={0.4} />
-      <LanguagePicker auth />
+      <div className="absolute right-4 top-[max(16px,env(safe-area-inset-top))] z-50 flex items-center gap-2 sm:right-6 sm:top-6">
+        <button type="button" onClick={event => changeTheme(light ? "dark" : "light", event)} aria-label={t(light ? "Тёмная" : "Светлая")} title={t(light ? "Тёмная" : "Светлая")}
+          className="grid size-10 cursor-pointer place-items-center rounded-full bg-[#14151b] text-zinc-100 transition-colors hover:bg-[#202127] focus-visible:outline-2 focus-visible:outline-[var(--ui-accent-solid)]">
+          {light ? <MdSunny size={20} /> : <MdDarkMode size={20} />}
+        </button>
+        <LanguagePicker auth inline />
+      </div>
 
       <div className="relative z-10 w-full max-w-[400px] flex flex-col items-center justify-center">
         {children}
@@ -70,11 +79,11 @@ export function TypingText({
     setMounted(true);
     let active = true;
     let currentIndex = 0;
-
+    
     if (!startEmpty) {
       setDisplayedText("");
     }
-
+    
     const type = () => {
       if (!active) return;
       if (currentIndex < text.length) {
@@ -87,9 +96,9 @@ export function TypingText({
         }
       }
     };
-
+    
     type();
-
+    
     return () => {
       active = false;
     };
@@ -108,7 +117,7 @@ export function TypingText({
             duration: 0.8,
             ease: (v) => (v < 0.5 ? 0 : 1)
           } : undefined}
-          className="inline-block w-[6px] h-[12px] bg-white ml-0.5 align-middle"
+          className="inline-block w-[6px] h-[12px] bg-[var(--ui-ink,#fff)] ml-0.5 align-middle"
         />
       )}</span>
       <span className="sr-only">{text}</span>
@@ -214,7 +223,7 @@ export function AuthAddAccountBanner({
         <MdManageAccounts size={22} className="text-zinc-300 shrink-0" />
         <div className="flex flex-col min-w-0 text-left">
           <span className="text-[13px] sm:text-[13.5px] font-semibold text-white tracking-[-0.01em] truncate">
-            {t("Добавление второго аккаунта")}</span>
+            {t("Добавление аккаунта")}</span>
           <span className="text-[11px] sm:text-[11.5px] text-zinc-400 leading-tight">
             {t("Текущая сессия останется активной")}</span>
         </div>
@@ -318,7 +327,7 @@ export function AuthField({
           {...props}
           placeholder={props.placeholder ?? label}
           className={cn(
-            "min-w-0 w-full bg-transparent text-[15px] font-normal leading-5 text-white outline-none placeholder:text-zinc-500 [&:-webkit-autofill]:bg-transparent [&:-webkit-autofill]:[-webkit-text-fill-color:white]",
+            "min-w-0 w-full bg-transparent text-[15px] font-normal leading-5 text-[color:var(--ui-ink,#fff)] caret-[var(--ui-ink,#fff)] outline-none placeholder:text-zinc-500 [&:-webkit-autofill]:bg-transparent [&:-webkit-autofill]:[-webkit-text-fill-color:var(--ui-ink,#fff)]",
             inputClassName,
           )}
         />
@@ -360,19 +369,17 @@ export function AuthPrimaryButton({
   loading?: boolean;
   className?: string;
 } & React.ComponentProps<typeof Button>) {
-  const t = useTranslation();
   return (
     <Button
       {...props}
+      data-auth-primary
       disabled={props.disabled || loading}
+      aria-busy={loading || undefined}
       className={cn(
         "relative h-[46px] w-full rounded-full bg-white hover:bg-zinc-100 text-[15px] font-semibold text-zinc-950 shadow-sm transition-all duration-200 active:scale-[0.985] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer border-0",
         className,
       )}
     >
-      {loading ? (
-        <Loader2 className="mr-2 h-4 w-4 animate-spin text-zinc-950" />
-      ) : null}
       {children}
     </Button>
   );
@@ -433,28 +440,33 @@ export function AuthOtp({
   value,
   onChange,
   maxLength = 6,
+  autoFocus = true,
+  autoComplete = "one-time-code",
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
   maxLength?: number;
+  autoFocus?: boolean;
+  autoComplete?: string;
 }) {
-  const t = useTranslation();
   return (
     <InputOTP
       id={id}
       maxLength={maxLength}
       pattern={REGEXP_ONLY_DIGITS}
+      pasteTransformer={text => text.replace(/\D/g, "")}
       value={value}
       onChange={onChange}
-      autoFocus
+      autoFocus={autoFocus}
+      autoComplete={autoComplete}
     >
       <InputOTPGroup className="flex w-full justify-center gap-2">
         {Array.from({ length: maxLength }).map((_, index) => (
           <InputOTPSlot
             key={index}
             index={index}
-            className="h-12 w-11 rounded-[14px] border-0 border-none bg-white/[0.07] text-[21px] font-sans font-medium text-white transition-colors duration-200 hover:bg-white/[0.1] data-[active=true]:bg-white/[0.14] outline-none ring-0 ring-offset-0 focus:ring-0 focus-visible:ring-0 focus:outline-none data-[active=true]:ring-0 data-[active=true]:border-none shadow-none"
+            className="h-12 w-11 min-w-0 rounded-[14px] border-0 border-none bg-[color:var(--ui-soft-surface,rgba(255,255,255,0.07))] text-[21px] font-sans font-medium text-[color:var(--ui-ink,#fff)] transition-colors duration-200 hover:bg-[color:var(--ui-hover-surface,rgba(255,255,255,0.1))] data-[active=true]:bg-[color:var(--ui-accent-bg-strong,rgba(255,255,255,0.14))] outline-none ring-0 ring-offset-0 focus:ring-0 focus-visible:ring-0 focus:outline-none data-[active=true]:ring-0 data-[active=true]:border-none shadow-none"
           />
         ))}
       </InputOTPGroup>
@@ -483,3 +495,4 @@ export function maskEmail(email?: string | null): string {
 
   return `${prefix}********${suffix}`;
 }
+

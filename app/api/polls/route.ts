@@ -1,3 +1,4 @@
+import { unpackVote } from "@/lib/poll";
 import { readJsonBody } from "@/lib/server/request-body";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -5,19 +6,19 @@ import { prisma } from "@/lib/server/prisma";
 import { requireUserFromRequest } from "@/lib/server/auth";
 import { verifyCsrf, ensureCsrfCookie } from "@/lib/server/csrf";
 import { applyCors, handleOptions, jsonError, jsonOk, HttpError } from "@/lib/server/http";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { triggerRealtimeEvent, userPrivateChannel } from "@/lib/server/realtime";
 
 const voteSchema = z.object({
   messageId: z.string().min(1),
-  optionIdx: z.number().int().min(0).max(9).nullable(),
+  optionIdx: z.number().int().min(-1023).max(9).nullable(),
 });
 
 async function verifyAccessAndGetChatDetails(messageId: string, userId: string) {
-  // 1. Check direct message
-  const directMsg = await prisma.message.findUnique({
-    where: { id: messageId },
-    select: { id: true, conversationId: true },
-  });
+  // Use parameterized SQL so reading pollRules never breaks against a stale dev PrismaClient DMMF.
+  const [directMsg] = await prisma.$queryRaw<{ id: string; pollRules: unknown; conversationId: string }[]>`
+    SELECT "id", "pollRules", "conversationId" FROM "Message" WHERE "id" = ${messageId} LIMIT 1
+  `;
   if (directMsg) {
     const participant = await prisma.conversationParticipant.findFirst({
       where: { conversationId: directMsg.conversationId, userId },
@@ -30,17 +31,20 @@ async function verifyAccessAndGetChatDetails(messageId: string, userId: string) 
     });
 
     return {
+      rules: directMsg.pollRules,
       chatType: "direct" as const,
       groupLink: null,
       recipients: otherParticipants.map(p => p.userId),
     };
   }
 
-  // 2. Check group message
-  const groupMsg = await prisma.groupMessage.findUnique({
-    where: { id: messageId },
-    select: { id: true, groupId: true, group: { select: { link: true } } },
-  });
+  const [groupMsg] = await prisma.$queryRaw<{ id: string; pollRules: unknown; groupId: string; groupLink: string }[]>`
+    SELECT gm."id", gm."pollRules", gm."groupId", g."link" AS "groupLink"
+    FROM "GroupMessage" gm
+    JOIN "Group" g ON g."id" = gm."groupId"
+    WHERE gm."id" = ${messageId}
+    LIMIT 1
+  `;
   if (groupMsg) {
     const member = await prisma.groupMember.findFirst({
       where: { groupId: groupMsg.groupId, userId },
@@ -53,22 +57,25 @@ async function verifyAccessAndGetChatDetails(messageId: string, userId: string) 
     });
 
     return {
+      rules: groupMsg.pollRules,
       chatType: "group" as const,
-      groupLink: groupMsg.group.link,
+      groupLink: groupMsg.groupLink,
       recipients: otherMembers.map(m => m.userId),
     };
   }
 
-  // 3. Check channel post
-  const channelMsg = await prisma.channelPost.findUnique({
-    where: { id: messageId },
-    select: { id: true, channelId: true, channel: { select: { link: true, ownerId: true } } },
-  });
+  const [channelMsg] = await prisma.$queryRaw<{ id: string; pollRules: unknown; channelId: string; channelLink: string; ownerId: string }[]>`
+    SELECT cp."id", cp."pollRules", cp."channelId", c."link" AS "channelLink", c."ownerId"
+    FROM "ChannelPost" cp
+    JOIN "Channel" c ON c."id" = cp."channelId"
+    WHERE cp."id" = ${messageId}
+    LIMIT 1
+  `;
   if (channelMsg) {
     const subscriber = await prisma.channelSubscriber.findFirst({
       where: { channelId: channelMsg.channelId, userId },
     });
-    if (!subscriber && channelMsg.channel.ownerId !== userId) {
+    if (!subscriber && channelMsg.ownerId !== userId) {
       throw new HttpError(403, "Forbidden");
     }
 
@@ -77,13 +84,14 @@ async function verifyAccessAndGetChatDetails(messageId: string, userId: string) 
       select: { userId: true },
     });
     const recipients = otherSubscribers.map(s => s.userId);
-    if (channelMsg.channel.ownerId !== userId) {
-      recipients.push(channelMsg.channel.ownerId);
+    if (channelMsg.ownerId !== userId) {
+      recipients.push(channelMsg.ownerId);
     }
 
     return {
+      rules: channelMsg.pollRules,
       chatType: "channel" as const,
-      groupLink: channelMsg.channel.link,
+      groupLink: channelMsg.channelLink,
       recipients,
     };
   }
@@ -91,29 +99,37 @@ async function verifyAccessAndGetChatDetails(messageId: string, userId: string) 
   throw new HttpError(404, "Message not found");
 }
 
-async function buildPollResults(messageId: string, currentUserId: string) {
-  const votes = await prisma.pollVote.findMany({
+type PollVoteRow = { userId: string; optionIdx: number };
+
+async function loadPollVotes(messageId: string): Promise<PollVoteRow[]> {
+  return prisma.pollVote.findMany({
     where: { messageId },
     select: { userId: true, optionIdx: true },
   });
+}
 
-  const totalVotes = votes.length;
+function summarizePollVotes(messageId: string, votes: PollVoteRow[]) {
   const optionCounts: Record<number, number> = {};
-  let userVotedOptionIdx: number | null = null;
+  const userVotes = new Map<string, number>();
+  for (const v of votes) {
+    for (const index of unpackVote(v.optionIdx)) optionCounts[index] = (optionCounts[index] || 0) + 1;
+    userVotes.set(v.userId, v.optionIdx);
+  }
+  return { messageId, totalVotes: votes.length, optionCounts, userVotes };
+}
 
-  votes.forEach((v) => {
-    optionCounts[v.optionIdx] = (optionCounts[v.optionIdx] || 0) + 1;
-    if (v.userId === currentUserId) {
-      userVotedOptionIdx = v.optionIdx;
-    }
-  });
-
+function projectPollResults(summary: ReturnType<typeof summarizePollVotes>, currentUserId: string) {
   return {
-    messageId,
-    totalVotes,
-    optionCounts,
-    userVotedOptionIdx,
+    messageId: summary.messageId,
+    totalVotes: summary.totalVotes,
+    optionCounts: summary.optionCounts,
+    userVotedOptionIdx: summary.userVotes.get(currentUserId) ?? null,
   };
+}
+
+async function buildPollResults(messageId: string, currentUserId: string) {
+  const votes = await loadPollVotes(messageId);
+  return projectPollResults(summarizePollVotes(messageId, votes), currentUserId);
 }
 
 export async function OPTIONS(req: NextRequest) {
@@ -143,11 +159,27 @@ export async function POST(req: NextRequest) {
   try {
     verifyCsrf(req);
     const { user } = await requireUserFromRequest(req);
+    await enforceRateLimit({ key: `poll:vote:${user.id}`, limit: 60, windowSeconds: 60 });
     const payload = voteSchema.parse(await readJsonBody(req, 128 * 1024));
 
     const chatDetails = await verifyAccessAndGetChatDetails(payload.messageId, user.id);
 
-    if (payload.optionIdx === null) {
+    const rules = chatDetails.rules as { count: number; multiple: boolean; allowChange: boolean; expiresAt: string | null } | null;
+    const choices = unpackVote(payload.optionIdx);
+    if (rules?.expiresAt && Date.parse(rules.expiresAt) <= Date.now()) throw new HttpError(409, "Poll closed");
+    if (choices.some(index => index >= (rules?.count ?? 10)) ||
+        (payload.optionIdx !== null && payload.optionIdx < 0 && (!rules?.multiple || choices.length < 2))) {
+      throw new HttpError(400, "Invalid poll selection");
+    }
+    if (rules?.allowChange === false) {
+      if (payload.optionIdx === null) throw new HttpError(409, "Vote locked");
+      // The composite unique constraint arbitrates concurrent votes from two devices.
+      const inserted = await prisma.pollVote.createMany({
+        data: [{ messageId: payload.messageId, userId: user.id, optionIdx: payload.optionIdx }],
+        skipDuplicates: true,
+      });
+      if (!inserted.count) return applyCors(req, jsonOk(await buildPollResults(payload.messageId, user.id)));
+    } else if (payload.optionIdx === null) {
       await prisma.pollVote.deleteMany({
         where: { messageId: payload.messageId, userId: user.id },
       });
@@ -170,13 +202,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const results = await buildPollResults(payload.messageId, user.id);
+    const summary = summarizePollVotes(payload.messageId, await loadPollVotes(payload.messageId));
+    const results = projectPollResults(summary, user.id);
 
-    // Broadcast realtime event to other participants
+    // Broadcast realtime event to other participants without N+1 queries
     void Promise.allSettled(
       chatDetails.recipients.map(async (recipientId) => {
         try {
-          const recipientResults = await buildPollResults(payload.messageId, recipientId);
+          const recipientResults = projectPollResults(summary, recipientId);
           await triggerRealtimeEvent({
             channel: userPrivateChannel(recipientId),
             name: "poll:update",

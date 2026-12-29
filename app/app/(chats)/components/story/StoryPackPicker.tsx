@@ -6,7 +6,7 @@ import { Smile } from "lucide-react";
 import { PiStickerBold } from "react-icons/pi";
 import { useTranslation } from "@/components/LocaleProvider";
 import TextEmojiPicker from "@/components/TextEmojiPicker";
-import AccountPackPicker from "@/components/AccountPackPicker";
+import { DeferredAccountPackPicker } from "@/components/DeferredAccountPackPicker";
 import { cn } from "@/lib/utils";
 import type { PackItem } from "@/lib/imported-packs";
 
@@ -38,10 +38,10 @@ export function StoryPackPicker({ onClose, onEmoji, onSticker, initialTab }: {
       <motion.div role="dialog" aria-label={t(tab === "emoji" ? "Эмодзи" : "Стикеры")} data-story-pack-picker data-app-panel
         initial={{ y: reduced ? 0 : 16 }} animate={{ y: 0 }} exit={{ y: reduced ? 0 : 12 }}
         transition={{ duration: reduced ? 0 : .18, ease: [0.22, 1, 0.36, 1] }}
-        className="relative flex h-[min(292px,48dvh)] w-full max-w-[360px] flex-col overflow-hidden rounded-[24px] border border-white/[0.08] bg-[#181818]/72 px-3 pt-1.5 text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,.34)] backdrop-blur-[16px]">
+        data-liquid-glass className="relative flex h-[min(292px,48dvh)] w-full max-w-[360px] flex-col overflow-hidden rounded-[24px] border border-white/[0.08] bg-[#181818]/85 px-3 pt-1.5 text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,.34)]">
         <div className="min-h-0 flex-1 overflow-hidden">
           {tab === "emoji" ? <TextEmojiPicker mobile onSelect={onEmoji} /> : (
-            <AccountPackPicker kind="sticker" showRecent mobile onSticker={onSticker} />
+            <DeferredAccountPackPicker kind="sticker" showRecent mobile onSticker={onSticker} />
           )}
         </div>
         <div className="flex h-11 shrink-0 items-center justify-center gap-1">

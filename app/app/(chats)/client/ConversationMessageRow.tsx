@@ -1,12 +1,13 @@
 "use client";
 import { SmoothContentUpdate } from "@/components/SmoothContentUpdate";
+import { GiftMessage } from "../components/gifts/GiftMessage";
 
 import { ImportedSticker } from "@/components/PackMedia";
 import { importedItemIdFromSrc } from "@/lib/imported-packs";
 import { VerifiedTitle } from "../components/common/VerifiedTitle";
 import { IoCopy, IoArrowRedo } from "react-icons/io5";
 import { BotInlineKeyboard } from "../components/common/BotInlineKeyboard";
-import { memo } from "react";
+import { memo, useMemo, useRef } from "react";
 import { Check, Download, SquarePlay } from "lucide-react";
 import { BsPinAngleFill } from "react-icons/bs";
 
@@ -32,7 +33,8 @@ import { MessageHelperPreviewSource } from "../components/common/MessageHelperPr
 import ChatPoll from "@/components/ChatPoll";
 import { WallpaperSystemBubble } from "@/components/WallpaperSystemBubble";
 import { renderEmojiText } from "@/components/EmojiText";
-import { resolveMessageMedia } from "@/lib/client/media-crypto";
+import { useMessageMedia } from "@/lib/client/use-message-media";
+import { useMediaNearViewport } from "@/lib/client/use-media-near-viewport";
 import { getMessageSelectionNeighbors } from "../chat-message-state";
 import { decodeWaveformFromMessage } from "@/lib/client/voice-waveform";
 import { LottieSticker } from "./legacy-stickers";
@@ -142,6 +144,10 @@ const SHARED_ROW_PROPS = [
 
 export const ConversationMessageRow = memo(function ConversationMessageRow({ row, shared }: MessageRowProps) {
   const { message, index, top, showDateSeparator, rowSpacingClassName, chainWithPrevious, chainWithNext } = row;
+  const rawParsed = useMemo(() => parseMessageContentCached(message.text, false), [message.text]);
+  const mediaContainerRef = useRef<HTMLDivElement | null>(null);
+  const nearViewport = useMediaNearViewport(mediaContainerRef, !["text", "story_reply"].includes(rawParsed.kind));
+  const parsed = useMessageMedia(rawParsed, nearViewport);
   const { isSecretChat, messagePins, selectionMode, isDesktop, t, activeTitle, isManagedBotConversation, syncing, sendWelcomeSticker, selfId, selfProfile, currentUserIdRef, activeConversation, getMessageRowRef, dateSeparatorThemeStyle, mineMessageClassName, incomingMessageClassName, mineMessageGradientStyle, calls, activeChat, handleApplyPeerWallpaper, applyingWallpaper, channelModalData, removingMessageIds, groupMembersById, readProfileFromCache, contactsForAdd, selectedLink, messages, hasComposerText, hasPendingImage, hasPendingVideo, hasPendingAudio, hasSentWelcomeSticker, readMessageIds, activeReadReceiptIso, replyMessageById, mineReplyPreviewThemeStyle, scrollToMessageById, openForwardAuthorProfile, selectedMessageIdSet, messageHelperId, toggleMessageSelection, hoverReactionLeaveTimerRef, hoverReactionTimerRef, setHoverReactionMessageId, setHoverReactionExpandedMessageId, highlightedMessageId, swipeMessageId, swipeOffsetX, isCoarsePointer, setMessageHelperId, beginMessageSwipe, messageLongPressStartRef, clearMessageLongPress, moveMessageSwipe, endMessageSwipe, messageLongPressTriggeredRef, lastTapRef, messageSwipeStartRef, setSwipeMessageId, setSwipeOffsetX, messageLongPressTimerRef, renderInlineReactions, composerInputThemeStyle, setVideoViewer, setVideoViewerFailed, setVideoViewerPlaying, openImageViewer, renderLinkifiedText, pollResults, handlePollVote, fetchPollResults, hasAllowedReactions, hoverReactionMessageId, hoverReactionExpandedMessageId, hoverReactionEmojis, toggleReaction, defaultQuickReaction, shouldUseLegacyMessageHelper, messageHelperHorizontalPlacement, helperReactionEmojis, setStoryReplyTarget, setReplyToMessageId, beginForwardMessages, editSaving, editTarget, beginEditMessage, copyMessageText, beginSelectionMode, deletingMessageId, deleteMessage } = shared;
 
 const callMessage = activeConversation?.chatType === "direct" ? readCallMessage(message.systemPayload) : null;
@@ -215,16 +221,26 @@ if (message.systemPayload && message.systemPayload.botRole !== "user" && !callMe
         </div>
       ) : null}
       <div className={cn("flex px-1", ((!message.systemPayload?.body && !message.systemPayload?.metadata?.telegramImportConnect && !message.systemPayload?.metadata?.packImport) || message.systemPayload.eventType === "community_created" || message.systemPayload.eventType === "service") ? "justify-center w-full" : "justify-start")}>
-        <SmoothContentUpdate revision={JSON.stringify(message.systemPayload)}>
-        <EclipseSystemMessageBubble
-          messageId={message.id}
-          payload={message.systemPayload}
-          serviceStyle={dateSeparatorThemeStyle}
-          bubbleClassName={incomingMessageClassName}
-          timeText={timeText}
-          createdAt={message.createdAt}
-        />
-        </SmoothContentUpdate>
+        {(activeConversation?.chatType === "direct" ||
+          (activeConversation?.chatType === "saved" && message.systemPayload.metadata?.gift?.selfGift === true)) &&
+          message.systemPayload.eventType === "gift" && message.systemPayload.metadata?.gift ? (
+          <GiftMessage
+            serviceStyle={dateSeparatorThemeStyle}
+            senderName={contactsForAdd.find(c => c.id === message.senderId)?.alias?.trim() || activeTitle || activeConversation.peer?.displayName || t("Пользователь")}
+            receipt={message.systemPayload.metadata.gift}
+            createdAt={message.createdAt}
+            peer={activeConversation.peer}
+          />
+        ) : (
+          <EclipseSystemMessageBubble
+            messageId={message.id}
+            payload={message.systemPayload}
+            serviceStyle={dateSeparatorThemeStyle}
+            bubbleClassName={incomingMessageClassName}
+            timeText={timeText}
+            createdAt={message.createdAt}
+          />
+        )}
       </div>
     </div>
   );
@@ -233,8 +249,6 @@ const effectiveSelfId = selfId ?? selfProfile?.id ?? currentUserIdRef.current ??
 const rawIsMine = callMessage ? callMessage.callerId === effectiveSelfId : message.pending ? true : (effectiveSelfId ? message.senderId === effectiveSelfId : false);
 const isChannelChat = activeConversation?.chatType === "channel";
 const isMine = isChannelChat ? false : (activeConversation?.chatType === "saved" || rawIsMine);
-const rawParsed = parseMessageContentCached(message.text, false);
-const parsed = resolveMessageMedia(rawParsed);
 const isGroupChat = activeConversation?.chatType === "group";
 const canModerateGroupMessages =
   isGroupChat &&
@@ -393,7 +407,7 @@ const groupSenderHeader = showGroupMeta && hasSenderBubble ? (
   </div>
 ) : null;
 const detachedForwardHeader = detachedForward && forwardAuthor ? <ForwardedMessageHeader detached author={forwardAuthor} selfId={selfId} onAuthorClick={openForwardAuthorProfile} /> : null;
-const forwardedAuthorHeader = forwardAuthor && !detachedForward ? <div className={parsed.kind === "image" || parsed.kind === "album" || parsed.kind === "video" && parsed.mode === "file" ? "px-2.5 pt-1.5" : undefined}><ForwardedMessageHeader compact={parsed.kind !== "text"} author={forwardAuthor} selfId={selfId} onAuthorClick={openForwardAuthorProfile} /></div> : null;
+const forwardedAuthorHeader = forwardAuthor && !detachedForward ? <div className={parsed.kind === "image" || parsed.kind === "album" || parsed.kind === "video" && parsed.mode === "file" ? "px-2.5 pt-1.5" : undefined}><ForwardedMessageHeader voice={parsed.kind === "voice"} compact={parsed.kind !== "text"} author={forwardAuthor} selfId={selfId} onAuthorClick={openForwardAuthorProfile} /></div> : null;
 const forwardHeader = groupSenderHeader || forwardedAuthorHeader ? <>{groupSenderHeader}{forwardedAuthorHeader}</> : null;
 const detachedReply = Boolean(originalReplyPreviewBlock) && hasDetachedMessageAnnotations(parsed);
 const detachedReplyBlock = detachedReply ? renderReplyBubblePreview({
@@ -424,7 +438,7 @@ const shouldStackMediaFooter =
 
 return (
   <>
-    <div className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}>
+    <div ref={mediaContainerRef} className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}>
       {showDateSeparator ? (
         <div className="mb-1.5 w-full text-center">
           <span
@@ -511,6 +525,7 @@ return (
               </div>
             ) : null}
             <div
+              data-message-mine={isMine}
               data-message-preview-origin={message.id}
               style={{ marginRight: message.sendFailure && rawIsMine && isMine ? 24 : 0, marginLeft: message.sendFailure && rawIsMine && !isMine ? 24 : 0, transition: "margin 160ms ease-out" }}
               className={`min-w-0 max-w-[86%] sm:max-w-[82%] md:max-w-[60%] xl:max-w-[56%] [&_.message-bubble-target]:max-w-full ${messageHelperId === message.id
@@ -684,7 +699,7 @@ return (
                                 {emojiList.map((e, idx) => {
                                   return (
                                     <span key={`${idx}-${e}`} style={{ width: emojiSize, height: emojiSize }} className="flex items-center justify-center">
-                                      {renderEmojiText(e, { size: emojiSize })}
+                                      {renderEmojiText(e, { size: emojiSize, messageId: count === 1 && !message.pending && !message.sendFailure ? message.id : undefined })}
                                     </span>
                                   );
                                 })}
@@ -756,7 +771,7 @@ return (
                             type="button"
                             disabled={syncing}
                             onClick={() => void sendWelcomeSticker()}
-                            className="group relative inline-flex h-9 items-center justify-center rounded-full border border-white/10 px-4.5 text-[13px] font-medium text-white/90 shadow-[0_10px_26px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition-all duration-200 hover:scale-[1.02] hover:bg-white/[0.09] hover:text-white hover:border-white/20 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                            data-liquid-glass className="group relative inline-flex h-9 items-center justify-center rounded-full border border-white/10 px-4.5 text-[13px] font-medium text-white/90 shadow-[0_10px_26px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition-all duration-200 hover:scale-[1.02] hover:bg-white/[0.09] hover:text-white hover:border-white/20 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                             style={composerInputThemeStyle}
                             aria-label={t("Отправить приветствие")}
                           >
@@ -908,7 +923,8 @@ return (
                   ) : parsed.kind === "image" ? (
                     (parsed.caption || (forwardAuthor && !detachedForward)) ? (
                       <div
-                        className={`relative transition-[background-color,color,opacity] duration-150 ease-out ${isMine
+                        data-media-bubble
+                        className={`relative w-min max-w-full transition-[background-color,color,opacity] duration-150 ease-out ${isMine
                           ? mineMessageClassName
                           : incomingMessageClassName
                           } ${dissolveTargetClass} ${stackedBubbleShapeClass} ${!parsed.caption && reactions.length > 0 ? "mb-8" : ""}`}
@@ -916,7 +932,7 @@ return (
                       >
                         {parsed.caption ? <MessageBubbleTail isMine={isMine} hasTail={hasTail} mineGradientStyle={mineMessageGradientStyle} /> : <MediaMessageTail isMine={isMine} hasTail={hasTail} />}
                         <div className="relative z-[2] overflow-hidden rounded-[inherit]">
-                          {replyPreviewBlock}
+                          {replyPreviewBlock ? <div className="[contain:inline-size]">{replyPreviewBlock}</div> : null}
                           <button
                             type="button"
                             onClick={() => {
@@ -942,7 +958,7 @@ return (
                               className="block max-h-[360px] max-w-[260px] md:max-w-[420px] object-contain bg-black"
                             />
                           </button>
-                          {parsed.caption ? <div data-media-caption className="px-3 pb-2 pt-2">
+                          {parsed.caption ? <div data-media-caption className="min-w-0 [contain:inline-size] px-3 pb-2 pt-2">
                             {reactions.length > 0 ? (
                               <>
                                 <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
@@ -994,7 +1010,7 @@ return (
                         </div> : null}
                       </div>
                     ) : (
-                      <div className={`relative flex flex-col gap-1.5 transition-opacity duration-75 message-bubble-target ${dissolveTargetClass}`}>
+                      <div data-media-frame-only className={`relative flex flex-col gap-1.5 transition-opacity duration-75 message-bubble-target ${dissolveTargetClass}`}>
                         {replyPreviewBlock ? (
                           <div
                             className={`relative overflow-hidden ${isMine
@@ -1058,13 +1074,50 @@ return (
                       options={parsed.options}
                       quizMode={parsed.quizMode}
                       correctOptionIndex={parsed.correctOptionIndex}
+                      correctIndices={parsed.correctIndices}
+                      multiple={parsed.multiple}
+                      allowChange={parsed.allowChange}
+                      items={parsed.items}
                       expiresAt={parsed.expiresAt}
                       myVoteIndex={pollResults[message.id]?.userVotedOptionIdx ?? null}
                       totalVotes={pollResults[message.id]?.totalVotes ?? 0}
                       optionCounts={pollResults[message.id]?.optionCounts ?? {}}
                       isClosed={parsed.expiresAt ? new Date(parsed.expiresAt) < new Date() : false}
-                      onVote={(optionIndex: number) => handlePollVote(message.id, optionIndex)}
+                      onVote={(optionIndex: number | null) => handlePollVote(message.id, optionIndex)}
                       onFetchResults={() => fetchPollResults(message.id)}
+                      onOpenAttachment={(attachment) => {
+                        const caption = parsed.options[attachment.index]?.trim() || attachment.name || "";
+                        if (attachment.kind === "image") {
+                          openImageViewer({
+                            src: attachment.src,
+                            caption,
+                            timeText,
+                            dateText: formatMediaViewerDate(message.createdAt),
+                            messageId: message.id,
+                            authorName: mediaViewerAuthorName,
+                            authorAvatarUrl: mediaViewerAuthorAvatarUrl,
+                            authorLink: mediaViewerAuthorLink,
+                            canDelete: false,
+                            isMine: false,
+                          });
+                        } else if (attachment.kind === "video") {
+                          setVideoViewer({
+                            src: attachment.src,
+                            caption,
+                            timeText,
+                            dateText: formatMediaViewerDate(message.createdAt),
+                            messageId: message.id,
+                            authorName: mediaViewerAuthorName,
+                            authorAvatarUrl: mediaViewerAuthorAvatarUrl,
+                            authorLink: mediaViewerAuthorLink,
+                            canDelete: false,
+                            isMine: false,
+                          });
+                          setVideoViewerFailed(false);
+                          setVideoViewerPlaying(true);
+
+                        }
+                      }}
                       bubbleClassName={
                         isMine
                           ? mineMessageClassName
@@ -1079,8 +1132,8 @@ return (
                       reactions={reactions}
                       renderInlineReactions={(align: "start" | "end") =>
                         reactions.length > 0 ? (
-                          <div className="pointer-events-auto mt-1 select-none">
-                            {renderInlineReactions(message.id, reactions, isMine, { noTopMargin: true, align, rtl: isMine })}
+                          <div className="pointer-events-auto select-none">
+                            {renderInlineReactions(message.id, reactions, isMine, { noTopMargin: true, align, rtl: false })}
                           </div>
                         ) : null
                       }
@@ -1102,6 +1155,10 @@ return (
                       className={`relative flex flex-col gap-1.5 transition-opacity duration-75 message-bubble-target ${dissolveTargetClass}`}
                     >
                       <VoiceMessageBubble
+                        localPlaybackCounts={!rawIsMine || activeConversation?.chatType === "saved"}
+                        viewerId={isSecretChat || message.pending ? "" : effectiveSelfId ?? ""}
+                        speechSrc={rawParsed.kind === "voice" ? rawParsed.src : parsed.src}
+                        messageId={message.id}
                         headerSlot={replyPreviewBlock}
                         src={parsed.src}
                         authorName={
@@ -1131,7 +1188,8 @@ return (
                     parsed.mode === "file" ? (
                       (parsed.caption || (forwardAuthor && !detachedForward)) ? (
                         <div
-                          className={`relative transition-[background-color,color,opacity] duration-150 ease-out ${isMine
+                          data-media-bubble
+                          className={`relative w-min max-w-full transition-[background-color,color,opacity] duration-150 ease-out ${isMine
                             ? mineMessageClassName
                             : incomingMessageClassName
                             } ${dissolveTargetClass} ${stackedBubbleShapeClass} ${!parsed.caption && reactions.length > 0 ? "mb-8" : ""}`}
@@ -1139,7 +1197,7 @@ return (
                         >
                           {parsed.caption ? <MessageBubbleTail isMine={isMine} hasTail={hasTail} mineGradientStyle={mineMessageGradientStyle} /> : <MediaMessageTail isMine={isMine} hasTail={hasTail} />}
                           <div className="relative z-[2] overflow-hidden rounded-[inherit]">
-                            {replyPreviewBlock}
+                            {replyPreviewBlock ? <div className="[contain:inline-size]">{replyPreviewBlock}</div> : null}
                             <button
                               type="button"
                               onClick={() => {
@@ -1166,7 +1224,7 @@ return (
                                 className="block max-h-[360px] max-w-[260px] md:max-w-[420px] object-contain bg-black"
                               />
                             </button>
-                            {parsed.caption ? <div data-media-caption className="px-3 pb-2 pt-2">
+                            {parsed.caption ? <div data-media-caption className="min-w-0 [contain:inline-size] px-3 pb-2 pt-2">
                               {reactions.length > 0 ? (
                                 <>
                                   <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-[5px]">
@@ -1218,7 +1276,7 @@ return (
                           </div> : null}
                         </div>
                       ) : (
-                        <div className={`relative flex flex-col gap-1.5 transition-opacity duration-75 message-bubble-target ${dissolveTargetClass}`}>
+                        <div data-media-frame-only className={`relative flex flex-col gap-1.5 transition-opacity duration-75 message-bubble-target ${dissolveTargetClass}`}>
                           {replyPreviewBlock ? (
                             <div
                               className={`relative overflow-hidden ${isMine
@@ -1279,11 +1337,14 @@ return (
                     ) : (
                       <div className={`flex flex-col gap-1.5 ${isMine ? "items-end pr-1 sm:pr-2" : "items-start pl-1 sm:pl-2"}`}>
                         <div
-                          className={`relative transition-opacity duration-75 message-bubble-target ${dissolveTargetClass} ${reactions.length > 0 ? "mb-7" : ""} ${forwardAuthor && !detachedForward ? `${isMine ? mineMessageClassName : incomingMessageClassName} ${stackedBubbleShapeClass} p-3` : ""}`}
-                          style={forwardAuthor && !detachedForward && isMine ? mineMessageGradientStyle : undefined}
+                          className={`relative transition-opacity duration-75 ${dissolveTargetClass} ${reactions.length > 0 ? "mb-7" : ""}`}
                         >
                           {forwardHeader}
                           <VideoCircleBubble
+                            mineGradientStyle={mineMessageGradientStyle}
+                            localPlaybackCounts={!rawIsMine || activeConversation?.chatType === "saved"}
+                            messageId={message.id} viewerId={isSecretChat || message.pending ? "" : effectiveSelfId ?? ""}
+                            speechSrc={rawParsed.kind === "video" ? rawParsed.src : parsed.src}
                             src={parsed.src} preview={parsed.preview}
                             durationMs={parsed.durationMs}
                             timeText={timeText}
@@ -1311,6 +1372,7 @@ return (
                       className={`relative transition-opacity duration-75 message-bubble-target ${dissolveTargetClass}`}
                     >
                       <MusicMessageBubble
+                        messageId={message.id}
                         headerSlot={replyPreviewBlock}
                         url={parsed.url}
                         title={parsed.title}
@@ -1479,9 +1541,9 @@ return (
                         {reactions.length > 0 ? (
                           <>
                             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-                              <p className={`min-w-0 text-[15px] leading-[1.34] ${MESSAGE_TEXT_WRAP_CLASS}`}>
-                                {renderLinkifiedText(parsed.text)}
-                              </p>
+                              <div data-message-text className={`min-w-0 text-[15px] leading-[1.34] ${MESSAGE_TEXT_WRAP_CLASS}`}>
+                              {renderLinkifiedText(parsed.text)}
+                            </div>
                             </div>
                             <div className="flex items-end justify-between gap-2">
                               <div className="min-w-0 flex-1">
@@ -1501,9 +1563,9 @@ return (
                           </>
                         ) : (
                           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-[5px]">
-                            <p className={`min-w-0 text-[15px] leading-[1.34] ${MESSAGE_TEXT_WRAP_CLASS}`}>
+                            <div data-message-text className={`min-w-0 text-[15px] leading-[1.34] ${MESSAGE_TEXT_WRAP_CLASS}`}>
                               {renderLinkifiedText(parsed.text)}
-                            </p>
+                            </div>
                             <div className="shrink-0 inline-flex items-center gap-[3px] leading-none opacity-75 select-none">
                               {showChannelViews ? (
                                 <span className="inline-flex items-center gap-0.5 mr-1 text-[11px] leading-none">
@@ -1675,7 +1737,7 @@ return (
                 </motion.div>
                 <div
                   data-message-helper="true"
-                  className="min-w-[176px] rounded-xl border border-zinc-200/70 dark:border-zinc-800/90 bg-white/95 dark:bg-zinc-950/96 text-zinc-800 dark:text-zinc-100 p-1.5 shadow-xl dark:shadow-2xl backdrop-blur-md flex flex-col"
+                  data-liquid-glass className="min-w-[176px] rounded-xl border border-zinc-200/70 dark:border-zinc-800/90 bg-white/95 dark:bg-zinc-950/96 text-zinc-800 dark:text-zinc-100 p-1.5 shadow-xl dark:shadow-2xl backdrop-blur-md flex flex-col"
                 >
                   <Button
                     type="button"

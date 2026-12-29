@@ -13,7 +13,7 @@ export const PackMedia = memo(function PackMedia({ item, className = "size-full"
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const reduced = useReducedMotion();
-  const visible = useAnimationVisibility(ref);
+  const visible = useAnimationVisibility(ref, playing && !reduced && (item.format === "tgs" || item.format === "webm"));
   const animate = visible && playing && !reduced;
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => { if (animate) void video.current?.play().catch(() => {}); else video.current?.pause(); }, [animate]);

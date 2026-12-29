@@ -1,3 +1,4 @@
+import { notifyCommunityMembership } from "@/lib/server/community-realtime";
 import { readJsonBody } from "@/lib/server/request-body";
 import { updateCommunityRole } from "@/lib/server/community-roles";
 import { NextRequest } from "next/server";
@@ -80,9 +81,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     }
 
     const countRows = await prisma.$queryRaw<Array<{ value: bigint | number }>>`
-      SELECT COUNT(*) AS value
-      FROM "ChannelSubscriber"
-      WHERE "channelId" = ${channel.id}
+      SELECT (SELECT COUNT(*) FROM "ChannelSubscriber" WHERE "channelId" = ${channel.id}) + "subscriberCountOffset" AS value FROM "Channel" WHERE "id" = ${channel.id}
     `;
     const subscribersCount = String(Number(countRows[0]?.value ?? 0));
 
@@ -187,6 +186,9 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       const requester = channel?.subscribers[0];
       if (!channel || (channel.ownerId !== user.id && !(requester?.role === "admin" && requester.canAddMembers))) throw new HttpError(403, "Нет прав для удаления подписчиков");
       if (memberId === channel.ownerId) throw new HttpError(403, "Нельзя удалить создателя канала");
+      const target = await tx.channelSubscriber.findFirst({ where: { channelId: channel.id, userId: memberId }, select: { role: true } });
+      if (!target) throw new HttpError(404, "Подписчик не найден");
+      if (target.role === "admin" && channel.ownerId !== user.id && !requester?.canManageAdmins) throw new HttpError(403, "Недостаточно прав для удаления администратора");
       const removed = await tx.channelSubscriber.deleteMany({ where: { channelId: channel.id, userId: memberId } });
       if (!removed.count) throw new HttpError(404, "Подписчик не найден");
       await tx.channelE2EKeyMember.deleteMany({ where: { userId: memberId, channelKey: { channelId: channel.id } } });
@@ -196,6 +198,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     try {
       await triggerRealtimeEvent({ channel: userPrivateChannel(result.ownerId), name: "channel:e2e-rotate", data: { channelLink: link, channelId: result.id, rotate: true } });
     } catch { /* Membership and key removal do not depend on realtime delivery. */ }
+    await notifyCommunityMembership("channel",result.id,link,[memberId]).catch(()=>{});
     const response = jsonOk({ removed: true, memberId });
     ensureCsrfCookie(req, response);
     return applyCors(req, response);

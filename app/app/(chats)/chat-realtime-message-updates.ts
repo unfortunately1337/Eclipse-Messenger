@@ -41,6 +41,9 @@ type SharedIncomingPreviewParams = {
 
 type DirectIncomingPreviewParams = {
   id: string;
+  peerId?: string;
+  conversationId?: string;
+  avatarUrl?: string | null;
   link: string;
   createdAt: string;
   previewText: string;
@@ -101,10 +104,11 @@ export function applyIncomingDirectChatPreview<T extends ChatSummaryLike>(
   chats: T[],
   params: DirectIncomingPreviewParams,
 ): T[] {
+  const peerId = params.peerId || params.senderId;
   const isMatchingDirectChat = (chat: ChatSummaryLike) => {
     const isDirect = (chat.chatType ?? "direct") === "direct" && !chat.link?.startsWith("secret-") && !chat.conversationId?.startsWith("secret:");
     if (!isDirect) return false;
-    if (params.senderId && chat.peerId && chat.peerId === params.senderId) return true;
+    if (peerId && chat.peerId && chat.peerId === peerId) return true;
     return chat.link === params.link;
   };
 
@@ -114,6 +118,11 @@ export function applyIncomingDirectChatPreview<T extends ChatSummaryLike>(
     const shouldUpdatePreview = shouldApplyChatPreviewByTimestamp(existing.lastMessageAt, params.createdAt);
     const updated: T = {
       ...existing,
+      ...(params.peerId && { peerId: params.peerId }),
+      ...(params.conversationId && { conversationId: params.conversationId }),
+      ...(shouldUpdatePreview && params.systemPayload && {
+        lastMessageCipherText: null, lastMessageIv: null, lastMessageEncryptedKey: null,
+      }),
       link: params.link,
       displayName: existing.contactAlias?.trim() || params.displayName || existing.displayName,
       lastMessage: shouldUpdatePreview ? params.previewText : existing.lastMessage,
@@ -128,11 +137,11 @@ export function applyIncomingDirectChatPreview<T extends ChatSummaryLike>(
   const remaining = chats.filter((c) => !isMatchingDirectChat(c));
   const newChat = {
     chatType: "direct",
-    conversationId: `realtime:${params.id}`,
-    peerId: params.senderId,
+    conversationId: params.conversationId || `realtime:${params.id}`,
+    peerId,
     link: params.link,
     displayName: params.displayName,
-    avatarUrl: null,
+    avatarUrl: params.avatarUrl ?? null,
     lastMessage: params.previewText,
     lastMessageAt: params.createdAt,
     lastMessageMine: params.isOwnMessage,

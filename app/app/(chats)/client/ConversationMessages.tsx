@@ -5,7 +5,7 @@ import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type BotChatSettings } from "@/lib/bot-chat-settings";
 import { type DecryptedMessage, type SelfProfile, type ConversationResponse, type ChatSummary, type ChannelModalData, type GroupMember, type ProfileBatchItem, type ChatUiSettings, type ReactionSummary, type ChatImageGalleryItem, type StoryReplyTarget, type EditTarget, type ParsedMessageContent } from "../types";
 
-import { IoCloudyNight } from "react-icons/io5";
+import { CloudUploadIcon } from "@/components/ui/animated-cloud-upload";
 
 import { CSSProperties, ReactNode, UIEvent, memo } from "react";
 
@@ -229,13 +229,13 @@ export const ConversationMessages = memo(function ConversationMessages(props: Co
               >
                 {isSavedConversation ? (
                   <div className="grid h-14 w-14 place-items-center rounded-full bg-transparent text-zinc-200">
-                    <IoCloudyNight size={25} aria-hidden />
+                    <CloudUploadIcon size={32} animateOnMount aria-hidden />
                   </div>
                 ) : null}
                 <p className={cn("text-[18px] font-semibold leading-tight text-zinc-100", isSavedConversation ? "mt-3" : "")}>
                   {isSavedConversation ? t("Ваше облачное хранилище") : t("Начните общение")}
                 </p>
-                <p className="mt-1.5 max-w-[230px] text-[13px] font-medium leading-5 text-zinc-300/86">
+                <p className="mt-1.5 max-w-[230px] text-[13px] font-medium leading-5 text-[color:var(--ui-ink,#e4e4e7)] opacity-85">
                   {isSavedConversation
                     ? t("Сохраняйте здесь сообщения, медиа и файлы размером до 100 МБ.")
                     : t("Отправьте первое сообщение или приветственный стикер.")}

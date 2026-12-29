@@ -5,7 +5,7 @@ import { useTranslation } from "@/components/LocaleProvider";
 import { callOverlayMaterial } from "@/lib/client/call-window-style";
 import { PANEL_EASE } from "@/lib/client/panel-motion";
 
-export function GroupCallParticipantStrip({ children, glass, kind = "stage", viewportRef, onScroll }: { children: ReactNode; glass: boolean; kind?: "stage" | "overflow"; viewportRef?: RefObject<HTMLDivElement | null>; onScroll?: (node: HTMLDivElement) => void }) {
+export function GroupCallParticipantStrip({ children, glass, kind = "stage", viewportRef, onScroll, contentWidth }: { children: ReactNode; glass: boolean; contentWidth?: number; kind?: "stage" | "overflow"; viewportRef?: RefObject<HTMLDivElement | null>; onScroll?: (node: HTMLDivElement) => void }) {
   const t = useTranslation(), reduced = useReducedMotion();
   const strip = useRef<HTMLDivElement>(null), frame = useRef(0), dragged = useRef(false);
   const pointer = useRef<{ id: number; x: number; left: number; last: number; at: number; velocity: number } | null>(null);
@@ -24,8 +24,8 @@ export function GroupCallParticipantStrip({ children, glass, kind = "stage", vie
     return () => { node.removeEventListener("wheel", wheel); cancelAnimationFrame(frame.current); };
   }, []);
   return <motion.div ref={setViewport} data-group-call-strip={kind === "stage" || undefined} data-group-call-overflow={kind === "overflow" || undefined} data-group-call-overflow-scroll={kind === "overflow" || undefined} role="region" aria-label={t(kind === "overflow" ? "Другие участники" : "Участники видеочата")} tabIndex={0} onScroll={event => onScroll?.(event.currentTarget)}
-    className={`flex w-full min-w-0 shrink-0 touch-none select-none gap-2 overflow-x-auto overscroll-x-contain no-scrollbar rounded-[20px] border p-2 outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${kind === "overflow" ? "mx-auto max-w-[960px]" : ""}`}
-    style={callOverlayMaterial(glass)} initial={{ height: 0, opacity: 0, y: reduced ? 0 : 8 }} animate={{ height: "auto", opacity: 1, y: 0 }} exit={{ height: 0, opacity: 0, y: reduced ? 0 : 8 }} transition={{ duration: reduced ? 0 : .22, ease: PANEL_EASE }}
+    className={`flex min-w-0 shrink-0 touch-none select-none gap-2 overflow-x-auto overscroll-x-contain no-scrollbar rounded-[20px] border p-2 outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${kind === "overflow" ? "mx-auto max-w-full" : "w-full"}`}
+    style={callOverlayMaterial(glass)} initial={{ width: contentWidth ?? "100%", height: 0, opacity: 0, y: reduced ? 0 : 8 }} animate={{ height: "auto", opacity: 1, y: 0, width: contentWidth ?? "100%" }} exit={{ height: 0, opacity: 0, y: reduced ? 0 : 8 }} transition={{ duration: reduced ? 0 : .22, ease: PANEL_EASE }}
     onPointerDown={event => {
       if (!event.isPrimary || event.button !== 0) return;
       cancelAnimationFrame(frame.current); dragged.current = false;

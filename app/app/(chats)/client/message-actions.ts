@@ -1,12 +1,22 @@
 "use client";
+
+import { publishDeletion } from "./deletion-events";
+
+import { acknowledgeV3Outgoing } from "@/lib/client/e2ee-v3-runtime";
+import { allocateV3EditRevision } from "@/lib/client/e2ee-v3-store";
+import { outgoingV3Metadata } from "@/lib/client/e2ee-v3-context";
 import type { MessageDeletionShift } from "./message-deletion-layout";
-import { removeFailedMessage } from "@/lib/client/failed-message-store";
+import { isQueuedMessage, removeFailedMessage } from "@/lib/client/failed-message-store";
 import { cancelMessageDissolve } from "@/lib/client/message-dissolve";
+import { showAppToast } from "@/lib/client/app-toast";
+import { animateRestoredElements, flushPendingUndoDeletes, scheduleUndoDelete } from "./delete-confirm-store";
 
 import { type ChatSummary, type DecryptedMessage, type ConversationChatType, type ConversationResponse, type EditTarget, type StoryReplyTarget, type ParsedMessageContent } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { apiRequest } from "@/lib/client/http";
 import { encryptMessageForUsers, encryptWithSharedKey } from "@/lib/client/e2e";
+import { requireSecretSendIdentity, requireSecretV2, secretEncryptionContext } from "@/lib/client/secret-device-keys";
+import { requireTrustedPeerKey, requirePinnedDirectTransport } from "@/lib/client/peer-key-trust";
 import { compareMessagesByTime } from "../chat-message-state";
 import { canEditMessage, buildEditedMessagePayload } from "./message-content";
 import { cacheConversationSnapshot } from "./chat-cache";
@@ -19,6 +29,7 @@ export interface DeleteSelectedMessagesActionContext {
   setSelectionDeleteDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
   pendingSelectionDeleteRef: React.RefObject<{ messageIds: string[]; link: string; chatType: ConversationChatType; previousMessages: DecryptedMessage[]; previousHiddenMessageIds: string[]; mode: "mine" | "everyone"; finalizeTimer?: NodeJS.Timeout | undefined; } | null>;
   finalizePendingSelectionDelete: () => Promise<void>;
+  undoPendingSelectionDelete?: () => void;
   messages: DecryptedMessage[];
   locallyHiddenMessageIds: Set<string>;
   sanitizeMessages: (items: DecryptedMessage[]) => DecryptedMessage[];
@@ -27,12 +38,15 @@ export interface DeleteSelectedMessagesActionContext {
   updateLastMessagePreviewAfterDelete: (nextMessages: DecryptedMessage[], link: string) => void;
   clearSelectionMode: () => void;
   animateDeleteMessages: (ids: string[], link: string, chatType: ConversationChatType) => void;
+  t?: (source: string, values?: TranslationValues | undefined) => string;
 }
 
-export async function deleteSelectedMessagesAction({ activeChat, selectedMessages, selectionDeleting, setMessageHelperId, setSelectionDeleteDialogOpen, pendingSelectionDeleteRef, finalizePendingSelectionDelete, messages, locallyHiddenMessageIds, clearSelectionMode, animateDeleteMessages }: DeleteSelectedMessagesActionContext): Promise<void> {
+export async function deleteSelectedMessagesAction({ activeChat, selectedMessages, selectionDeleting, setMessageHelperId, setSelectionDeleteDialogOpen, pendingSelectionDeleteRef, finalizePendingSelectionDelete, undoPendingSelectionDelete, messages, locallyHiddenMessageIds, clearSelectionMode, animateDeleteMessages, t: translateFn }: DeleteSelectedMessagesActionContext, mode: "mine" | "everyone" = "everyone"): Promise<void> {
   if (!activeChat || selectedMessages.length === 0 || selectionDeleting) return;
+  const translate = translateFn ?? t;
   setMessageHelperId(null);
   setSelectionDeleteDialogOpen(false);
+  flushPendingUndoDeletes();
   if (pendingSelectionDeleteRef.current) {
     if (pendingSelectionDeleteRef.current.finalizeTimer) {
       clearTimeout(pendingSelectionDeleteRef.current.finalizeTimer);
@@ -40,23 +54,42 @@ export async function deleteSelectedMessagesAction({ activeChat, selectedMessage
     await finalizePendingSelectionDelete();
   }
   const selectedIds = selectedMessages.map((message) => message.id);
+  const localMessages = new Set(selectedMessages.filter(message => message.sendFailure ||
+    (message.pending && isQueuedMessage(message.senderId, (activeChat.chatType ?? "direct") + ":" + activeChat.link, message.id))));
+  const serverSelectedIds = selectedMessages
+    .filter((message) => !localMessages.has(message) && !message.id.startsWith("optimistic:"))
+    .map((message) => message.id);
   const previousMessages = messages;
   const previousHiddenMessageIds = [...locallyHiddenMessageIds];
+  const chatType = activeChat.chatType ?? "direct";
   clearSelectionMode();
-  animateDeleteMessages(selectedIds, activeChat.link, activeChat.chatType ?? "direct");
-  for (const message of selectedMessages) if (message.sendFailure) void removeFailedMessage(message.id);
+  animateDeleteMessages(selectedIds, activeChat.link, chatType);
+  for (const message of localMessages) {
+    const link = activeChat.link;
+    void removeFailedMessage(message.id).then(() => publishDeletion(message.senderId, { type: chatType, link, ids: [message.id] }));
+  }
+  if (serverSelectedIds.length === 0) return;
   pendingSelectionDeleteRef.current = {
-    messageIds: selectedIds,
+    messageIds: serverSelectedIds,
     link: activeChat.link,
-    chatType: activeChat.chatType ?? "direct",
+    chatType,
     previousMessages,
     previousHiddenMessageIds,
-    mode: "everyone",
+    mode,
   };
-  await finalizePendingSelectionDelete();
+  scheduleUndoDelete({
+    key: `selection:${chatType}:${activeChat.link}`,
+    title: serverSelectedIds.length === 1 ? translate("Сообщение удалено") : translate("Сообщения удалены"),
+    durationMs: 5000,
+    onCommit: () => finalizePendingSelectionDelete(),
+    onUndo: () => {
+      undoPendingSelectionDelete?.();
+    },
+  });
 }
 
 export interface DeleteMessageActionContext {
+  selfId?: string | null;
   activeChat: ChatSummary | null;
   removingMessageIds: Set<string>;
   setErrorText: (message: string | null) => void;
@@ -68,41 +101,76 @@ export interface DeleteMessageActionContext {
   setRemovingMessageIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   setDeletingShift: React.Dispatch<React.SetStateAction<MessageDeletionShift | null>>;
   syncConversationCacheMessages: (link: string, chatType: ConversationChatType, updater: (messages: DecryptedMessage[]) => DecryptedMessage[]) => void;
+  updateLastMessagePreviewAfterDelete?: (nextMessages: DecryptedMessage[], link: string) => void;
   selectedLinkRef: React.RefObject<string | null>;
   activeConversationRef: React.RefObject<ConversationResponse | null>;
   setMessages: React.Dispatch<React.SetStateAction<DecryptedMessage[]>>;
   t: (source: string, values?: TranslationValues | undefined) => string;
 }
 
-export async function deleteMessageAction({ activeChat, removingMessageIds, setErrorText, setMessageHelperId, messages, animateDeleteMessage, clearMessageDeletedTombstone, deleteAnimationTimersRef, setRemovingMessageIds, setDeletingShift, syncConversationCacheMessages, selectedLinkRef, activeConversationRef, setMessages, t }: DeleteMessageActionContext, messageId: string): Promise<void> {
+export async function deleteMessageAction({ selfId, activeChat, removingMessageIds, setErrorText, setMessageHelperId, messages, animateDeleteMessage, clearMessageDeletedTombstone, deleteAnimationTimersRef, setRemovingMessageIds, setDeletingShift, syncConversationCacheMessages, updateLastMessagePreviewAfterDelete, selectedLinkRef, activeConversationRef, setMessages, t }: DeleteMessageActionContext, messageId: string, mode: "mine" | "everyone" = "everyone"): Promise<void> {
   if (!activeChat || removingMessageIds.has(messageId)) return;
   setErrorText(null);
   setMessageHelperId(null);
   const link = activeChat.link;
   const chatType = activeChat.chatType ?? "direct";
   const deletedMessage = messages.find(message => message.id === messageId);
-  if (deletedMessage?.sendFailure) void removeFailedMessage(messageId);
+  const localOnly = deletedMessage?.sendFailure || (deletedMessage?.pending && isQueuedMessage(deletedMessage.senderId, chatType + ":" + link, messageId));
+  if (localOnly) void removeFailedMessage(messageId).then(() => publishDeletion(selfId, { type: chatType, link, ids: [messageId] }));
   animateDeleteMessage(messageId, link, chatType);
 
-  if (!messageId.startsWith("optimistic:") && !deletedMessage?.sendFailure) {
-    void apiRequest(`/api/chats/${encodeURIComponent(link)}?chatType=${chatType}`, {
-      method: "DELETE",
-      body: JSON.stringify({ messageId }),
-    }).catch((error) => {
-      clearMessageDeletedTombstone(messageId);
-      cancelMessageDissolve(messageId);
-      const timer = deleteAnimationTimersRef.current[messageId];
-      if (timer) { clearTimeout(timer); delete deleteAnimationTimersRef.current[messageId]; }
-      setRemovingMessageIds(previous => { const next = new Set(previous); next.delete(messageId); return next; });
-      setDeletingShift(null);
-      if (deletedMessage) {
-        const restore = (items: DecryptedMessage[]) => items.some(message => message.id === messageId) ? items : [...items, deletedMessage].sort(compareMessagesByTime);
-        syncConversationCacheMessages(link, chatType, restore);
-        if (selectedLinkRef.current === link && activeConversationRef.current?.chatType === chatType) setMessages(restore);
-      }
-      setErrorText(error instanceof Error ? error.message : t("Ошибка удаления сообщения"));
+  if (messageId.startsWith("optimistic:") || localOnly) return;
+
+  const rollback = () => {
+    clearMessageDeletedTombstone(messageId);
+    cancelMessageDissolve(messageId);
+    const timer = deleteAnimationTimersRef.current[messageId];
+    if (timer) {
+      delete deleteAnimationTimersRef.current[messageId];
+      if (!Object.values(deleteAnimationTimersRef.current).includes(timer)) clearTimeout(timer);
+    }
+    setRemovingMessageIds(previous => { const next = new Set(previous); next.delete(messageId); return next; });
+    setDeletingShift(previous => {
+      const remaining = previous?.rows?.filter(row => row.id !== messageId);
+      return remaining?.length ? { afterIndex: remaining[0].index, shiftY: remaining.reduce((sum, row) => sum + row.height, 0), rows: remaining } : null;
     });
-  }
+    if (deletedMessage) {
+      const restore = (items: DecryptedMessage[]) => items.some(message => message.id === messageId) ? items : [...items, deletedMessage].sort(compareMessagesByTime);
+      syncConversationCacheMessages(link, chatType, restore);
+      if (selectedLinkRef.current === link && activeConversationRef.current?.chatType === chatType) {
+        let restoredList: DecryptedMessage[] | null = null;
+        setMessages(previous => {
+          restoredList = restore(previous);
+          return restoredList;
+        });
+        if (restoredList) updateLastMessagePreviewAfterDelete?.(restoredList, link);
+        const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(messageId) : messageId.replace(/"/g, '\\"');
+        animateRestoredElements([`[data-message-id="${escaped}"]`]);
+      }
+    }
+  };
+
+  scheduleUndoDelete({
+    key: `msg:${chatType}:${link}:${messageId}`,
+    title: t("Сообщение удалено"),
+    durationMs: 5000,
+    onUndo: rollback,
+    onCommit: async () => {
+      try {
+        await apiRequest(`/api/chats/${encodeURIComponent(link)}?chatType=${chatType}`, {
+          method: "DELETE",
+          body: JSON.stringify({ messageId, mode }),
+          keepalive: true,
+        });
+        publishDeletion(selfId, { type: chatType, link, ids: [messageId] });
+      } catch (error) {
+        rollback();
+        const message = error instanceof Error ? error.message : t("Ошибка удаления сообщения");
+        setErrorText(message);
+        showAppToast({ type: "error", title: message });
+      }
+    },
+  });
 }
 
 export interface BuildEditTargetActionContext {
@@ -199,6 +267,12 @@ export async function saveEditedMessageAction({ editTarget, activeChat, activeCo
   setSending(true);
   setErrorText(null);
   try {
+    if (link.startsWith("secret-")) {
+      requireSecretV2(activeConversation.secretCrypto);
+      if (activeConversation.chatType !== "direct" || activeConversation.peer?.isBot) throw new Error(t("Тип секретного чата изменился. Отправка заблокирована"));
+    } else {
+      await requirePinnedDirectTransport(selfId ?? "", link, activeConversation.chatType ?? "direct", activeConversation.peer?.isBot, activeConversation.peer?.id);
+    }
     if (activeConversation.chatType === "direct" && activeConversation.peer?.isBot && !link.startsWith("secret-")) {
       await apiRequest(`/api/bots/${encodeURIComponent(link)}/messages`, { method: "PATCH", body: JSON.stringify({ messageId: editTarget.id, text: payloadText, requestId: crypto.randomUUID() }) });
       setEditTarget(null); setMessageText("");
@@ -206,13 +280,16 @@ export async function saveEditedMessageAction({ editTarget, activeChat, activeCo
       return;
     }
     if (activeConversation.chatType === "direct" || activeConversation.chatType === "saved") {
-      const ownKeys = await ensureOwnE2EReady();
+      const isSecret = link.startsWith("secret-");
+      const ownKeys = isSecret
+        ? await requireSecretSendIdentity(selfId ?? "", link.substring(7), activeConversation.secretCrypto, activeConversation.peer?.publicKey ?? null, activeConversation.expiresAt)
+        : await ensureOwnE2EReady();
       const isSavedDialog = activeConversation.chatType === "saved";
       let recipientPublicKey = isSavedDialog ? ownKeys.publicKeyBase64 : activeConversation.peer?.publicKey ?? null;
       if (recipientPublicKey?.startsWith("encdet:v1:")) {
         recipientPublicKey = null;
       }
-      if (!isSavedDialog && activeConversation.peer?.link) {
+      if (!isSavedDialog && !isSecret && activeConversation.peer?.link) {
         const peerLink = activeConversation.peer.link;
         recipientPublicKey = recipientPublicKey ?? peerPublicKeyByLinkRef.current[peerLink] ?? null;
         if (recipientPublicKey?.startsWith("encdet:v1:")) {
@@ -232,11 +309,16 @@ export async function saveEditedMessageAction({ editTarget, activeChat, activeCo
       if (!recipientPublicKey) {
         throw new Error(t("У пользователя старая версия Eclipse, ему необходимо перезайти в мессенджер"));
       }
+      if (!isSavedDialog && !isSecret) {
+        recipientPublicKey = await requireTrustedPeerKey(selfId ?? "", activeConversation.peer?.id ?? "", recipientPublicKey, link, activeConversation.clientTrustedPeerFingerprint);
+      }
 
       const body = await encryptMessageForUsers({
         plainText: payloadText,
         senderPublicKeyBase64: ownKeys.publicKeyBase64,
         recipientPublicKeyBase64: recipientPublicKey,
+      v3: outgoingV3Metadata(selfId ?? "", activeConversation, link, editTarget.id, targetMessage.replyToMessageId ?? null, null, targetMessage.createdAt, await allocateV3EditRevision(selfId ?? "", outgoingV3Metadata(selfId ?? "", activeConversation, link, editTarget.id, null, null).scopeId, editTarget.id), new Date().toISOString()),
+        context: isSecret ? secretEncryptionContext(link.substring(7)) : undefined,
       });
 
       await apiRequest(`/api/chats/${encodeURIComponent(link)}?chatType=${isSavedDialog ? "saved" : "direct"}`, {
@@ -246,6 +328,7 @@ export async function saveEditedMessageAction({ editTarget, activeChat, activeCo
           ...body,
         }),
       });
+      await acknowledgeV3Outgoing(body.cipherText);
     } else if (activeConversation.chatType === "group") {
       const groupId = activeConversation.group?.id ?? "";
       const chatKeyId = groupId ? buildSharedChatKeyId("group", groupId) : null;
@@ -266,6 +349,7 @@ export async function saveEditedMessageAction({ editTarget, activeChat, activeCo
       const encrypted = await encryptWithSharedKey({
         plainText: payloadText,
         keyBase64: keyEntry.keyBase64,
+        v3: outgoingV3Metadata(selfId ?? "", activeConversation, link, editTarget.id, targetMessage.replyToMessageId ?? null, keyEntry.version, targetMessage.createdAt, await allocateV3EditRevision(selfId ?? "", outgoingV3Metadata(selfId ?? "", activeConversation, link, editTarget.id, null, keyEntry.version).scopeId, editTarget.id), new Date().toISOString()),
       });
       await apiRequest(`/api/chats/${encodeURIComponent(link)}?chatType=group`, {
         method: "PATCH",
@@ -276,6 +360,7 @@ export async function saveEditedMessageAction({ editTarget, activeChat, activeCo
           keyVersion: keyEntry.version,
         }),
       });
+      await acknowledgeV3Outgoing(encrypted.cipherText);
     } else if (activeConversation.chatType === "channel") {
       const channelId = activeConversation.channel?.id ?? "";
       const chatKeyId = channelId ? buildSharedChatKeyId("channel", channelId) : null;
@@ -296,6 +381,7 @@ export async function saveEditedMessageAction({ editTarget, activeChat, activeCo
       const encrypted = await encryptWithSharedKey({
         plainText: payloadText,
         keyBase64: keyEntry.keyBase64,
+        v3: { ...outgoingV3Metadata(selfId ?? "", activeConversation, link, editTarget.id, targetMessage.replyToMessageId ?? null, keyEntry.version, targetMessage.createdAt, await allocateV3EditRevision(selfId ?? "", outgoingV3Metadata(selfId ?? "", activeConversation, link, editTarget.id, null, keyEntry.version).scopeId, editTarget.id), new Date().toISOString()), senderId: targetMessage.senderId, editorId: selfId ?? "" },
       });
       await apiRequest(`/api/chats/${encodeURIComponent(link)}?chatType=channel`, {
         method: "PATCH",
@@ -306,6 +392,7 @@ export async function saveEditedMessageAction({ editTarget, activeChat, activeCo
           keyVersion: keyEntry.version,
         }),
       });
+      await acknowledgeV3Outgoing(encrypted.cipherText);
     }
 
     cacheConversationSnapshot(selfId, link, {

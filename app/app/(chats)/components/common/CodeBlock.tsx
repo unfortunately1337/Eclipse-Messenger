@@ -1,10 +1,10 @@
 "use client";
 
-import { translate as t } from "@/lib/i18n/translate";
 import { useTranslation } from "@/components/LocaleProvider";
 import React, { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { SearchHighlightedText } from "./SearchHighlightedText";
+import { showAppToast } from "@/lib/client/app-toast";
 
 export function CodeBlock({ code, language, searchQuery = "" }: { code: string; language?: string; searchQuery?: string }) {
   const t = useTranslation();
@@ -19,7 +19,7 @@ export function CodeBlock({ code, language, searchQuery = "" }: { code: string; 
   };
 
   return (
-    <div className="my-2 flex flex-col w-full max-w-full overflow-hidden rounded-[13px] border border-white/[0.08] bg-black/40 backdrop-blur-md shadow-sm select-text text-left">
+    <div data-code-block className="my-2 flex min-w-0 flex-col w-full max-w-full overflow-hidden rounded-[13px] border border-white/[0.08] bg-black/40 backdrop-blur-md shadow-sm select-text text-left">
       <div className="flex items-center justify-between bg-white/[0.04] px-3.5 py-1.5 border-b border-white/[0.05] text-[11px] font-medium text-zinc-400 select-none">
         <span className="lowercase tracking-wider font-mono text-[11px] opacity-80">{language || t("код")}</span>
         <button
@@ -122,48 +122,60 @@ export function parseBold(text: string, keyPrefix: string, renderTextWithEmojis:
 }
 
 export function parseInlineMarkdown(text: string, keyPrefix: string, renderTextWithEmojis: (val: string) => React.ReactNode, searchQuery = ""): React.ReactNode[] {
-  // Line-by-line check for blockquotes and headers if multi-line
+  // Parse block markers even when the entire message is a single line.
   const lines = text.split("\n");
-  if (lines.length > 1) {
-    return lines.map((line, lineIndex) => {
-      const lineKey = `${keyPrefix}-line-${lineIndex}`;
-      const isLast = lineIndex === lines.length - 1;
+  return lines.map((line, lineIndex) => {
+    const lineKey = `${keyPrefix}-line-${lineIndex}`;
+    const isLast = lineIndex === lines.length - 1;
 
-      // Blockquote line: starts with "> "
-      if (line.startsWith("> ")) {
-        return (
-          <React.Fragment key={lineKey}>
-            <span className="my-1 block border-l-[3px] border-[var(--ui-accent-solid,#38bdf8)]/80 pl-2.5 py-0.5 bg-white/[0.04] rounded-r-md text-current italic">
-              {parseInlineTokens(line.slice(2), `${lineKey}-quote`, renderTextWithEmojis, searchQuery)}
-            </span>
-            {!isLast && "\n"}
-          </React.Fragment>
-        );
-      }
-
-      // Heading: starts with "### ", "## ", "# "
-      const headingMatch = line.match(/^(#{1,3})\s+(.*)$/);
-      if (headingMatch) {
-        return (
-          <React.Fragment key={lineKey}>
-            <span className="my-1 block font-bold text-[15px] leading-snug text-current">
-              {parseInlineTokens(headingMatch[2], `${lineKey}-heading`, renderTextWithEmojis, searchQuery)}
-            </span>
-            {!isLast && "\n"}
-          </React.Fragment>
-        );
-      }
-
+    // Blockquote line: starts with "> "
+    if (line.startsWith("> ")) {
       return (
         <React.Fragment key={lineKey}>
-          {parseInlineTokens(line, lineKey, renderTextWithEmojis, searchQuery)}
+          <span className="my-1 block border-l-[3px] border-[var(--ui-accent-solid,#38bdf8)]/80 pl-2.5 py-0.5 bg-white/[0.04] rounded-r-md text-current italic">
+            {parseInlineTokens(line.slice(2), `${lineKey}-quote`, renderTextWithEmojis, searchQuery)}
+          </span>
           {!isLast && "\n"}
         </React.Fragment>
       );
-    });
-  }
+    }
 
-  return parseInlineTokens(text, keyPrefix, renderTextWithEmojis, searchQuery);
+    // All ATX heading levels, including a message consisting of one heading.
+    const headingMatch = line.match(/^ {0,3}(#{1,6})[ \t]+(.*)$/);
+    if (headingMatch) {
+      return (
+        <React.Fragment key={lineKey}>
+          <span role="heading" aria-level={headingMatch[1].length} className="my-1 block font-semibold text-[15px] leading-snug text-current">
+            {parseInlineTokens(headingMatch[2].replace(/[ \t]+#+[ \t]*$/, ""), `${lineKey}-heading`, renderTextWithEmojis, searchQuery)}
+          </span>
+          {!isLast && "\n"}
+        </React.Fragment>
+      );
+    }
+
+    return (
+      <React.Fragment key={lineKey}>
+        {parseInlineTokens(line, lineKey, renderTextWithEmojis, searchQuery)}
+        {!isLast && "\n"}
+      </React.Fragment>
+    );
+  });
+}
+
+export function InlineCode({ text, searchQuery = "" }: { text: string; searchQuery?: string }) {
+  const t = useTranslation();
+  return <button type="button" data-inline-code aria-label={t("Копировать код")} title={t("Копировать код")}
+    className="mx-0.5 inline cursor-pointer rounded-[5px] border border-current/15 bg-black/10 px-1.5 py-0.5 align-baseline font-mono text-[0.88em] text-inherit underline decoration-current/35 underline-offset-2 transition-colors hover:bg-black/20 dark:bg-white/10 dark:hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+    onPointerDown={event => event.stopPropagation()}
+    onClick={async event => {
+      event.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(text);
+        showAppToast({ type: "success", title: t("Скопировано"), icon: "copy" });
+      } catch {
+        showAppToast({ type: "error", title: t("Не удалось скопировать") });
+      }
+    }}><code><SearchHighlightedText text={text} query={searchQuery} /></code></button>;
 }
 
 function parseInlineTokens(text: string, keyPrefix: string, renderTextWithEmojis: (val: string) => React.ReactNode, searchQuery = ""): React.ReactNode[] {
@@ -187,12 +199,7 @@ function parseInlineTokens(text: string, keyPrefix: string, renderTextWithEmojis
     if (match[1]) {
       // Inline code
       parts.push(
-        <code
-          key={`${keyPrefix}-code-${elementIndex}`}
-          className="mx-0.5 px-1.5 py-0.5 rounded-[5px] bg-black/25 dark:bg-white/10 font-mono text-[12.5px] text-zinc-200 border border-white/[0.05] align-baseline select-text inline-block"
-        >
-          <SearchHighlightedText text={match[1].slice(1, -1)} query={searchQuery} />
-        </code>
+        <InlineCode key={`${keyPrefix}-code-${elementIndex}`} text={match[1].slice(1, -1)} searchQuery={searchQuery} />
       );
     } else if (match[2]) {
       // Spoiler ||text||

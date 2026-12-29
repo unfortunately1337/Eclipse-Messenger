@@ -10,10 +10,10 @@ describe("profile QR links", () => {
       expect(parseProfileQrUrl(value, origin)).toBe(value);
     }
     expect(profileQrUrl("@person", undefined, origin)).toBe(origin + "/app?chat=person");
-    expect(parseProfileQrUrl("https://eclpse.ru/invite/abcdef123", origin)).toBe("https://eclpse.ru/invite/abcdef123");
+    expect(parseProfileQrUrl("https://eclip.su/invite/abcdef123", origin)).toBe("https://eclip.su/invite/abcdef123");
   });
   it("rejects unrelated, executable and action URLs", () => {
-    for (const raw of ["", "javascript:alert(1)", "https://evil.test/app?chat=name", "https://eclpse.ru.evil.test/app?chat=x", "https://eclpse.ru:444/app?chat=x", "https://user@eclpse.ru/app?chat=name", "/api/auth/logout", "/app?chat=x&chatType=secret", "//evil.test/app?chat=name", "/\\evil.test/app?chat=name", "/login"]) {
+    for (const raw of ["", "javascript:alert(1)", "https://evil.test/app?chat=name", "https://eclip.su.evil.test/app?chat=x", "https://eclip.su:444/app?chat=x", "https://user@eclip.su/app?chat=name", "/api/auth/logout", "/app?chat=x&chatType=secret", "//evil.test/app?chat=name", "/\\evil.test/app?chat=name", "/login"]) {
       expect(parseProfileQrUrl(raw, origin), raw).toBeNull();
     }
   });

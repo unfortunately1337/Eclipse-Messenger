@@ -1,8 +1,8 @@
-<p align="center"><a href="https://eclpse.ru"><img src="assets/eclipse-cover.svg" alt="Eclipse — Мессенджер нового поколения" width="100%" /></a></p>
+<p align="center"><a href="https://eclip.su"><img src="assets/eclipse-cover.svg" alt="Eclipse — Мессенджер нового поколения" width="100%" /></a></p>
 
 <p align="center"><strong>Мессенджер нового поколения.</strong><br />Общение, сообщества и оформление под ваше настроение.</p>
 
-<p align="center"><a href="https://eclpse.ru">Открыть Eclipse ↗</a> · <a href="../README.md">English</a> · <a href="../CONTRIBUTING.md">Участие в разработке</a></p>
+<p align="center"><a href="https://eclip.su">Открыть Eclipse ↗</a> · <a href="../README.md">English</a> · <a href="../CONTRIBUTING.md">Участие в разработке</a></p>
 
 ## Что такое Eclipse
 

@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), privacy: vi.fn(), savePrivacy: vi.fn(), after: vi.fn(), del: vi.fn(), invalidate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ ownedMedia: vi.fn(), read: vi.fn(), update: vi.fn(), privacy: vi.fn(), savePrivacy: vi.fn(), after: vi.fn(), del: vi.fn(), invalidate: vi.fn() }));
 const user = { id: "profile-owner", link: "profile_owner", displayName: "Before", description: "Before description", avatarUrl: "/legacy/custom.png", backgroundUrl: null, musicUrl: null, musicTitle: null, musicAuthor: null, musicCoverUrl: null, createdAt: new Date(), updatedAt: new Date() };
 vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: mocks.after }));
 vi.mock("@/lib/server/auth", () => ({ requireUserFromRequest: async () => ({ user }), invalidateUserCache: vi.fn() }));
@@ -9,6 +9,7 @@ vi.mock("@/lib/server/prisma", () => ({ prisma: { user: { findUnique: mocks.read
 vi.mock("@/lib/server/privacy-settings", () => ({ getPrivacySettings: mocks.privacy, savePrivacySettings: mocks.savePrivacy }));
 vi.mock("@/lib/server/redis", () => ({ redis: { del: mocks.del } }));
 vi.mock("@/lib/server/chat-list", () => ({ invalidateChatListPayloadCache: mocks.invalidate }));
+vi.mock("@/lib/server/owned-media", () => ({ requireOwnedPublicMedia: mocks.ownedMedia, deleteUnusedOwnedPublicMedia: vi.fn() }));
 import { PATCH } from "./route";
 import { EMOJI_STATUS_CATALOG } from "@/lib/emoji-status";
 const req = (data: unknown) => new NextRequest("http://localhost/api/settings/profile", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
@@ -59,5 +60,24 @@ it("saves and clears a catalog status without overwriting the name", async () =>
 it.each(["../../secret", "https://example.com/emoji.gif", "missing-emoji"])("rejects unknown status %s before writing", async id => {
   const response = await PATCH(req({ emojiStatusId: id }));
   expect(response.status).toBe(400);
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+
+it.each(["avatarUrl", "backgroundUrl"])("accepts an owned video for %s", async field => {
+  mocks.read.mockResolvedValue(user);
+  mocks.update.mockImplementation(async ({ data }) => ({ ...user, ...data }));
+  mocks.ownedMedia.mockResolvedValue({ kind: "video" });
+  const url = "/media/profile-video.mp4";
+  const response = await PATCH(req({ [field]: url }));
+  expect(response.status).toBe(200);
+  expect(mocks.ownedMedia).toHaveBeenCalledWith(url, user.id, undefined);
+  expect(mocks.update.mock.calls[0][0].data[field]).toBe(url);
+});
+
+it.each(["avatarUrl", "backgroundUrl"])("rejects nonvisual media for %s", async field => {
+  mocks.read.mockResolvedValue(user);
+  mocks.ownedMedia.mockResolvedValue({ kind: "audio" });
+  expect((await PATCH(req({ [field]: "/media/audio.mp3" }))).status).toBe(400);
   expect(mocks.update).not.toHaveBeenCalled();
 });

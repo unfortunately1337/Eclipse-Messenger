@@ -8,18 +8,19 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, Check, ChevronDown, Minus } from "lucide-react";
 import { MediaAvatar } from "@/components/ui/media";
+import { VerifiedTitle } from "./VerifiedTitle";
 import { Spinner } from "@/components/ui/spinner";
 type Permission = { id: string; label: string; enabled: boolean; onChange: (enabled: boolean) => void };
 type Props = {
  panelThemeStyle?: CSSProperties;
- member: { displayName: string; avatarUrl?: string | null; link?: string; contactAlias?: string | null };
+ member: { id: string; displayName: string; avatarUrl?: string | null; link?: string; contactAlias?: string | null };
  desktop: boolean; channel: boolean; statusText: string; online: boolean; backdropClassName?: string;
  roleName: string; onRoleNameChange: (value: string) => void; messagePermissions: Permission[]; permissions: Permission[];
  saving: boolean; onClose: () => void; onSave: () => void;
 };
 function Mark({ checked, mixed = false }: { checked: boolean; mixed?: boolean }) {
   const t = useTranslation();
- return <span aria-hidden className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] border transition-colors duration-200 ${checked ? "border-zinc-100 bg-zinc-100 text-zinc-950" : "border-zinc-500 bg-transparent"}`}>{checked && (mixed ? <Minus size={15} /> : <Check size={16} strokeWidth={2.8} />)}</span>;
+ return <span aria-hidden data-ui-check={checked} className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] border transition-colors duration-200 ${checked ? "border-zinc-100 bg-zinc-100 text-zinc-950" : "border-zinc-500 bg-transparent"}`}>{checked && (mixed ? <Minus size={15} /> : <Check size={16} strokeWidth={2.8} />)}</span>;
 }
 function PermissionRow({ item, saving }: { item: Permission; saving: boolean }) {
   const t = useTranslation();
@@ -50,7 +51,7 @@ export function MemberRoleDialog(props: Props) {
  }}>
  <header className="flex h-14 shrink-0 items-center gap-3 px-4"><button type="button" aria-label={t("Назад")} disabled={saving} onClick={onClose} className="grid h-10 w-10 shrink-0 place-items-center rounded-full transition-colors hover:bg-white/5"><ArrowLeft size={23} /></button><h2 id={title} className="min-w-0 flex-1 truncate text-[20px] font-semibold">{t("Выдача роли")}</h2><button type="button" aria-label={t("Сохранить роль")} aria-busy={saving} disabled={saving} onClick={props.onSave} className="grid h-10 w-10 place-items-center rounded-full transition-colors hover:bg-white/5 disabled:opacity-50">{saving ? <Spinner className="h-5 w-5" /> : <Check size={23} />}</button></header>
  <div className="no-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-[max(24px,env(safe-area-inset-bottom))]">
- <div className="flex flex-col items-center pb-2 pt-6"><MediaAvatar src={member.avatarUrl ?? undefined} alt={name} className="h-[92px] w-[92px] rounded-full" imgClassName="text-[32px]" fallbackText={name.slice(0, 1)} autoPlay /><p className="mt-4 max-w-full truncate text-[20px] font-semibold">{name}</p><p className={`mt-1 text-[13px] ${props.online ? "text-[color:var(--ui-accent-solid,#38bdf8)]" : "text-zinc-400"}`}>{props.statusText}</p></div>
+ <div className="flex flex-col items-center pb-2 pt-6"><MediaAvatar src={member.avatarUrl ?? undefined} alt={name} className="h-[92px] w-[92px] rounded-full" imgClassName="text-[32px]" fallbackText={name.slice(0, 1)} autoPlay /><p className="mt-4 max-w-full truncate text-[20px] font-semibold"><VerifiedTitle kind="user" link={member.link ?? ""}>{name}</VerifiedTitle></p><p className={`mt-1 text-[13px] ${props.online ? "text-[color:var(--ui-accent-solid,#38bdf8)]" : "text-zinc-400"}`}>{props.statusText}</p></div>
  <label className="block rounded-[24px] bg-white/[0.04] p-4"><span className="mb-2 block px-1 text-[13px] text-zinc-400">{t("Название роли")}</span><input aria-label={t("Название роли")} value={props.roleName} onChange={event => props.onRoleNameChange(event.target.value)} maxLength={40} disabled={saving} placeholder={t("Администратор")} className="w-full rounded-[18px] border border-white/[0.08] bg-transparent px-4 py-3.5 text-[15px] outline-none placeholder:text-zinc-500 focus:border-[var(--ui-accent-solid,#38bdf8)]" /></label>
  <p className="px-3 text-[13px] font-medium text-zinc-400">{t("Возможности")}</p>
  <PermissionGroup label={props.channel ? t("Управление публикациями") : t("Управление сообщениями")} items={props.messagePermissions} saving={saving} />
@@ -59,3 +60,4 @@ export function MemberRoleDialog(props: Props) {
  </div></motion.section>;
  return desktop ? (host ? createPortal(content, host) : null) : content;
 }
+

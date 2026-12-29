@@ -11,6 +11,6 @@ export default defineConfig({
     environment: "node",
     maxWorkers: 4,
     include: ["**/*.test.ts"],
-    exclude: [...configDefaults.exclude, "scratch/**"],
+    exclude: [...configDefaults.exclude, "scratch/**", ".cache/**"],
   },
 });

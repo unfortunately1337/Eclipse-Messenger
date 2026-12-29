@@ -18,7 +18,7 @@ import type { ChatElementStateModel } from "./useChatElementState";
 export interface ActiveConversationSources {
   page: Pick<ChatPageStateModel, "profileData" | "requestedChatType" | "t" | "transparentVisual"> & {
     conversation: Pick<ChatPageStateModel["conversation"], "chats" | "activeConversation" | "setMessages" | "activeConversationRef" | "setActiveConversation" | "setChats">;
-    selection: Pick<ChatPageStateModel["selection"], "selectedLink" | "setMessageText" | "selectedLinkRef" | "setSelectedLink">;
+    selection: Pick<ChatPageStateModel["selection"], "selectedLink" | "setMessageText" | "selectedLinkRef" | "setSelectedLink" | "draftChat">;
     account: Pick<ChatPageStateModel["account"], "selfId" | "selfProfile">;
     notificationAndContacts: Pick<ChatPageStateModel["notificationAndContacts"], "liveBackgroundPreset">;
     conversationRequest: Pick<ChatPageStateModel["conversationRequest"], "setLoadingConversation" | "setDecryptingConversation">;
@@ -29,7 +29,7 @@ export interface ActiveConversationSources {
   };
   elements: Pick<ChatElementStateModel, "scrollMessagesToBottom"> & {
     conversationRequest: Pick<ChatElementStateModel["conversationRequest"], "conversationRequestSeqRef">;
-    messageDelivery: Pick<ChatElementStateModel["messageDelivery"], "footerRef" | "setFooterHeight" | "footerHeight">;
+    messageDelivery: Pick<ChatElementStateModel["messageDelivery"], "footerHeight">;
     storyAndViewport: Pick<ChatElementStateModel["storyAndViewport"], "messageInputRef" | "messagesViewportHeight">;
     conversationScroll: Pick<ChatElementStateModel["conversationScroll"], "messagesAtBottomRef">;
 
@@ -54,7 +54,7 @@ export interface ActiveConversationModel {
 export function useActiveConversation(sources: ActiveConversationSources): ActiveConversationModel {
   const { profileData, requestedChatType, t, transparentVisual } = sources.page;
   const { chats, activeConversation, setMessages, activeConversationRef, setActiveConversation, setChats } = sources.page.conversation;
-  const { selectedLink, setMessageText, selectedLinkRef, setSelectedLink } = sources.page.selection;
+  const { selectedLink, draftChat, setMessageText, selectedLinkRef, setSelectedLink } = sources.page.selection;
   const { selfId, selfProfile } = sources.page.account;
   const { liveBackgroundPreset } = sources.page.notificationAndContacts;
   const { setLoadingConversation, setDecryptingConversation } = sources.page.conversationRequest;
@@ -63,11 +63,11 @@ export function useActiveConversation(sources: ActiveConversationSources): Activ
   const { setReadMessageIds } = sources.page.messageInteraction;
   const { scrollMessagesToBottom } = sources.elements;
   const { conversationRequestSeqRef } = sources.elements.conversationRequest;
-  const { footerRef, setFooterHeight, footerHeight } = sources.elements.messageDelivery;
+  const { footerHeight } = sources.elements.messageDelivery;
   const { messageInputRef, messagesViewportHeight } = sources.elements.storyAndViewport;
   const { messagesAtBottomRef } = sources.elements.conversationScroll;
 
-  const selectedChat = chats.find((chat) => chat.link === selectedLink) ?? null;
+  const selectedChat = chats.find((chat) => chat.link === selectedLink) ?? draftChat ?? null;
 
   const activeChat = useMemo<ChatSummary | null>(
     () => {
@@ -126,20 +126,6 @@ export function useActiveConversation(sources: ActiveConversationSources): Activ
     return handleSecretChatExpiredAction({ activeChat, selfId, conversationRequestSeqRef, setLoadingConversation, setDecryptingConversation, setMessages, setImageViewer, setVideoViewer, setEditTarget, setReplyToMessageId, setMessageText, setExpiringChatId, selectedLinkRef, activeConversationRef, setSelectedLink, setActiveConversation, setReadMessageIds, setChats }, expiredChatId);
   }, [activeChat, selfId]);
 
-  useEffect(() => {
-    const footer = footerRef.current;
-    if (!footer) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const height = entry.target.clientHeight;
-        if (height > 0) {
-          setFooterHeight(previous => previous === height ? previous : height);
-        }
-      }
-    });
-    observer.observe(footer);
-    return () => observer.disconnect();
-  }, [activeChat?.link, activeChat?.chatType]);
 
   useLayoutEffect(() => {
     const textarea = messageInputRef.current;
@@ -148,16 +134,8 @@ export function useActiveConversation(sources: ActiveConversationSources): Activ
     textarea.style.maxHeight = `${maxHeight}px`;
   }, [messagesViewportHeight, selectedLink, activeConversation?.chatType]);
 
-  useEffect(() => {
-    if (messagesAtBottomRef.current) {
-      scrollMessagesToBottom("auto");
-      const t1 = setTimeout(() => scrollMessagesToBottom("auto"), 50);
-      const t2 = setTimeout(() => scrollMessagesToBottom("auto"), 150);
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-      };
-    }
+  useLayoutEffect(() => {
+    if (messagesAtBottomRef.current) scrollMessagesToBottom("auto");
   }, [footerHeight, scrollMessagesToBottom]);
 
   return {

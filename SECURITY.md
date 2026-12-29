@@ -12,7 +12,7 @@ a private channel before sending details. No response-time guarantee is offered.
 
 Include the affected commit, a minimal reproduction using accounts you control,
 expected impact, and any proposed fix. Do not access other people's data or test
-against `eclpse.ru` without the operator's explicit permission. Run tests locally.
+against `eclip.su` without the operator's explicit permission. Run tests locally.
 
 ## Scope and security claims
 

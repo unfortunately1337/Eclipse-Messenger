@@ -26,16 +26,21 @@ function setup() {
     state: (id: string, activeChatId: string | null, visibility = "visible") => events.get("message")!({
       source: { id }, data: { type: "APP_STATE", payload: { activeChatId, visibility, ts: Date.now() } },
     }),
-    push: async () => {
+    push: async (messageId = "message") => {
       let done: Promise<unknown> | undefined;
       events.get("push")!({
-        data: { json: () => ({ web: { data: { messageId: "message", chatId: "alice", senderName: "Alice", text: "hello" } } }) },
+        data: { json: () => ({ web: { data: { messageId, chatId: "alice", senderName: "Alice", text: "hello" } } }) },
         waitUntil: (work: Promise<unknown>) => { done = work; },
       });
       await done;
     },
   };
 }
+it("shows only the gift label for a gift receipt", async () => {
+  const sw = setup();
+  await sw.push("gift:123");
+  expect(sw.shown).toEqual([["Alice", expect.objectContaining({ body: "Gift" })]]);
+});
 const client = (visibilityState = "visible", chat = "alice"): Client => ({ id: "tab", visibilityState, url: `https://eclpse.ru/app?chat=${chat}&chatType=direct` });
 it("does not push for the open chat using current query URLs, even after a worker restart", async () => {
   const sw = setup(); sw.clients([client()]); await sw.push(); expect(sw.shown).toHaveLength(0);

@@ -1,11 +1,20 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-const mock = vi.hoisted(() => ({ set: vi.fn(), mget: vi.fn(), values: new Map<string, string>() }));
+const mock = vi.hoisted(() => ({ set: vi.fn(), mget: vi.fn(), values: new Map<string, string>(), publish: vi.fn(), privacy: vi.fn(), batch: vi.fn() }));
 vi.mock("./redis", () => ({ redis: { set: mock.set, mget: mock.mget } }));
+vi.mock("@/lib/server/prisma", () => ({ prisma: {} }));
+vi.mock("./realtime", () => ({ triggerRealtimeChannels: mock.publish, userPrivateChannel: (id: string) => id }));
+vi.mock("./privacy-settings", async importOriginal => ({
+  ...await importOriginal<typeof import("./privacy-settings")>(),
+  getPrivacySettings: mock.privacy, getPrivacySettingsBatch: mock.batch,
+}));
 import { grantInteractionPresence, refreshPresence, refreshPresenceSnapshot } from "./presence";
 beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(1_800_000_000_000); vi.resetAllMocks(); mock.values.clear();
   mock.set.mockImplementation(async (key, value) => { mock.values.set(key, value); return "OK"; });
   mock.mget.mockImplementation(async (...keys: string[]) => keys.map(key => mock.values.get(key) ?? null));
+  mock.privacy.mockResolvedValue({ onlineVisibility: "all", presenceExceptionUserIds: [], contactUserIds: [] });
+  mock.batch.mockImplementation(async (ids: string[]) => new Map(await Promise.all(ids.map(async id => [id, await mock.privacy(id)] as const))));
+  mock.publish.mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
 it("does not publish online activity merely by opening or polling the app", async () => {
@@ -42,5 +51,23 @@ it("ignores malformed and stale grant values and fails closed on storage errors"
 it("a presence storage failure does not fail a persisted message action", async () => {
   mock.set.mockRejectedValueOnce(new Error("storage offline"));
   await expect(grantInteractionPresence("subject", ["viewer"])).resolves.toBeUndefined();
+  expect(await refreshPresence("viewer", ["subject"])).toEqual([]);
+  expect(mock.publish).not.toHaveBeenCalled();
+});
+it("filters audience and exceptions before granting or announcing an interaction", async () => {
+  mock.privacy.mockResolvedValue({ onlineVisibility: "contacts", contactUserIds: ["allowed", "denied"], presenceExceptionUserIds: ["denied", "exception"] });
+  await grantInteractionPresence("subject", ["allowed", "denied", "exception", "stranger"]);
+  expect(mock.publish).toHaveBeenCalledExactlyOnceWith({ channels: ["allowed", "exception"], name: "presence:update", data: { subjectId: "subject" } });
+  expect(await refreshPresence("exception", ["subject"])).toEqual(["subject"]);
+  expect(await refreshPresence("denied", ["subject"])).toEqual([]);
+  expect(await refreshPresence("stranger", ["subject"])).toEqual([]);
+});
+it("hides still-live grants after a privacy update or when privacy cannot be loaded", async () => {
+  await grantInteractionPresence("subject", ["viewer"]);
+  mock.privacy.mockResolvedValue({ onlineVisibility: "none", contactUserIds: [], presenceExceptionUserIds: [] });
+  expect(await refreshPresence("viewer", ["subject"])).toEqual([]);
+  await grantInteractionPresence("subject", ["viewer"]);
+  expect(mock.publish).toHaveBeenCalledTimes(1);
+  mock.batch.mockRejectedValue(new Error("unavailable"));
   expect(await refreshPresence("viewer", ["subject"])).toEqual([]);
 });

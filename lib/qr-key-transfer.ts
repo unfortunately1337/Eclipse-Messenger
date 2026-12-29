@@ -5,6 +5,6 @@ import { z } from "zod";
 export const qrKeyTransferSchema = z.object({
   version: z.literal(1),
   iv: z.string().regex(/^[A-Za-z0-9+/]{16}$/),
-  cipherText: z.string().min(24).max(256 * 1024).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  cipherText: z.string().min(24).max(4 * 1024 * 1024).regex(/^[A-Za-z0-9+/]+={0,2}$/),
 }).strict();
 export type QrKeyTransfer = z.infer<typeof qrKeyTransferSchema>;

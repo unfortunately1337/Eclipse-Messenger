@@ -10,6 +10,7 @@ export type ImportedPack = {
   id: string; sourceName: string; title: string; kind: PackKind; count: number;
   ready: boolean; installed: boolean; items: PackItem[];
   revision?: string;
+  installedAt?: string;
 };
 export type ImportCard = {
   packId: string; title: string; kind: PackKind; count: number;

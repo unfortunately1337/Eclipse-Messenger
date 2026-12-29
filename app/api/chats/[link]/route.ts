@@ -1,3 +1,13 @@
+import { linkMessageMedia, messageMediaIdsSchema } from "@/lib/server/message-media";
+import { cleanupDeletedMessageMedia } from "@/lib/server/message-media-cleanup";
+import { deletePrivateMessages, hideDirectMessages } from "@/lib/server/private-message-deletion";
+import { visibleMessageSql } from "@/lib/server/message-visibility";
+import { AVAILABLE_REACTIONS } from "@/lib/reaction-policy";
+import { readSavedGiftReceipt } from "@/lib/server/saved-gift-receipt";
+import { createMessageInCore } from "@/lib/server/message-core";
+import { isOwnLogin } from "@/lib/server/session-identifiers";
+import { validateV3Write } from "@/lib/server/e2ee-v3-write";
+import { directV3Scope } from "@/lib/e2ee-v3-envelope";
 import { readJsonBody } from "@/lib/server/request-body";
 import { readBotContent } from "@/lib/server/bot-content";
 import { importerNoticePayload } from "@/lib/importer-notice";
@@ -33,8 +43,8 @@ import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { enforceMessageRateLimit } from "@/lib/server/message-rate-limit";
 import { triggerRealtimeChannels, triggerRealtimeEvent, userPrivateChannel } from "@/lib/server/realtime";
 import { grantInteractionPresence } from "@/lib/server/presence";
-import { publishBeamsMessageToUser } from "@/lib/server/beams";
-import { getChannelReadMarkers, getChannelReadMarkersForUsers, getGroupReadMarkersForUsers } from "@/lib/server/chat-read-state";
+import { publishMessagePush } from "@/lib/server/web-push";
+import { getChannelReadMarkers, getChannelReadMarkersForUsers, getGroupReadMarkersForUsers, getPublishedReadReceipts } from "@/lib/server/chat-read-state";
 import { generateDefaultAvatarDataUrl } from "@/lib/server/default-avatar";
 import { invalidateChatListPayloadCache } from "@/lib/server/chat-list";
 import { normalizeLink } from "@/lib/server/validation";
@@ -43,7 +53,6 @@ import {
   getPrivacyDisplayName,
   getPrivacySettings,
   getPrivacySettingsBatch,
-  scheduleDirectChatAutoDelete,
   shouldHideUsername,
 } from "@/lib/server/privacy-settings";
 
@@ -52,7 +61,14 @@ type Params = {
 };
 type ChatType = "direct" | "group" | "channel" | "saved" | "eclipse";
 
-const directBodySchema = directMessageEnvelopeSchema;
+const pollRulesSchema = z.object({
+  count: z.number().int().min(2).max(10),
+  multiple: z.boolean(),
+  allowChange: z.boolean(),
+  expiresAt: z.string().datetime().nullable(),
+}).optional();
+
+const directBodySchema = directMessageEnvelopeSchema.extend({ pollRules: pollRulesSchema, mediaAssetIds: messageMediaIdsSchema });
 
 const groupBodySchema = z
   .object({
@@ -62,6 +78,7 @@ const groupBodySchema = z
     keyVersion: z.number().int().min(1).optional(),
     replyToMessageId: z.string().min(1).max(128).nullable().optional(),
     clientMessageId: z.string().trim().min(8).max(128).optional(),
+    pollRules: pollRulesSchema, mediaAssetIds: messageMediaIdsSchema,
   })
   .refine(
     (value) => value.cipherText && value.iv && typeof value.keyVersion === "number",
@@ -76,6 +93,7 @@ const channelBodySchema = z
     keyVersion: z.number().int().min(1).optional(),
     replyToMessageId: z.string().min(1).max(128).nullable().optional(),
     clientMessageId: z.string().trim().min(8).max(128).optional(),
+    pollRules: pollRulesSchema, mediaAssetIds: messageMediaIdsSchema,
   })
   .refine(
     (value) => value.cipherText && value.iv && typeof value.keyVersion === "number",
@@ -111,13 +129,14 @@ const deleteBodySchema = z.object({
 const MIN_MESSAGES_LIMIT = 15;
 const MAX_MESSAGES_LIMIT = 120;
 const DEFAULT_MESSAGES_LIMIT = 24;
-const DIRECT_PAYLOAD_BUDGET_CHARS = 1_200_000;
+const DIRECT_PAYLOAD_BUDGET_CHARS = 1_900_000;
 const REALTIME_TEXT_BUDGET_CHARS = 8000;
 const REALTIME_CIPHERTEXT_BUDGET_CHARS = 12_000;
 const EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
-const MAX_REACTIONS_PER_MESSAGE = 40;
+const MAX_REACTIONS_PER_MESSAGE = AVAILABLE_REACTIONS.length;
 const MESSAGE_SEND_IDEMPOTENCY_TTL_MS = 90_000;
 
+const MESSAGE_SEND_CACHE_MAX_ENTRIES = 500;
 const messageSendInflight = new Map<string, Promise<unknown>>();
 const messageSendResultCache = new Map<string, { expiresAt: number; value: unknown }>();
 
@@ -153,6 +172,11 @@ async function withSendIdempotency<T>(key: string | null, task: () => Promise<T>
   const run = (async () => {
     try {
       const result = await task();
+      while (messageSendResultCache.size >= MESSAGE_SEND_CACHE_MAX_ENTRIES) {
+        const oldestKey = messageSendResultCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        messageSendResultCache.delete(oldestKey);
+      }
       messageSendResultCache.set(key, {
         expiresAt: Date.now() + MESSAGE_SEND_IDEMPOTENCY_TTL_MS,
         value: result,
@@ -524,24 +548,17 @@ async function resolveChannel(link: string, currentUserId: string) {
       c."reactionMode",
       c."allowedReactions",
       c."createdAt" AS "createdAt",
-      EXISTS(
-        SELECT 1
-        FROM "ChannelSubscriber" cs
-        WHERE cs."channelId" = c."id" AND cs."userId" = ${currentUserId}
-      ) AS "isSubscribed",
-      (
-        SELECT cs."createdAt"
-        FROM "ChannelSubscriber" cs
-        WHERE cs."channelId" = c."id" AND cs."userId" = ${currentUserId}
-        LIMIT 1
-      ) AS "myJoinedAt",
+      (cs."userId" IS NOT NULL) AS "isSubscribed",
+      cs."createdAt" AS "myJoinedAt",
       (
         SELECT COUNT(*)
         FROM "ChannelSubscriber" cs_all
         WHERE cs_all."channelId" = c."id"
-      ) AS "subscribersCount"
+      ) + c."subscriberCountOffset" AS "subscribersCount"
     FROM "Channel" c
+    LEFT JOIN "ChannelSubscriber" cs ON cs."channelId" = c."id" AND cs."userId" = ${currentUserId}
     WHERE c."link" = ${link}
+      AND (c."isPublic" OR c."ownerId" = ${currentUserId} OR cs."userId" IS NOT NULL)
     LIMIT 1
   `;
   return rows[0] ?? null;
@@ -703,6 +720,7 @@ export async function GET(req: NextRequest, { params }: Params) {
             cipherText: parsed.cipherText || null,
             iv: parsed.iv || null,
             encryptedKey: secretDeviceEnvelope(secretChat.cryptoVersion, ownPart.deviceKeyId, (m.senderId === user.id ? parsed.encryptedKeyForSender : parsed.encryptedKeyForRecipient) || null),
+            replyToMessageId: typeof parsed.replyToMessageId === "string" ? parsed.replyToMessageId : null,
             text: parsed.text || null,
             createdAt: m.createdAt.toISOString(),
           };
@@ -774,7 +792,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       const visibleRawMessages = rawMessages.filter((message) => {
         if (hiddenMessageIds.has(message.id)) return false;
         const payload = message.systemPayload as EclipseSystemPayload;
-        if (payload?.eventType === "new_login" && payload?.metadata?.sessionId === sessionId) {
+        if (isOwnLogin(payload, sessionId)) {
           return false;
         }
         return true;
@@ -819,11 +837,13 @@ export async function GET(req: NextRequest, { params }: Params) {
             Array<{
               id: string;
               senderId: string;
-              cipherText: string;
-              iv: string;
+              cipherText: string | null;
+              iv: string | null;
               encryptedKeyForSender: string | null;
               replyToMessageId: string | null;
               createdAt: Date;
+          isSystemMessage: boolean;
+          systemPayload: Prisma.JsonValue | null;
             }>
           >`
             SELECT
@@ -833,9 +853,12 @@ export async function GET(req: NextRequest, { params }: Params) {
               "iv",
               "encryptedKeyForSender",
               "replyToMessageId",
-              "createdAt"
+              "createdAt",
+              "isSystemMessage",
+              "systemPayload"
             FROM "Message"
             WHERE "conversationId" = ${conversationId}
+            ${visibleMessageSql(user.id, "saved", Prisma.sql`"Message"."id"`)}
               AND "id" = ${exactMessageId}
             LIMIT 1
           `
@@ -843,11 +866,13 @@ export async function GET(req: NextRequest, { params }: Params) {
         Array<{
           id: string;
           senderId: string;
-          cipherText: string;
-          iv: string;
+          cipherText: string | null;
+          iv: string | null;
           encryptedKeyForSender: string | null;
           replyToMessageId: string | null;
           createdAt: Date;
+          isSystemMessage: boolean;
+          systemPayload: Prisma.JsonValue | null;
         }>
       >`
         SELECT
@@ -857,17 +882,18 @@ export async function GET(req: NextRequest, { params }: Params) {
           "iv",
           "encryptedKeyForSender",
           "replyToMessageId",
-          "createdAt"
+          "createdAt",
+          "isSystemMessage",
+          "systemPayload"
         FROM "Message"
         WHERE "conversationId" = ${conversationId}
+        ${visibleMessageSql(user.id, "saved", Prisma.sql`"Message"."id"`)}
         ${directBeforeSql}
         ORDER BY "createdAt" DESC, "id" DESC
         LIMIT ${messageLimit + 1}
       `;
-      const hiddenMessageIds = await getHiddenMessageIdSet(user.id, "saved", rawMessages.map((message) => message.id));
-      const visibleRawMessages = rawMessages.filter((message) => !hiddenMessageIds.has(message.id));
       const hasMoreBeforeRaw = !exactMessageId && rawMessages.length > messageLimit;
-      const messages = exactMessageId ? visibleRawMessages.slice(0, 1) : visibleRawMessages.slice(0, messageLimit).reverse();
+      const messages = exactMessageId ? rawMessages.slice(0, 1) : rawMessages.slice(0, messageLimit).reverse();
 
       const limitedMessages: (typeof messages) = exactMessageId ? messages : [];
       if (!exactMessageId) {
@@ -875,7 +901,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         for (let i = messages.length - 1; i >= 0; i -= 1) {
           const item = messages[i];
           const targetEncryptedKey = item.encryptedKeyForSender ?? "";
-          const itemWeight = item.cipherText.length + targetEncryptedKey.length + item.iv.length;
+          const itemWeight = (item.cipherText?.length ?? 0) + targetEncryptedKey.length + (item.iv?.length ?? 0);
           if (limitedMessages.length > 0 && payloadChars + itemWeight > DIRECT_PAYLOAD_BUDGET_CHARS) {
             break;
           }
@@ -900,16 +926,22 @@ export async function GET(req: NextRequest, { params }: Params) {
         },
         readReceiptAt: null,
         hasMoreBefore: hasMoreBeforeRaw || messages.length > limitedMessages.length,
-        messages: limitedMessages.map((message) => ({
-          id: message.id,
-          senderId: message.senderId,
-          cipherText: message.cipherText,
-          iv: message.iv,
-          encryptedKey: message.encryptedKeyForSender ?? "",
-          replyToMessageId: message.replyToMessageId,
-          createdAt: message.createdAt.toISOString(),
-          reactions: reactionsMap.get(message.id) ?? [],
-        })),
+        messages: limitedMessages.map((message) => {
+          const systemPayload = message.isSystemMessage
+            ? readSavedGiftReceipt(message.systemPayload, message.id, message.senderId, user.id)
+            : null;
+          return {
+            id: message.id,
+            senderId: message.senderId,
+            cipherText: message.cipherText,
+            iv: message.iv,
+            encryptedKey: message.encryptedKeyForSender ?? "",
+            replyToMessageId: message.replyToMessageId,
+            createdAt: message.createdAt.toISOString(),
+            reactions: reactionsMap.get(message.id) ?? [],
+            ...(systemPayload && { isSystemMessage: true, systemPayload }),
+          };
+        }),
       });
       res.headers.set("Cache-Control", "private, no-store");
       ensureCsrfCookie(req, res);
@@ -946,7 +978,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       };
 
       let participant: { wallpaperUrl: string | null; wallpaperPosY: number | null } | null = null;
-      let peerReadRows: Array<{ lastReadAt: Date | null }> = [];
+      let readReceiptAt: string | null = null;
       let rawMessages: Array<{
         id: string;
         senderId: string;
@@ -975,13 +1007,7 @@ export async function GET(req: NextRequest, { params }: Params) {
               wallpaperPosY: true,
             },
           }),
-          prisma.$queryRaw<Array<{ lastReadAt: Date | null }>>`
-            SELECT cp."lastReadAt"
-            FROM "ConversationParticipant" cp
-            WHERE cp."conversationId" = ${conversationId}
-              AND cp."userId" = ${peer.id}
-            LIMIT 1
-          `,
+          getPublishedReadReceipts("direct", [{ chatId: conversationId, readerId: peer.id, enabled: peerPrivacy.showReadReceipts }]),
           exactMessageId
             ? prisma.$queryRaw<
                 Array<{
@@ -1012,6 +1038,7 @@ export async function GET(req: NextRequest, { params }: Params) {
                   "botContentEnc"
                 FROM "Message"
                 WHERE "conversationId" = ${conversationId}
+                ${visibleMessageSql(user.id, "direct", Prisma.sql`"Message"."id"`)}
                   AND "id" = ${exactMessageId}
                 LIMIT 1
               `
@@ -1044,19 +1071,18 @@ export async function GET(req: NextRequest, { params }: Params) {
                   "botContentEnc"
                 FROM "Message"
                 WHERE "conversationId" = ${conversationId}
+                ${visibleMessageSql(user.id, "direct", Prisma.sql`"Message"."id"`)}
                 ${directBeforeSql}
                 ORDER BY "createdAt" DESC, "id" DESC
                 LIMIT ${messageLimit + 1}
               `,
         ]);
         participant = results[0];
-        peerReadRows = results[1];
+        readReceiptAt = results[1][0] ?? null;
         rawMessages = results[2];
       }
-      const hiddenMessageIds = await getHiddenMessageIdSet(user.id, "direct", rawMessages.map((message) => message.id));
-      const visibleRawMessages = rawMessages.filter((message) => !hiddenMessageIds.has(message.id));
       const hasMoreBeforeRaw = !exactMessageId && rawMessages.length > messageLimit;
-      const messages = exactMessageId ? visibleRawMessages.slice(0, 1) : visibleRawMessages.slice(0, messageLimit).reverse();
+      const messages = exactMessageId ? rawMessages.slice(0, 1) : rawMessages.slice(0, messageLimit).reverse();
 
       const limitedMessages: (typeof messages) = exactMessageId ? messages : [];
       if (!exactMessageId) {
@@ -1092,7 +1118,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         peer: { ...peerView, publicKey: peerPublicKey },
         wallpaperUrl: participant?.wallpaperUrl ?? null,
         wallpaperPosY: participant?.wallpaperPosY ?? null,
-        readReceiptAt: peerReadRows[0]?.lastReadAt?.toISOString() ?? null,
+        readReceiptAt,
         hasMoreBefore: hasMoreBeforeRaw || messages.length > limitedMessages.length,
         messages: limitedMessages.map((message: (typeof limitedMessages)[number]) => {
           const botContent = peer.isBot ? readBotContent(message.botContentEnc) : null;
@@ -1172,6 +1198,7 @@ export async function GET(req: NextRequest, { params }: Params) {
                 "createdAt"
               FROM "GroupMessage"
               WHERE "groupId" = ${memberGroup.id}
+              ${visibleMessageSql(user.id, "group", Prisma.sql`"GroupMessage"."id"`)}
                 AND "id" = ${exactMessageId}
               LIMIT 1
             `
@@ -1200,15 +1227,14 @@ export async function GET(req: NextRequest, { params }: Params) {
             "createdAt"
           FROM "GroupMessage"
           WHERE "groupId" = ${memberGroup.id}
+          ${visibleMessageSql(user.id, "group", Prisma.sql`"GroupMessage"."id"`)}
           ${groupBeforeSql}
           ORDER BY "createdAt" DESC
           LIMIT ${messageLimit + 1}
         `,
       ]);
-      const hiddenMessageIds = await getHiddenMessageIdSet(user.id, "group", rawMessages.map((message) => message.id));
-      const visibleRawMessages = rawMessages.filter((message) => !hiddenMessageIds.has(message.id));
       const hasMoreBefore = !exactMessageId && rawMessages.length > messageLimit;
-      const messages = exactMessageId ? visibleRawMessages.slice(0, 1) : visibleRawMessages.slice(0, messageLimit).reverse();
+      const messages = exactMessageId ? rawMessages.slice(0, 1) : rawMessages.slice(0, messageLimit).reverse();
 
       const contactIds = Array.from(new Set([...members.map((member) => member.id), ...messages.map((message) => message.senderId)]));
       const contactRows =
@@ -1237,10 +1263,14 @@ export async function GET(req: NextRequest, { params }: Params) {
         messages.map((message) => message.id),
         user.id,
       );
-      const memberReadMarkers = await getGroupReadMarkersForUsers(
-        members.map((member) => member.id),
-        memberGroup.id,
-      );
+      const readReceiptMembers = messages.some(message => message.senderId === user.id)
+        ? members.filter(member => member.id !== user.id && memberPrivacyById.get(member.id)?.showReadReceipts === true)
+        : [];
+      const memberReceipts = await getPublishedReadReceipts("group", readReceiptMembers.map(member => ({
+        chatId: memberGroup.id, readerId: member.id, enabled: true,
+      })));
+      const memberReadMarkers = new Map(readReceiptMembers.map((member, index) =>
+        [member.id, memberReceipts[index] ? new Date(memberReceipts[index]) : null] as const));
       const readByByMessageId = new Map<
         string,
         Array<{
@@ -1252,14 +1282,15 @@ export async function GET(req: NextRequest, { params }: Params) {
         }>
       >();
       for (const message of messages) {
-        const viewers = members
-          .filter((member) => member.id !== message.senderId)
+        // The realtime path delivers a receipt only to the message sender.
+        if (message.senderId !== user.id) continue;
+        const viewers = readReceiptMembers
           .map((member) => {
             const readAt = memberReadMarkers.get(member.id) ?? null;
             return { member, readAt };
           })
           .filter((entry): entry is { member: (typeof members)[number]; readAt: Date } => {
-            return Boolean(entry.readAt && entry.readAt.getTime() + 1000 >= message.createdAt.getTime());
+            return Boolean(entry.readAt && entry.readAt.getTime() >= message.createdAt.getTime());
           })
           .sort((a, b) => b.readAt.getTime() - a.readAt.getTime())
           .slice(0, 20)
@@ -1393,6 +1424,7 @@ export async function GET(req: NextRequest, { params }: Params) {
               "viewsCount"
             FROM "ChannelPost"
             WHERE "channelId" = ${channel.id}
+            ${visibleMessageSql(user.id, "channel", Prisma.sql`"ChannelPost"."id"`)}
               AND "id" = ${exactMessageId}
             LIMIT 1
           `
@@ -1421,27 +1453,25 @@ export async function GET(req: NextRequest, { params }: Params) {
           "viewsCount"
         FROM "ChannelPost"
         WHERE "channelId" = ${channel.id}
+        ${visibleMessageSql(user.id, "channel", Prisma.sql`"ChannelPost"."id"`)}
         ${channelBeforeSql}
         ORDER BY "createdAt" DESC
         LIMIT ${messageLimit + 1}
       `;
-      const hiddenMessageIds = await getHiddenMessageIdSet(user.id, "channel", rawPosts.map((post) => post.id));
-      const visibleRawPosts = rawPosts.filter((post) => !hiddenMessageIds.has(post.id));
       const hasMoreBefore = !exactMessageId && rawPosts.length > messageLimit;
-      const posts = exactMessageId ? visibleRawPosts.slice(0, 1) : visibleRawPosts.slice(0, messageLimit).reverse();
+      const posts = exactMessageId ? rawPosts.slice(0, 1) : rawPosts.slice(0, messageLimit).reverse();
 
       let postsWithViews = posts;
       if (channel.isSubscribed && channel.ownerId !== user.id && posts.length > 0) {
         const ownerPostIds = posts.filter((post) => post.authorId === channel.ownerId).map((post) => post.id);
         if (ownerPostIds.length > 0) {
-          for (const postId of ownerPostIds) {
-            const viewId = randomUUID();
-            await prisma.$executeRaw`
-              INSERT INTO "ChannelPostView" ("id", "postId", "userId", "createdAt")
-              VALUES (${viewId}, ${postId}, ${user.id}, NOW())
-              ON CONFLICT ("postId", "userId") DO NOTHING
-            `;
-          }
+          const viewIds = ownerPostIds.map(() => randomUUID());
+          await prisma.$executeRaw`
+            INSERT INTO "ChannelPostView" ("id", "postId", "userId", "createdAt")
+            SELECT v."id", v."postId", ${user.id}, NOW()
+            FROM unnest(${viewIds}::text[], ${ownerPostIds}::text[]) AS v("id", "postId")
+            ON CONFLICT ("postId", "userId") DO NOTHING
+          `;
 
           await prisma.$executeRaw`
             UPDATE "ChannelPost" cp
@@ -1545,7 +1575,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     }
 
     const publicGroup = await prisma.group.findUnique({
-      where: { link },
+      where: { link, isPublic: true },
       select: {
         id: true,
         link: true,
@@ -1604,6 +1634,8 @@ export async function POST(req: NextRequest, { params }: Params) {
   try {
     verifyCsrf(req);
     const { user, sessionId } = await requireUserFromRequest(req);
+    const queueOwner = req.headers.get("x-eclipse-queue-owner");
+    if (queueOwner && queueOwner !== user.id) throw new HttpError(403, "Сменился аккаунт");
     const { link: rawLink } = await params;
 
     if (rawLink.startsWith("secret-")) {
@@ -1618,6 +1650,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         throw new HttpError(404, "Секретный чат не найден");
       }
       const ownPart = requireSecretChatAccess(secretChat, user.id, sessionId);
+      if (secretChat.cryptoVersion !== 2) throw new HttpError(409, "Отправка в секретные чаты старой версии запрещена. Создайте новый секретный чат");
       await enforceMessageRateLimit(user.id, `secret:${secretChat.id}`);
       if (secretChat.cryptoVersion === 2 && secretChat.participants.some(p => !p.deviceKeyId || !p.devicePublicKey)) {
         throw new HttpError(409, "Ключи устройств ещё не согласованы");
@@ -1625,12 +1658,14 @@ export async function POST(req: NextRequest, { params }: Params) {
 
       const body = directBodySchema.parse(await readJsonBody(req, 2 * 1024 * 1024));
       const clientMessageId = body.clientMessageId || randomUUID();
+      validateV3Write(body, { kind: "secret", scopeId: `secret:${secretChat.id}`, senderId: user.id, actorId: user.id, recipientId: secretChat.participants.find(p => p.userId !== user.id)?.userId, messageId: clientMessageId, replyToMessageId: body.replyToMessageId ?? null, keyVersion: null, purpose: "realtime" });
 
       const textEnc = JSON.stringify({
         cipherText: body.cipherText || null,
         iv: body.iv || null,
         encryptedKeyForSender: body.encryptedKeyForSender || null,
         encryptedKeyForRecipient: body.encryptedKeyForRecipient || null,
+        replyToMessageId: body.replyToMessageId ?? null,
       });
 
       const written = await writeSecretMessage({ chatId: secretChat.id, userId: user.id, sessionId, messageId: clientMessageId, textEnc });
@@ -1660,6 +1695,7 @@ export async function POST(req: NextRequest, { params }: Params) {
           cipherText: body.cipherText || null,
           iv: body.iv || null,
           encryptedKey: secretDeviceEnvelope(written.cryptoVersion, written.ownPart.deviceKeyId, body.encryptedKeyForSender || null),
+          replyToMessageId: body.replyToMessageId ?? null,
           createdAt: created.createdAt.toISOString(),
         },
       });
@@ -1690,6 +1726,7 @@ export async function POST(req: NextRequest, { params }: Params) {
 
     if (savedDialogRequested) {
       const payload = directBodySchema.parse(await readJsonBody(req, 2 * 1024 * 1024));
+      validateV3Write(payload, { kind: "saved", scopeId: `saved:${user.id}`, senderId: user.id, actorId: user.id, recipientId: user.id, messageId: payload.clientMessageId, replyToMessageId: payload.replyToMessageId ?? null, keyVersion: null, purpose: "realtime" });
       await enforceMessageRateLimit(user.id, `saved:${user.id}`);
       const [conversationId, senderKeyMeta] = await Promise.all([
         getOrCreateSavedDialog(user.id),
@@ -1701,8 +1738,16 @@ export async function POST(req: NextRequest, { params }: Params) {
         clientMessageId: payload.clientMessageId,
       });
       const responsePayload = await withSendIdempotency(dedupKey, async () => {
-        const messageId = randomUUID();
-        const rows = await prisma.$queryRaw<
+        const messageId = payload.clientMessageId ?? randomUUID();
+        const coreMessage = await createMessageInCore({
+          kind: "saved", scopeId: conversationId, senderId: user.id, messageId,
+          cipherText: payload.cipherText, iv: payload.iv,
+          encryptedKeyForSender: payload.encryptedKeyForSender, encryptedKeyForRecipient: payload.encryptedKeyForRecipient,
+          replyToMessageId: payload.replyToMessageId ?? null,
+          senderKeyId: senderKeyMeta?.id ?? null, senderKeyVersion: senderKeyMeta?.version ?? null,
+          recipientKeyId: senderKeyMeta?.id ?? null, recipientKeyVersion: senderKeyMeta?.version ?? null,
+        }, sessionId);
+        const rows = coreMessage ? [coreMessage] : await prisma.$queryRaw<
           Array<{
             id: string;
             senderId: string;
@@ -1726,7 +1771,7 @@ export async function POST(req: NextRequest, { params }: Params) {
             "iv",
             "encryptedKeyForSender",
             "encryptedKeyForRecipient",
-            "replyToMessageId",
+            "pollRules", "replyToMessageId",
             "createdAt"
           )
           VALUES (
@@ -1742,10 +1787,18 @@ export async function POST(req: NextRequest, { params }: Params) {
             ${payload.iv},
             ${payload.encryptedKeyForSender},
             ${payload.encryptedKeyForRecipient},
+            ${payload.pollRules ? JSON.stringify(payload.pollRules) : null}::jsonb,
             ${payload.replyToMessageId ?? null},
             NOW()
           )
-          RETURNING
+            ON CONFLICT ("id") DO UPDATE SET "id" = EXCLUDED."id"
+            WHERE "Message"."conversationId" = EXCLUDED."conversationId"
+              AND "Message"."senderId" = EXCLUDED."senderId"
+              AND "Message"."cipherText" IS NOT DISTINCT FROM EXCLUDED."cipherText"
+              AND "Message"."iv" IS NOT DISTINCT FROM EXCLUDED."iv"
+              AND "Message"."replyToMessageId" IS NOT DISTINCT FROM EXCLUDED."replyToMessageId"
+              AND "Message"."encryptedKeyForSender" = EXCLUDED."encryptedKeyForSender" AND "Message"."encryptedKeyForRecipient" = EXCLUDED."encryptedKeyForRecipient"
+            RETURNING
             "id",
             "senderId",
             "cipherText",
@@ -1755,11 +1808,10 @@ export async function POST(req: NextRequest, { params }: Params) {
             "createdAt"
         `;
         const created = rows[0];
-        if (!created) {
-          throw new HttpError(500, "Failed to send message");
-        }
+        if (!created) throw new HttpError(409, "Идентификатор сообщения уже использован для другого содержимого");
+        if (payload.mediaAssetIds?.length) await linkMessageMedia("saved", conversationId, user.id, created.id, payload.mediaAssetIds);
         await Promise.all([
-          prisma.$executeRaw`UPDATE "Conversation" SET "updatedAt" = NOW() WHERE "id" = ${conversationId}`,
+          ...(coreMessage ? [] : [prisma.$executeRaw`UPDATE "Conversation" SET "updatedAt" = NOW() WHERE "id" = ${conversationId}`]),
           invalidateChatListPayloadCache([user.id]),
         ]);
         return {
@@ -1777,6 +1829,10 @@ export async function POST(req: NextRequest, { params }: Params) {
         };
       });
 
+      await triggerRealtimeEvent({ channel: userPrivateChannel(user.id), name: "message:new", data: {
+        chatType: "saved", fromLink: SAVED_DIALOG_LINK, senderId: user.id,
+        id: responsePayload.message.id, createdAt: responsePayload.message.createdAt,
+      } }).catch(() => {});
       const res = jsonOk(responsePayload);
       ensureCsrfCookie(req, res);
       return applyCors(req, res);
@@ -1784,6 +1840,7 @@ export async function POST(req: NextRequest, { params }: Params) {
 
     if (peer) {
       const payload = directBodySchema.parse(await readJsonBody(req, 2 * 1024 * 1024));
+      validateV3Write(payload, { kind: "direct", scopeId: directV3Scope(user.id, peer.id), senderId: user.id, actorId: user.id, recipientId: peer.id, messageId: payload.clientMessageId, replyToMessageId: payload.replyToMessageId ?? null, keyVersion: null, purpose: "realtime" });
       await enforceMessageRateLimit(user.id, `direct:${peer.id}`);
       const [peerPublicKey, existingConversationId, privacyByUserId, senderKeyMeta, recipientKeyMeta] = await Promise.all([
         getUserPublicKey(peer.id),
@@ -1813,7 +1870,15 @@ export async function POST(req: NextRequest, { params }: Params) {
         clientMessageId: payload.clientMessageId,
       });
       const responsePayload = await withSendIdempotency(dedupKey, async () => {
-        const messageId = randomUUID();
+        const messageId = payload.clientMessageId ?? randomUUID();
+        const coreMessage = await createMessageInCore({
+          kind: "direct", scopeId: conversationId, senderId: user.id, peerId: peer.id, messageId,
+          cipherText: payload.cipherText, iv: payload.iv,
+          encryptedKeyForSender: payload.encryptedKeyForSender, encryptedKeyForRecipient: payload.encryptedKeyForRecipient,
+          replyToMessageId: payload.replyToMessageId ?? null,
+          senderKeyId: senderKeyMeta?.id ?? null, senderKeyVersion: senderKeyMeta?.version ?? null,
+          recipientKeyId: recipientKeyMeta?.id ?? null, recipientKeyVersion: recipientKeyMeta?.version ?? null,
+        }, sessionId);
         let rows: Array<{
           id: string;
           senderId: string;
@@ -1823,7 +1888,8 @@ export async function POST(req: NextRequest, { params }: Params) {
           replyToMessageId: string | null;
           createdAt: Date;
         }>;
-        try {
+        if (coreMessage) rows = [coreMessage];
+        else try {
           rows = await prisma.$queryRaw<
             Array<{
               id: string;
@@ -1848,7 +1914,7 @@ export async function POST(req: NextRequest, { params }: Params) {
               "iv",
               "encryptedKeyForSender",
               "encryptedKeyForRecipient",
-              "replyToMessageId",
+              "pollRules", "replyToMessageId",
               "createdAt"
             )
             VALUES (
@@ -1864,9 +1930,17 @@ export async function POST(req: NextRequest, { params }: Params) {
               ${payload.iv},
               ${payload.encryptedKeyForSender},
               ${payload.encryptedKeyForRecipient},
-              ${payload.replyToMessageId ?? null},
+              ${payload.pollRules ? JSON.stringify(payload.pollRules) : null}::jsonb,
+            ${payload.replyToMessageId ?? null},
               NOW()
             )
+            ON CONFLICT ("id") DO UPDATE SET "id" = EXCLUDED."id"
+            WHERE "Message"."conversationId" = EXCLUDED."conversationId"
+              AND "Message"."senderId" = EXCLUDED."senderId"
+              AND "Message"."cipherText" IS NOT DISTINCT FROM EXCLUDED."cipherText"
+              AND "Message"."iv" IS NOT DISTINCT FROM EXCLUDED."iv"
+              AND "Message"."replyToMessageId" IS NOT DISTINCT FROM EXCLUDED."replyToMessageId"
+              AND "Message"."encryptedKeyForSender" = EXCLUDED."encryptedKeyForSender" AND "Message"."encryptedKeyForRecipient" = EXCLUDED."encryptedKeyForRecipient"
             RETURNING
               "id",
               "senderId",
@@ -1898,7 +1972,7 @@ export async function POST(req: NextRequest, { params }: Params) {
               "iv",
               "encryptedKeyForSender",
               "encryptedKeyForRecipient",
-              "replyToMessageId",
+              "pollRules", "replyToMessageId",
               "createdAt"
             )
             VALUES (
@@ -1909,9 +1983,17 @@ export async function POST(req: NextRequest, { params }: Params) {
               ${payload.iv},
               ${payload.encryptedKeyForSender},
               ${payload.encryptedKeyForRecipient},
-              ${payload.replyToMessageId ?? null},
+              ${payload.pollRules ? JSON.stringify(payload.pollRules) : null}::jsonb,
+            ${payload.replyToMessageId ?? null},
               NOW()
             )
+            ON CONFLICT ("id") DO UPDATE SET "id" = EXCLUDED."id"
+            WHERE "Message"."conversationId" = EXCLUDED."conversationId"
+              AND "Message"."senderId" = EXCLUDED."senderId"
+              AND "Message"."cipherText" IS NOT DISTINCT FROM EXCLUDED."cipherText"
+              AND "Message"."iv" IS NOT DISTINCT FROM EXCLUDED."iv"
+              AND "Message"."replyToMessageId" IS NOT DISTINCT FROM EXCLUDED."replyToMessageId"
+              AND "Message"."encryptedKeyForSender" = EXCLUDED."encryptedKeyForSender" AND "Message"."encryptedKeyForRecipient" = EXCLUDED."encryptedKeyForRecipient"
             RETURNING
               "id",
               "senderId",
@@ -1923,40 +2005,20 @@ export async function POST(req: NextRequest, { params }: Params) {
           `;
         }
         const created = rows[0];
-        if (!created) {
-          throw new HttpError(500, "Failed to send message");
-        }
+        if (!created) throw new HttpError(409, "Идентификатор сообщения уже использован для другого содержимого");
+        if (payload.mediaAssetIds?.length) await linkMessageMedia("direct", conversationId, user.id, created.id, payload.mediaAssetIds);
 
         await Promise.all([
-          prisma.$executeRaw`UPDATE "Conversation" SET "updatedAt" = NOW() WHERE "id" = ${conversationId}`,
+          ...(coreMessage ? [] : [prisma.$executeRaw`UPDATE "Conversation" SET "updatedAt" = NOW() WHERE "id" = ${conversationId}`]),
           invalidateChatListPayloadCache([user.id, peer.id]),
           grantInteractionPresence(user.id, [peer.id]),
-        ]);
-        void Promise.allSettled([
-          scheduleDirectChatAutoDelete(user.id, conversationId, senderPrivacy.newChatAutoDeleteDays),
-          scheduleDirectChatAutoDelete(peer.id, conversationId, recipientPrivacy.newChatAutoDeleteDays),
         ]);
 
         if (!senderPrivacy.showReadReceipts) {
           after(async () => {
-            const acknowledgedMessages = await prisma.message.findMany({
-              where: {
-                conversationId,
-                senderId: peer.id,
-                createdAt: { lte: created.createdAt },
-              },
-              select: { id: true },
-            });
-            if (acknowledgedMessages.length === 0) return;
             if (senderPrivacy.autoDeleteReadMessages) {
-              await prisma.hiddenChatMessage.createMany({
-                data: acknowledgedMessages.map((message) => ({
-                  userId: user.id,
-                  chatType: "direct",
-                  messageId: message.id,
-                })),
-                skipDuplicates: true,
-              });
+              await hideDirectMessages(user.id, conversationId, { senderId: peer.id, through: created.createdAt });
+              await invalidateChatListPayloadCache(user.id);
             }
             await prisma.$executeRaw`
               UPDATE "ConversationParticipant"
@@ -1965,17 +2027,7 @@ export async function POST(req: NextRequest, { params }: Params) {
                 AND "userId" = ${user.id}
                 AND ("lastReadAt" IS NULL OR "lastReadAt" < ${created.createdAt})
             `;
-            await triggerRealtimeEvent({
-              channel: userPrivateChannel(peer.id),
-              name: "message:read",
-              data: {
-                chatType: "direct",
-                fromUserId: user.id,
-                fromLink: user.link,
-                messageIds: acknowledgedMessages.map((message) => message.id),
-                at: created.createdAt.toISOString(),
-              },
-            });
+            // Replying still advances private unread state, not the public receipt.
           });
         }
 
@@ -2040,7 +2092,7 @@ export async function POST(req: NextRequest, { params }: Params) {
             ...(peerRecentlyActive
               ? []
               : [
-                  publishBeamsMessageToUser(peer.id, {
+                  publishMessagePush(peer.id, {
                     messageId: created.id,
                     chatId: user.link,
                     senderId: created.senderId,
@@ -2084,6 +2136,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         throw new HttpError(403, "You do not have permission to send messages in this group");
       }
       const payload = groupBodySchema.parse(await readJsonBody(req, 2 * 1024 * 1024));
+      validateV3Write(payload, { kind: "group", scopeId: `group:${memberGroup.id}`, senderId: user.id, actorId: user.id, recipientId: null, messageId: payload.clientMessageId, replyToMessageId: payload.replyToMessageId ?? null, keyVersion: payload.keyVersion ?? null, purpose: "realtime" });
       await enforceMessageRateLimit(user.id, `group:${memberGroup.id}`);
       const dedupKey = buildMessageSendDedupKey({
         userId: user.id,
@@ -2091,8 +2144,13 @@ export async function POST(req: NextRequest, { params }: Params) {
         clientMessageId: payload.clientMessageId,
       });
       const responsePayload = await withSendIdempotency(dedupKey, async () => {
-        const messageId = randomUUID();
-        const rows = await prisma.$queryRaw<
+        const messageId = payload.clientMessageId ?? randomUUID();
+        const coreMessage = await createMessageInCore({
+          kind: "group", scopeId: memberGroup.id, senderId: user.id, messageId: messageId,
+          cipherText: payload.cipherText!, iv: payload.iv!, keyVersion: payload.keyVersion ?? null,
+          replyToMessageId: payload.replyToMessageId ?? null,
+        }, sessionId);
+        const rows = coreMessage ? [coreMessage] : await prisma.$queryRaw<
           Array<{
             id: string;
             senderId: string;
@@ -2104,7 +2162,7 @@ export async function POST(req: NextRequest, { params }: Params) {
             createdAt: Date;
           }>
         >`
-          INSERT INTO "GroupMessage" ("id", "groupId", "senderId", "text", "cipherText", "iv", "keyVersion", "replyToMessageId", "createdAt")
+          INSERT INTO "GroupMessage" ("id", "groupId", "senderId", "text", "cipherText", "iv", "keyVersion", "pollRules", "replyToMessageId", "createdAt")
           VALUES (
             ${messageId},
             ${memberGroup.id},
@@ -2113,18 +2171,25 @@ export async function POST(req: NextRequest, { params }: Params) {
             ${payload.cipherText ?? null},
             ${payload.iv ?? null},
             ${payload.keyVersion ?? null},
+            ${payload.pollRules ? JSON.stringify(payload.pollRules) : null}::jsonb,
             ${payload.replyToMessageId ?? null},
             NOW()
           )
-          RETURNING "id", "senderId", "text", "cipherText", "iv", "keyVersion", "replyToMessageId", "createdAt"
+            ON CONFLICT ("id") DO UPDATE SET "id" = EXCLUDED."id"
+            WHERE "GroupMessage"."groupId" = EXCLUDED."groupId"
+              AND "GroupMessage"."senderId" = EXCLUDED."senderId"
+              AND "GroupMessage"."cipherText" IS NOT DISTINCT FROM EXCLUDED."cipherText"
+              AND "GroupMessage"."iv" IS NOT DISTINCT FROM EXCLUDED."iv"
+              AND "GroupMessage"."replyToMessageId" IS NOT DISTINCT FROM EXCLUDED."replyToMessageId"
+              AND "GroupMessage"."keyVersion" IS NOT DISTINCT FROM EXCLUDED."keyVersion"
+            RETURNING "id", "senderId", "text", "cipherText", "iv", "keyVersion", "replyToMessageId", "createdAt"
         `;
         const created = rows[0];
-        if (!created) {
-          throw new HttpError(500, "Failed to send message");
-        }
+        if (!created) throw new HttpError(409, "Идентификатор сообщения уже использован для другого содержимого");
+        if (payload.mediaAssetIds?.length) await linkMessageMedia("group", memberGroup.id, user.id, created.id, payload.mediaAssetIds);
 
         await Promise.all([
-          prisma.$executeRaw`UPDATE "Group" SET "updatedAt" = NOW() WHERE "id" = ${memberGroup.id}`,
+          ...(coreMessage ? [] : [prisma.$executeRaw`UPDATE "Group" SET "updatedAt" = NOW() WHERE "id" = ${memberGroup.id}`]),
           invalidateChatListPayloadCache([user.id]),
         ]);
 
@@ -2187,7 +2252,7 @@ export async function POST(req: NextRequest, { params }: Params) {
               const isRecentlyActive = lastRead && Date.now() - lastRead.getTime() < 10000;
               if (!isRecentlyActive) {
                 try {
-                  await publishBeamsMessageToUser(recipient.userId, {
+                  await publishMessagePush(recipient.userId, {
                     messageId: created.id,
                     chatId: memberGroup.link,
                     senderId: created.senderId,
@@ -2246,6 +2311,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       }
 
       const payload = channelBodySchema.parse(await readJsonBody(req, 2 * 1024 * 1024));
+      validateV3Write(payload, { kind: "channel", scopeId: `channel:${channel.id}`, senderId: user.id, actorId: user.id, recipientId: null, messageId: payload.clientMessageId, replyToMessageId: payload.replyToMessageId ?? null, keyVersion: payload.keyVersion ?? null, purpose: "realtime" });
       await enforceMessageRateLimit(user.id, `channel:${channel.id}`);
       const dedupKey = buildMessageSendDedupKey({
         userId: user.id,
@@ -2253,8 +2319,13 @@ export async function POST(req: NextRequest, { params }: Params) {
         clientMessageId: payload.clientMessageId,
       });
       const responsePayload = await withSendIdempotency(dedupKey, async () => {
-        const postId = randomUUID();
-        const rows = await prisma.$queryRaw<
+        const postId = payload.clientMessageId ?? randomUUID();
+        const coreMessage = await createMessageInCore({
+          kind: "channel", scopeId: channel.id, senderId: user.id, messageId: postId,
+          cipherText: payload.cipherText!, iv: payload.iv!, keyVersion: payload.keyVersion ?? null,
+          replyToMessageId: payload.replyToMessageId ?? null,
+        }, sessionId);
+        const rows = coreMessage ? [coreMessage] : await prisma.$queryRaw<
           Array<{
             id: string;
             authorId: string;
@@ -2267,7 +2338,7 @@ export async function POST(req: NextRequest, { params }: Params) {
             viewsCount: number;
           }>
         >`
-          INSERT INTO "ChannelPost" ("id", "channelId", "authorId", "text", "cipherText", "iv", "keyVersion", "replyToMessageId", "viewsCount", "createdAt")
+          INSERT INTO "ChannelPost" ("id", "channelId", "authorId", "text", "cipherText", "iv", "keyVersion", "pollRules", "replyToMessageId", "viewsCount", "createdAt")
           VALUES (
             ${postId},
             ${channel.id},
@@ -2276,16 +2347,23 @@ export async function POST(req: NextRequest, { params }: Params) {
             ${payload.cipherText ?? null},
             ${payload.iv ?? null},
             ${payload.keyVersion ?? null},
+            ${payload.pollRules ? JSON.stringify(payload.pollRules) : null}::jsonb,
             ${payload.replyToMessageId ?? null},
             1,
             NOW()
           )
-          RETURNING "id", "authorId", "text", "cipherText", "iv", "keyVersion", "replyToMessageId", "createdAt", "viewsCount"
+            ON CONFLICT ("id") DO UPDATE SET "id" = EXCLUDED."id"
+            WHERE "ChannelPost"."channelId" = EXCLUDED."channelId"
+              AND "ChannelPost"."authorId" = EXCLUDED."authorId"
+              AND "ChannelPost"."cipherText" IS NOT DISTINCT FROM EXCLUDED."cipherText"
+              AND "ChannelPost"."iv" IS NOT DISTINCT FROM EXCLUDED."iv"
+              AND "ChannelPost"."replyToMessageId" IS NOT DISTINCT FROM EXCLUDED."replyToMessageId"
+              AND "ChannelPost"."keyVersion" IS NOT DISTINCT FROM EXCLUDED."keyVersion"
+            RETURNING "id", "authorId", "text", "cipherText", "iv", "keyVersion", "replyToMessageId", "createdAt", "viewsCount"
         `;
         const created = rows[0];
-        if (!created) {
-          throw new HttpError(500, "Failed to publish post");
-        }
+        if (!created) throw new HttpError(409, "Идентификатор сообщения уже использован для другого содержимого");
+        if (payload.mediaAssetIds?.length) await linkMessageMedia("channel", channel.id, user.id, created.id, payload.mediaAssetIds);
 
         const viewId = randomUUID();
         await prisma.$executeRaw`
@@ -2295,7 +2373,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         `;
 
         await Promise.all([
-          prisma.$executeRaw`UPDATE "Channel" SET "updatedAt" = NOW() WHERE "id" = ${channel.id}`,
+          ...(coreMessage ? [] : [prisma.$executeRaw`UPDATE "Channel" SET "updatedAt" = NOW() WHERE "id" = ${channel.id}`]),
           invalidateChatListPayloadCache([user.id]),
         ]);
 
@@ -2340,7 +2418,7 @@ export async function POST(req: NextRequest, { params }: Params) {
               const isRecentlyActive = lastRead && Date.now() - lastRead.getTime() < 10000;
               if (!isRecentlyActive) {
                 try {
-                  await publishBeamsMessageToUser(recipient.userId, {
+                  await publishMessagePush(recipient.userId, {
                     messageId: created.id,
                     chatId: channel.link,
                     senderId: created.authorId,
@@ -2454,83 +2532,15 @@ export async function DELETE(req: NextRequest, { params }: Params) {
         });
     const { peer, memberGroup, channel } = resolved;
 
+    const privateTarget = peer ? { type: "direct" as const, peer }
+      : savedDialogRequested ? { type: "saved" as const }
+      : eclipseDialogRequested ? { type: "eclipse" as const } : null;
     if (deleteScope === "chat") {
-      if (eclipseDialogRequested) {
-        const conversationId = await getOrCreateEclipseDialog(user.id);
-        const messageIds = await prisma.message.findMany({
-          where: {
-            conversationId,
-            isSystemMessage: true,
-          },
-          select: { id: true },
-        });
-        if (messageIds.length > 0) {
-          await prisma.hiddenChatMessage.createMany({
-            data: messageIds.map((message) => ({
-              userId: user.id,
-              chatType: "eclipse",
-              messageId: message.id,
-            })),
-            skipDuplicates: true,
-          });
-        }
-        await invalidateChatListPayloadCache(user.id);
-        const res = jsonOk({ deleted: true, scope: "chat" });
-        ensureCsrfCookie(req, res);
-        return applyCors(req, res);
-      }
-      if (!peer) {
-        throw new HttpError(400, "Chat deletion is supported only for direct chats");
-      }
-      const conversationId = await findDirectConversation(user.id, peer.id);
-      if (!conversationId) {
-        const res = jsonOk({ deleted: true, scope: "chat" });
-        ensureCsrfCookie(req, res);
-        return applyCors(req, res);
-      }
-
-      const messageIds = await prisma.message.findMany({
-        where: { conversationId },
-        select: { id: true },
-      });
-
-      await prisma.$transaction(async (tx) => {
-        if (messageIds.length > 0) {
-          await tx.hiddenChatMessage.deleteMany({
-            where: {
-              chatType: "direct",
-              messageId: { in: messageIds.map((message) => message.id) },
-            },
-          });
-        }
-        await tx.conversation.deleteMany({
-          where: {
-            id: conversationId,
-            type: "direct",
-            participants: {
-              some: { userId: user.id },
-            },
-          },
-        });
-      });
-
-      void invalidateChatListPayloadCache([user.id, peer.id]).catch(() => {
-        // cache invalidation is best-effort
-      });
-
-      void triggerRealtimeEvent({
-        channel: userPrivateChannel(peer.id),
-        name: "chat:deleted",
-        data: {
-          chatType: "direct",
-          fromUserId: user.id,
-          fromLink: user.link,
-        },
-      }).catch(() => {
-        // ignore realtime transport failures
-      });
-
-      const res = jsonOk({ deleted: true, scope: "chat" });
+      if (!privateTarget) throw new HttpError(400, "Chat deletion is supported only for private dialogs");
+      const mode = req.nextUrl.searchParams.get("mode")?.trim() === "mine" ? "mine" : "everyone";
+      const result = await deletePrivateMessages(user, privateTarget, mode, null);
+      if (!result.alreadyDeleted) after(cleanupDeletedMessageMedia);
+      const res = jsonOk(result);
       ensureCsrfCookie(req, res);
       return applyCors(req, res);
     }
@@ -2538,161 +2548,10 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     const payload = deleteBodySchema.parse(await readJsonBody(req, 2 * 1024 * 1024));
     const deleteMode = payload.mode ?? "everyone";
 
-    if (eclipseDialogRequested) {
-      const conversationId = await getOrCreateEclipseDialog(user.id);
-      const message = await prisma.message.findFirst({
-        where: {
-          id: payload.messageId,
-          conversationId,
-          isSystemMessage: true,
-        },
-        select: { id: true },
-      });
-      if (!message) {
-        throw new HttpError(404, "Message not found");
-      }
-      await prisma.hiddenChatMessage.upsert({
-        where: {
-          userId_chatType_messageId: {
-            userId: user.id,
-            chatType: "eclipse",
-            messageId: message.id,
-          },
-        },
-        update: {},
-        create: {
-          userId: user.id,
-          chatType: "eclipse",
-          messageId: message.id,
-        },
-      });
-      await invalidateChatListPayloadCache(user.id);
-      const res = jsonOk({ deleted: true, mode: deleteMode, messageId: message.id });
-      ensureCsrfCookie(req, res);
-      return applyCors(req, res);
-    }
-
-    if (savedDialogRequested) {
-      const conversationId = await getOrCreateSavedDialog(user.id);
-      if (deleteMode === "mine") {
-        const message = await prisma.message.findFirst({
-          where: {
-            id: payload.messageId,
-            conversationId,
-          },
-          select: { id: true },
-        });
-        if (!message) {
-          throw new HttpError(404, "Message not found");
-        }
-        await prisma.hiddenChatMessage.upsert({
-          where: {
-            userId_chatType_messageId: {
-              userId: user.id,
-              chatType: "saved",
-              messageId: message.id,
-            },
-          },
-          update: {},
-          create: {
-            userId: user.id,
-            chatType: "saved",
-            messageId: message.id,
-          },
-        });
-        const res = jsonOk({ deleted: true, mode: "mine", messageId: message.id });
-        ensureCsrfCookie(req, res);
-        return applyCors(req, res);
-      }
-      const message = await prisma.message.findFirst({
-        where: {
-          id: payload.messageId,
-          conversationId,
-          senderId: user.id,
-        },
-        select: { id: true },
-      });
-      if (!message) {
-        const res = jsonOk({ deleted: true, alreadyDeleted: true, messageId: payload.messageId });
-        ensureCsrfCookie(req, res);
-        return applyCors(req, res);
-      }
-      await prisma.message.delete({ where: { id: message.id } });
-      const res = jsonOk({ deleted: true, messageId: message.id });
-      ensureCsrfCookie(req, res);
-      return applyCors(req, res);
-    }
-
-    if (peer) {
-      const conversationId = await getOrCreateDirectConversation(user.id, peer.id);
-      if (deleteMode === "mine") {
-        const message = await prisma.message.findFirst({
-          where: {
-            id: payload.messageId,
-            conversationId,
-          },
-          select: { id: true },
-        });
-        if (!message) {
-          const res = jsonOk({ deleted: true, alreadyDeleted: true, messageId: payload.messageId });
-          ensureCsrfCookie(req, res);
-          return applyCors(req, res);
-        }
-        await prisma.hiddenChatMessage.upsert({
-          where: {
-            userId_chatType_messageId: {
-              userId: user.id,
-              chatType: "direct",
-              messageId: message.id,
-            },
-          },
-          update: {},
-          create: {
-            userId: user.id,
-            chatType: "direct",
-            messageId: message.id,
-          },
-        });
-        const res = jsonOk({ deleted: true, mode: "mine", messageId: message.id });
-        ensureCsrfCookie(req, res);
-        return applyCors(req, res);
-      }
-      const message = await prisma.message.findFirst({
-        where: {
-          id: payload.messageId,
-          conversationId,
-        },
-        select: {
-          id: true,
-        },
-      });
-
-      if (!message) {
-        const res = jsonOk({ deleted: true, alreadyDeleted: true, messageId: payload.messageId });
-        ensureCsrfCookie(req, res);
-        return applyCors(req, res);
-      }
-
-      await prisma.message.delete({
-        where: {
-          id: message.id,
-        },
-      });
-
-      void triggerRealtimeEvent({
-        channel: userPrivateChannel(peer.id),
-        name: "message:deleted",
-        data: {
-          chatType: "direct",
-          id: message.id,
-          fromUserId: user.id,
-          fromLink: user.link,
-        },
-      }).catch(() => {
-        // ignore realtime transport failures
-      });
-
-      const res = jsonOk({ deleted: true, messageId: message.id });
+    if (privateTarget) {
+      const result = await deletePrivateMessages(user, privateTarget, deleteMode, payload.messageId);
+      if (!result.alreadyDeleted) after(cleanupDeletedMessageMedia);
+      const res = jsonOk(result);
       ensureCsrfCookie(req, res);
       return applyCors(req, res);
     }
@@ -2727,6 +2586,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
             messageId: message.id,
           },
         });
+        void invalidateChatListPayloadCache(user.id).catch(() => {});
         const res = jsonOk({ deleted: true, mode: "mine", messageId: message.id });
         ensureCsrfCookie(req, res);
         return applyCors(req, res);
@@ -2751,6 +2611,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
         DELETE FROM "GroupMessage"
         WHERE "id" = ${message.id}
       `;
+      after(cleanupDeletedMessageMedia);
 
       const recipients = await prisma.$queryRaw<Array<{ userId: string }>>`
         SELECT "userId"
@@ -2851,6 +2712,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
         DELETE FROM "ChannelPost"
         WHERE "id" = ${post.id}
       `;
+      after(cleanupDeletedMessageMedia);
 
       const recipients = await prisma.$queryRaw<Array<{ userId: string }>>`
         SELECT "userId"
@@ -2939,15 +2801,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           isSystemMessage: false,
           createdAt: { gte: cutoff },
         },
-        select: { id: true },
+        select: { id: true, cipherText: true, createdAt: true, replyToMessageId: true },
       });
 
       if (!message) {
         throw new HttpError(404, "Message not found or cannot be edited");
       }
 
+      validateV3Write(payload, { kind: "saved", scopeId: `saved:${user.id}`, senderId: user.id, actorId: user.id, recipientId: user.id, messageId: payload.messageId, replyToMessageId: message.replyToMessageId, keyVersion: null, purpose: "realtime", edit: true }, message);
       await prisma.message.update({
-        where: { id: message.id },
+        where: { id: message.id, cipherText: message.cipherText },
         data: {
           cipherText: payload.cipherText,
           iv: payload.iv,
@@ -2955,6 +2818,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           encryptedKeyForRecipient: payload.encryptedKeyForRecipient,
         },
       });
+
+      await invalidateChatListPayloadCache([user.id]);
+
+      await triggerRealtimeEvent({ channel: userPrivateChannel(user.id), name: "message:edited", data: { chatType: "saved", fromLink: SAVED_DIALOG_LINK, id: payload.messageId, senderId: user.id } }).catch(() => {});
 
       const res = jsonOk({ updated: true, messageId: message.id });
       ensureCsrfCookie(req, res);
@@ -2972,15 +2839,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           isSystemMessage: false,
           createdAt: { gte: cutoff },
         },
-        select: { id: true, createdAt: true, replyToMessageId: true },
+        select: { id: true, cipherText: true, createdAt: true, replyToMessageId: true },
       });
 
       if (!message) {
         throw new HttpError(404, "Message not found or cannot be edited");
       }
 
+      validateV3Write(payload, { kind: "direct", scopeId: directV3Scope(user.id, peer.id), senderId: user.id, actorId: user.id, recipientId: peer.id, messageId: payload.messageId, replyToMessageId: message.replyToMessageId, keyVersion: null, purpose: "realtime", edit: true }, message);
       await prisma.message.update({
-        where: { id: message.id },
+        where: { id: message.id, cipherText: message.cipherText },
         data: {
           cipherText: payload.cipherText,
           iv: payload.iv,
@@ -3015,6 +2883,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
     if (memberGroup) {
       const payload = editGroupSchema.parse(await readJsonBody(req, 2 * 1024 * 1024));
+      const previousRows = await prisma.$queryRaw<Array<{ cipherText: string | null; createdAt: Date; replyToMessageId: string | null; senderId: string }>>`SELECT "cipherText", "createdAt", "replyToMessageId", "senderId" AS "senderId" FROM "GroupMessage" WHERE "id" = ${payload.messageId} AND "groupId" = ${memberGroup.id} LIMIT 1`;
+      const previous = previousRows[0];
+      if (!previous) throw new HttpError(404, "Message not found");
+      validateV3Write(payload, { kind: "group", scopeId: `group:${memberGroup.id}`, senderId: previous.senderId, actorId: user.id, recipientId: null, messageId: payload.messageId, replyToMessageId: previous.replyToMessageId, keyVersion: payload.keyVersion ?? null, purpose: "realtime", edit: true }, previous);
       const rows = await withSharedMessageEdit("group", memberGroup.id, user.id, user.id, async tx => tx.$queryRaw<
         Array<{
           id: string;
@@ -3035,6 +2907,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           "keyVersion" = ${payload.keyVersion ?? null}
         WHERE "id" = ${payload.messageId}
           AND "groupId" = ${memberGroup.id}
+          AND "cipherText" IS NOT DISTINCT FROM ${previous.cipherText}
           AND "senderId" = ${user.id}
           AND "createdAt" >= ${cutoff}
         RETURNING "id", "senderId", "text", "cipherText", "iv", "keyVersion", "replyToMessageId", "createdAt"
@@ -3118,6 +2991,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         throw new HttpError(403, "You do not have permission to edit this post");
       }
 
+      const previousRows = await prisma.$queryRaw<Array<{ cipherText: string | null; createdAt: Date; replyToMessageId: string | null; senderId: string }>>`SELECT "cipherText", "createdAt", "replyToMessageId", "authorId" AS "senderId" FROM "ChannelPost" WHERE "id" = ${payload.messageId} AND "channelId" = ${channel.id} LIMIT 1`;
+      const previous = previousRows[0];
+      if (!previous) throw new HttpError(404, "Message not found");
+      validateV3Write(payload, { kind: "channel", scopeId: `channel:${channel.id}`, senderId: previous.senderId, actorId: user.id, recipientId: null, messageId: payload.messageId, replyToMessageId: previous.replyToMessageId, keyVersion: payload.keyVersion ?? null, purpose: "realtime", edit: true }, previous);
       const rows = await withSharedMessageEdit("channel", channel.id, user.id, targetPost.authorId, async tx => tx.$queryRaw<
         Array<{
           id: string;
@@ -3138,6 +3015,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           "keyVersion" = ${payload.keyVersion ?? null}
         WHERE "id" = ${payload.messageId}
           AND "channelId" = ${channel.id}
+          AND "cipherText" IS NOT DISTINCT FROM ${previous.cipherText}
           AND "createdAt" >= ${cutoff}
         RETURNING "id", "authorId", "text", "cipherText", "iv", "keyVersion", "replyToMessageId", "createdAt"
       `);

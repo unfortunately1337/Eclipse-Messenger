@@ -7,7 +7,7 @@ import type { ChatPageCallbacks } from "../controllers/chat-page-callbacks";
 
 export interface CreatePollDialogSources {
   readonly page: Pick<ChatPageStateModel, "t"> & {
-    pollDraft: Pick<ChatPageStateModel["pollDraft"], "pollDialogOpen" | "setPollDialogOpen" | "pollQuestion" | "setPollQuestion" | "pollOptions" | "setPollOptions" | "pollQuizMode" | "pollCorrectOptionIndex" | "setPollCorrectOptionIndex" | "setPollQuizMode" | "pollExpiresInHours" | "setPollExpiresInHours">;
+    pollDraft: Pick<ChatPageStateModel["pollDraft"], "pollDialogOpen" | "setPollDialogOpen" | "pollQuestion" | "setPollQuestion" | "pollOptions" | "setPollOptions" | "pollQuizMode" | "pollCorrectIndices" | "setPollCorrectIndices" | "setPollQuizMode" | "pollExpiresInHours" | "setPollExpiresInHours">;
     messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "externalLinkPrompt" | "setExternalLinkPrompt">;
 
   };
@@ -17,7 +17,7 @@ export interface CreatePollDialogSources {
 /** Projects only the props this memoized view consumes. */
 export function bindCreatePollDialog(sources: CreatePollDialogSources): React.ComponentProps<typeof CreatePollDialog> {
   const { t } = sources.page;
-  const { pollDialogOpen, setPollDialogOpen, pollQuestion, setPollQuestion, pollOptions, setPollOptions, pollQuizMode, pollCorrectOptionIndex, setPollCorrectOptionIndex, setPollQuizMode, pollExpiresInHours, setPollExpiresInHours } = sources.page.pollDraft;
+  const { pollDialogOpen, setPollDialogOpen, pollQuestion, setPollQuestion, pollOptions, setPollOptions, pollQuizMode, pollCorrectIndices, setPollCorrectIndices, setPollQuizMode, pollExpiresInHours, setPollExpiresInHours } = sources.page.pollDraft;
   const { externalLinkPrompt, setExternalLinkPrompt } = sources.page.messageInteraction;
   const { sendPollMessage } = sources.callbacks;
   return {
@@ -29,8 +29,8 @@ export function bindCreatePollDialog(sources: CreatePollDialogSources): React.Co
     "pollOptions": pollOptions,
     "setPollOptions": setPollOptions,
     "pollQuizMode": pollQuizMode,
-    "pollCorrectOptionIndex": pollCorrectOptionIndex,
-    "setPollCorrectOptionIndex": setPollCorrectOptionIndex,
+    "pollCorrectIndices": pollCorrectIndices,
+    "setPollCorrectIndices": setPollCorrectIndices,
     "setPollQuizMode": setPollQuizMode,
     "pollExpiresInHours": pollExpiresInHours,
     "setPollExpiresInHours": setPollExpiresInHours,

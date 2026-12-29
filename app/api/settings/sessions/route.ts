@@ -1,17 +1,18 @@
+import { otherSessions } from "@/lib/server/connected-accounts";
 import { readJsonBody } from "@/lib/server/request-body";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireUserFromRequest } from "@/lib/server/auth";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
-import { notifyEclipseSessionTerminated } from "@/lib/server/eclipse-bot";
-import { redis } from "@/lib/server/redis";
+import { publicSessionId } from "@/lib/server/session-identifiers";
+import { normalizeRecordedSessionIp } from "@/lib/server/session-metadata";
+import { withAccountSecurityWrite } from "@/lib/server/account-security-write";
 import {
   clearSecondarySessionCookie,
   clearSessionCookie,
   destroySessionById,
   getSessionSecurityRestriction,
-  getSecondarySessionFromRequest,
   listSessionsForUser,
   promoteSecondarySession,
 } from "@/lib/server/session";
@@ -26,17 +27,18 @@ export async function GET(req: NextRequest) {
     const sessions = await listSessionsForUser(user.id);
     const currentRestriction = getSessionSecurityRestriction(sessionData);
     const res = jsonOk({
-      currentSessionId: sessionId,
+      currentSessionId: publicSessionId(sessionId),
       currentSessionSecurityRestriction: currentRestriction,
       sessions: sessions.map((item) => ({
-        id: item.sessionId,
+        id: publicSessionId(item.sessionId),
         createdAt: item.data.createdAt,
         lastSeenAt: item.data.lastSeenAt ?? null,
         userAgent: item.data.userAgent ?? null,
-        ip: item.data.ip ?? null,
+        ip: normalizeRecordedSessionIp(item.data.ip),
         securityRestrictedUntil: item.data.securityRestrictedUntil ?? null,
       })),
     });
+    res.headers.set("Cache-Control", "no-store");
     ensureCsrfCookie(req, res);
     return applyCors(req, res);
   } catch (error) {
@@ -50,35 +52,36 @@ export async function DELETE(req: NextRequest) {
     const { user, sessionId } = await requireUserFromRequest(req);
     const body = deleteSchema.parse(await readJsonBody(req, 128 * 1024));
 
-    const secondarySession = await getSecondarySessionFromRequest(req);
-    const userSessionIds = await redis.smembers(`user:sessions:${user.id}`);
-    const isOwner = userSessionIds.includes(body.sessionId);
-    const isSecondaryOwner = secondarySession ? body.sessionId === secondarySession.sessionId : false;
+    const extras = (await otherSessions(req)).filter(s => s.data.userId !== user.id);
+    const secondarySession = extras.find(s => publicSessionId(s.sessionId) === body.sessionId) ?? extras[0];
+    const owned = (await listSessionsForUser(user.id)).find(item => publicSessionId(item.sessionId) === body.sessionId);
+    const isSecondaryOwner = secondarySession ? body.sessionId === publicSessionId(secondarySession.sessionId) : false;
 
-    if (!isOwner && !isSecondaryOwner) {
+    if (!owned && !isSecondaryOwner) {
       throw new HttpError(403, "У вас нет прав для завершения этой сессии");
     }
 
-    await destroySessionById(body.sessionId);
-    const isCurrentRemoved = body.sessionId === sessionId;
-    const isSecondaryRemoved = secondarySession ? body.sessionId === secondarySession.sessionId : false;
+    const targetId = owned?.sessionId ?? secondarySession!.sessionId;
+    const isCurrentRemoved = targetId === sessionId;
+    const isSecondaryRemoved = secondarySession ? targetId === secondarySession.sessionId : false;
+    await withAccountSecurityWrite(user.id, sessionId, async () => { await destroySessionById(targetId); }, !isCurrentRemoved && !isSecondaryOwner);
 
     const res = jsonOk({
       removedSessionId: body.sessionId,
-      currentSessionId: isCurrentRemoved ? (secondarySession?.sessionId ?? null) : sessionId,
+      currentSessionId: isCurrentRemoved ? (secondarySession ? publicSessionId(secondarySession.sessionId) : null) : publicSessionId(sessionId),
       isCurrentRemoved,
       switchedToRemaining: Boolean(isCurrentRemoved && secondarySession),
     });
 
     if (isCurrentRemoved) {
       if (secondarySession && secondarySession.sessionId !== sessionId) {
-        promoteSecondarySession(res, secondarySession.sessionId);
+        promoteSecondarySession(res, secondarySession.sessionId, secondarySession.data.userId, secondarySession.slot);
       } else {
         clearSessionCookie(res);
       }
     }
-    if (isSecondaryRemoved) {
-      clearSecondarySessionCookie(res);
+    if (isSecondaryRemoved && secondarySession) {
+      clearSecondarySessionCookie(res, secondarySession.slot);
     }
     ensureCsrfCookie(req, res);
     return applyCors(req, res);

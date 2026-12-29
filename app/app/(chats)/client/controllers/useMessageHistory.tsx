@@ -1,6 +1,8 @@
 "use client";
 
 import { observeViewportGeometry } from "@/lib/client/observe-viewport-geometry";
+import { setVoicePlaylist } from "@/lib/client/voice-playback";
+import { useStableEvent } from "@/lib/client/use-stable-event";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cancelAllMessageDissolves } from "@/lib/client/message-dissolve";
@@ -21,10 +23,11 @@ import { type E2EIdentity, loadSharedChatKeys, loadStoredE2EKeyPairs } from "@/l
 import { parseMessageContentCached } from "../message-content";
 import { SCROLL_TO_BOTTOM_BUTTON_THRESHOLD, MESSAGE_ROW_GAP } from "../config";
 
-import { clampVirtualRange, findStartIndex } from "../virtualization";
+import { messageVirtualRange } from "../virtualization";
 
 import { renderedMessagesView, restoreConversationReadingPosition, getMessageRowRefAction, observeChatListViewport, resolveAndSyncOwnE2EIdentityAction } from "../message-viewport";
-import { decryptMessageWithRecoveryAction, ensureSharedKeyFromServerAction, decryptHistoryPageAction, loadOlderMessagesAction } from "../message-crypto";
+import { decryptMessageWithRecoveryAction, ensureSharedKeyFromServerAction, decryptHistoryPageAction } from "../message-crypto";
+import { createHistoryPageFlight, prependHistoryMessages, requestHistoryPage, uniqueHistoryMessages } from "../message-history-page";
 
 import type { ChatElementStateModel } from "./useChatElementState";
 import type { ChatPageStateModel } from "./useChatPageState";
@@ -46,7 +49,7 @@ export interface MessageHistorySources {
   };
   page: Pick<ChatPageStateModel, "detailsTargetRef" | "profileModalOpen" | "t"> & {
     recorderPresentation: Pick<ChatPageStateModel["recorderPresentation"], "voiceRecording" | "videoRecording">;
-    conversation: Pick<ChatPageStateModel["conversation"], "messages" | "activeConversation" | "chats" | "activeConversationRef" | "setMessages">;
+    conversation: Pick<ChatPageStateModel["conversation"], "messages" | "activeConversation" | "chats" | "activeConversationRef" | "setMessages" | "setActiveConversation">;
     account: Pick<ChatPageStateModel["account"], "selfId" | "selfProfile" | "animatedMessageIdsRef">;
     selection: Pick<ChatPageStateModel["selection"], "selectedLink" | "selectedLinkRef">;
     conversationRequest: Pick<ChatPageStateModel["conversationRequest"], "loadingConversation">;
@@ -67,7 +70,7 @@ export interface MessageHistorySources {
   active: Pick<ActiveConversationModel, "activeChat">;
   callbacks: Pick<ChatPageCallbacks, "showDetailsPanel">;
   presentation: Pick<ConversationPresentationModel, "canUseDesktopDetailsPanel" | "isSecretChat">;
-  interaction: Pick<ChatInteractionModel, "interruptMessageAutoScroll">;
+  interaction: Pick<ChatInteractionModel, "interruptMessageAutoScroll" | "saveChatReadingPosition">;
 }
 
 export interface MessageHistoryModel {
@@ -102,6 +105,7 @@ export interface MessageHistoryModel {
     cipherText: string;
     iv: string;
     encryptedKey: string;
+    expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext;
 
   }) => Promise<string>;
   buildSharedChatKeyId: (chatType: "group" | "channel", chatId: string) => string;
@@ -149,11 +153,11 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
   const { prependScrollSnapshotRef, preservingHistoryScrollRef, loadOlderMessagesRef, setChatListScrollTop, lastCommittedChatListScrollTopRef, pendingChatListScrollTopRef, lastChatListScrollTopRef, mobileHeaderOffsetRef, pendingMobileHeaderOffsetRef, chatListScrollTop, chatListScrollRafRef, messagesScrollRafRef } = sources.elements.conversationRequest;
   const { messagesViewportRef, chatScrollRef, chatReadingPositionsRef, messageRowRefCallbacksRef, messageRowObserversRef, chatListViewportRef, deleteAnimationTimersRef, decryptedPreviewFingerprintRef } = sources.elements.conversationElement;
   const { setMessagesScrollTop, messagesViewportHeight, messagesScrollTop, setShowScrollToBottomButton, hasMoreMessagesBefore, loadingOlderMessages, lastCommittedMessagesScrollTopRef, messageMeasureFrameRef, pendingMeasuredMessageIdsRef, setMessageMeasureVersion, setChatListViewportHeight, chatListViewportHeight, setMessagesViewportHeight, storyOverlayRenderRafRef, setLoadingOlderMessages, setHasMoreMessagesBefore } = sources.elements.storyAndViewport;
-  const { userScrolledUpRef, programmaticScrollRef, lastObservedMessagesScrollTopRef, messagesAtBottomRef } = sources.elements.conversationScroll;
+  const { userScrolledUpRef, programmaticScrollRef, lastObservedMessagesScrollTopRef } = sources.elements.conversationScroll;
   const { userSentMessageRef, footerHeight, messageHeightsRef } = sources.elements.messageDelivery;
   const { detailsTargetRef, profileModalOpen, t } = sources.page;
   const { voiceRecording, videoRecording } = sources.page.recorderPresentation;
-  const { messages, activeConversation, chats, activeConversationRef, setMessages } = sources.page.conversation;
+  const { messages, activeConversation, chats, activeConversationRef, setMessages, setActiveConversation } = sources.page.conversation;
   const { selfId, selfProfile, animatedMessageIdsRef } = sources.page.account;
   const { selectedLink, selectedLinkRef } = sources.page.selection;
   const { loadingConversation } = sources.page.conversationRequest;
@@ -170,7 +174,23 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
   const { activeChat } = sources.active;
   const { showDetailsPanel } = sources.callbacks;
   const { canUseDesktopDetailsPanel, isSecretChat } = sources.presentation;
-  const { interruptMessageAutoScroll } = sources.interaction;
+  const { interruptMessageAutoScroll, saveChatReadingPosition } = sources.interaction;
+
+  useEffect(() => {
+    // Keep portable sources: the global player resolves/decrypts the next track
+    // even after the conversation has unmounted or its rows were virtualized.
+    setVoicePlaylist(messages.flatMap(message => {
+      if (message.pending || !activeConversation) return [];
+      const parsed = parseMessageContentCached(message.text, false);
+      if (parsed.kind !== "voice" || !parsed.src) return [];
+      return [{
+        id: message.id, src: parsed.src, durationMs: parsed.durationMs, createdAt: message.createdAt,
+        author: message.senderId === selfId
+          ? selfProfile?.displayName || t("Я")
+          : message.senderDisplayName || activeConversation.peer?.displayName || activeChat?.displayName || t("Голосовое сообщение"),
+      }];
+    }));
+  }, [messages, activeConversation, activeChat?.displayName, selfId, selfProfile?.displayName, t]);
 
   useEffect(() => {
     // Prevent layout shift jerking when toggling voice/video recording
@@ -195,37 +215,33 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
     if (!snapshot || !viewport) return;
 
     const chat = chatScrollRef.current;
-    if (!chat || !chatReadingPositionsRef.current.has(chat.key)) {
+    if (userScrolledUpRef.current && !programmaticScrollRef.current && chat && !chat.initial && !chatReadingPositionsRef.current.has(chat.key)) {
       const delta = viewport.scrollHeight - snapshot.previousHeight;
       viewport.scrollTop = snapshot.previousTop + delta;
+      lastObservedMessagesScrollTopRef.current = viewport.scrollTop;
+      lastCommittedMessagesScrollTopRef.current = viewport.scrollTop;
       setMessagesScrollTop(viewport.scrollTop);
     }
     prependScrollSnapshotRef.current = null;
     preservingHistoryScrollRef.current = false;
-  }, [messages.length]);
+  }, [messages]);
 
   const messageWindow = useMemo(() => {
-    if (messages.length === 0 || messagesViewportHeight <= 0) {
-      return { start: 0, end: -1 };
-    }
-    // Pixel overscan also covers runs of very short rows between scroll commits.
-    const start = findStartIndex(messageOffsets.offsets, messageSizes, Math.max(0, messagesScrollTop - 320));
-    let end = start;
-    const viewportEnd = messagesScrollTop + messagesViewportHeight + 320;
-    while (
-      end < messages.length &&
-      messageOffsets.offsets[end] + messageSizes[end] + MESSAGE_ROW_GAP < viewportEnd
-    ) {
-      end += 1;
-    }
-    return clampVirtualRange(messages.length, start, end, messageOverscan);
+    const height = messagesViewportHeight || 640;
+    const top = messagesScrollTop === Number.MAX_SAFE_INTEGER
+      ? Math.max(0, messageVerticalOffset + bannersHeight + messageOffsets.totalHeight - height)
+      : messagesScrollTop;
+    return messageVirtualRange(messageOffsets.offsets, messageSizes, top, height,
+      messageVerticalOffset + bannersHeight, messageOverscan);
   }, [
     messages.length,
     messagesViewportHeight,
     messagesScrollTop,
-    messageOffsets.offsets,
+    messageOffsets,
     messageSizes,
     messageOverscan,
+    messageVerticalOffset,
+    bannersHeight,
   ]);
 
   const virtualMessages = useMemo(() => {
@@ -241,8 +257,8 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
   }, [messageVerticalOffset, messages, messageOffsets.offsets, messageWindow.end, messageWindow.start, bannersHeight]);
 
   const renderedMessages = useMemo(() => {
-    return renderedMessagesView({ selfId, selfProfile, currentUserIdRef, messages, messagesViewportHeight, activeConversation, messageVerticalOffset, bannersHeight, messageOffsets, virtualMessages });
-  }, [messageOffsets.offsets, messageVerticalOffset, messages, messagesViewportHeight, virtualMessages, selfId, selfProfile?.id, bannersHeight, activeConversation]);
+    return renderedMessagesView({ selfId, selfProfile, currentUserIdRef, messages, activeConversation, virtualMessages });
+  }, [messages, virtualMessages, selfId, selfProfile?.id, activeConversation]);
 
   const messagesCanvasHeight = useMemo(
     () => Math.max(messagesViewportHeight, messageVerticalOffset + messageOffsets.totalHeight + bannersHeight),
@@ -467,7 +483,8 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
       privateKey: CryptoKey;
       cipherText: string;
       iv: string;
-      encryptedKey: string
+      encryptedKey: string;
+      expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext;
 
     }) => {
       return decryptMessageWithRecoveryAction({ currentUserIdRef, resolveOwnE2EInFlightRef, lastForcedRestoreAtRef, FORCE_RESTORE_COOLDOWN_MS, resolveAndSyncOwnE2EIdentity, t }, params);
@@ -529,28 +546,72 @@ export function useMessageHistory(sources: MessageHistorySources): MessageHistor
     return decryptHistoryPageAction({ buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, cryptoDiagnosticRef, privateKey, decryptMessageWithRecovery }, data, link);
   }, [buildSharedChatKeyId, ensureSharedKeyFromServer, loadSharedKeyByVersion, decryptMessageWithRecovery, privateKey, t]);
 
-  const loadOlderMessages = useCallback(async () => {
-    return loadOlderMessagesAction({ loadingOlderMessages, hasMoreMessagesBefore, selectedLink, activeConversation, messages, setLoadingOlderMessages, isDesktop, decryptHistoryPage, selectedLinkRef, activeConversationRef, messagesViewportRef, setHasMoreMessagesBefore, setMessages, sanitizeMessages, isMessageMarkedDeleted, animatedMessageIdsRef, preservingHistoryScrollRef, messagesAtBottomRef, setShowScrollToBottomButton, prependScrollSnapshotRef, selfId });
-  }, [
-    activeConversation,
-    buildSharedChatKeyId,
-    ensureSharedKeyFromServer,
-    hasMoreMessagesBefore,
-    isDesktop,
-    isMessageMarkedDeleted,
-    loadingOlderMessages,
-    decryptHistoryPage,
-    messages,
-    privateKey,
-    sanitizeMessages,
-    selectedLink, t]);
+  const historyFlight = useMemo(createHistoryPageFlight,
+    [selfId, selectedLink, activeConversation?.chatType, activeConversation?.conversationId]);
+  useLayoutEffect(() => {
+    setLoadingOlderMessages(false);
+    return () => historyFlight.abort();
+  }, [historyFlight, setLoadingOlderMessages]);
 
-  useEffect(() => {
+  const applyHistoryPage = useStableEvent((data: ConversationResponse, older: DecryptedMessage[], isCurrent: () => boolean) => {
+    if (!isCurrent()) return;
+    const hasMore = Boolean(data.hasMoreBefore);
+    setHasMoreMessagesBefore(hasMore);
+    setActiveConversation(current => current && isCurrent() && current.hasMoreBefore !== hasMore
+      ? { ...current, hasMoreBefore: hasMore } : current);
+
+    const newRows = uniqueHistoryMessages(messages, sanitizeMessages(older), isMessageMarkedDeleted);
+    if (!newRows.length) return;
+    const viewport = messagesViewportRef.current;
+    const chat = chatScrollRef.current;
+    if (viewport && chat && !chat.initial && userScrolledUpRef.current && !programmaticScrollRef.current) {
+      // Capture where the user is now, not where they were when the request
+      // started. The existing ID anchor also survives subsequent media resize.
+      saveChatReadingPosition(viewport);
+      if (!chatReadingPositionsRef.current.has(chat.key)) {
+        prependScrollSnapshotRef.current = { previousHeight: viewport.scrollHeight, previousTop: viewport.scrollTop };
+        preservingHistoryScrollRef.current = true;
+      }
+    }
+    newRows.forEach(message => animatedMessageIdsRef.current.add(message.id));
+    setMessages(previous => isCurrent() ? prependHistoryMessages(previous, newRows, sanitizeMessages, isMessageMarkedDeleted) : previous);
+    // The existing conversation cache effect saves the committed merge once.
+  });
+
+  const loadOlderMessages = useStableEvent(() => {
+    const chatType = activeConversation?.chatType;
+    const conversationId = activeConversation?.conversationId;
+    const oldest = messages[0]?.createdAt;
+    if (!selectedLink || !chatType || !oldest || !hasMoreMessagesBefore) return Promise.resolve();
+    const before = historyFlight.before(oldest);
+    return historyFlight.run(async signal => {
+      const isCurrent = () => !signal.aborted && selectedLinkRef.current === selectedLink
+        && activeConversationRef.current?.chatType === chatType
+        && activeConversationRef.current?.conversationId === conversationId;
+      if (!isCurrent()) return;
+      setLoadingOlderMessages(true);
+      try {
+        const data = await requestHistoryPage(selectedLink, chatType, before, isDesktop, signal);
+        if (!isCurrent()) return;
+        if (data.chatType && data.chatType !== chatType) return;
+        const older = await decryptHistoryPage(data, selectedLink);
+        if (!isCurrent()) return;
+        historyFlight.advance(before, data);
+        applyHistoryPage(data, older, isCurrent);
+      } catch {
+        // History remains retryable on the next scroll/search.
+      } finally {
+        if (isCurrent()) setLoadingOlderMessages(false);
+      }
+    });
+  });
+
+  useLayoutEffect(() => {
     loadOlderMessagesRef.current = loadOlderMessages;
     return () => {
       loadOlderMessagesRef.current = null;
     };
-  }, [loadOlderMessages]);
+  }, [loadOlderMessages, loadOlderMessagesRef]);
 
   const messageSearchItems = useMemo(() => messages.filter(message => !message.systemPayload).map(message => {
     const parsed = parseMessageContentCached(message.text, false);

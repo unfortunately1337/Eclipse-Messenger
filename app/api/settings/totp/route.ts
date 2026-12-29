@@ -11,6 +11,7 @@ import { consumePendingTotpSecret, getPendingTotpSecret, setPendingTotpSecret } 
 import { prisma } from "@/lib/server/prisma";
 import { notifyEclipseTwoFactorDisabled, notifyEclipseTwoFactorEnabled } from "@/lib/server/eclipse-bot";
 import { assertSessionCanUseSensitiveSettings } from "@/lib/server/session";
+import { withAccountSecurityWrite } from "@/lib/server/account-security-write";
 import {
   decryptTotpSecret,
   encryptTotpSecret,
@@ -47,8 +48,10 @@ export async function PATCH(req: NextRequest) {
     verifyCsrf(req);
     const { user, sessionId, sessionData } = await requireUserFromRequest(req);
     assertSessionCanUseSensitiveSettings(sessionData);
-    await enforceRateLimit({ key: `settings:totp:${user.id}`, limit: 10, windowSeconds: 300 });
-    await requireConfirmedSessionPassword(user.id, sessionId);
+    await Promise.all([
+      enforceRateLimit({ key: `settings:totp:${user.id}`, limit: 10, windowSeconds: 300 }),
+      requireConfirmedSessionPassword(user.id, sessionId),
+    ]);
     const dbUser = await prisma.user.findUnique({
       where: { id: user.id },
       select: { twoFactorEnabled: true },
@@ -59,10 +62,12 @@ export async function PATCH(req: NextRequest) {
     }
 
     const secret = generateTotpSecret();
-    await setPendingTotpSecret(user.id, secret, sessionId);
     const label = user.email ?? user.link;
     const uri = getTotpUri(secret, label);
-    const qrDataUrl = await getTotpQrDataUrl(uri);
+    const [, qrDataUrl] = await Promise.all([
+      withAccountSecurityWrite(user.id, sessionId, async () => { await setPendingTotpSecret(user.id, secret, sessionId); }, true),
+      getTotpQrDataUrl(uri),
+    ]);
 
     const res = jsonOk({ qrDataUrl, manualKey: secret, uri });
     ensureCsrfCookie(req, res);
@@ -104,13 +109,13 @@ export async function POST(req: NextRequest) {
       throw new HttpError(409, "Секрет настройки изменился, повторите настройку 2FA");
     }
 
-    const enabled = await prisma.user.updateMany({
+    const enabled = await withAccountSecurityWrite(user.id, sessionId, tx => tx.user.updateMany({
       where: { id: user.id, twoFactorEnabled: false, passwordHash: confirmedPasswordHash },
       data: {
         twoFactorEnabled: true,
         twoFactorSecretEnc: encryptedSecret,
       },
-    });
+    }), true);
     if (enabled.count !== 1) throw new HttpError(409, "Настройки безопасности изменились. Повторите настройку 2FA.");
 
     void notifyEclipseTwoFactorEnabled(user.id).catch(() => {});
@@ -160,14 +165,14 @@ export async function DELETE(req: NextRequest) {
       }
     }
 
-    await prisma.user.update({
+    await withAccountSecurityWrite(user.id, sessionId, tx => tx.user.update({
       where: { id: user.id },
       data: {
         twoFactorEnabled: false,
         twoFactorSecretEnc: null,
       },
       select: { id: true },
-    });
+    }), true);
 
     void notifyEclipseTwoFactorDisabled(user.id).catch(() => {});
 

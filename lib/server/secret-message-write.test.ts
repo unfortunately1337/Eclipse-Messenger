@@ -18,6 +18,14 @@ beforeEach(() => {
   mocks.create.mockResolvedValue({ id: "message" });
 });
 describe("secret message transaction", () => {
+  it("rejects legacy and unknown protocols even with a valid session", async () => {
+    const chat = await mocks.chat();
+    for (const cryptoVersion of [1, 0, 3]) {
+      mocks.chat.mockResolvedValue({ ...chat, cryptoVersion });
+      await expect(writeSecretMessage(input)).rejects.toMatchObject({ status: 409 });
+    }
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
   it("rechecks expiration after acquiring the chat lock", async () => {
     mocks.chat.mockResolvedValue({ expiresAt: new Date(0), participants: [], isApproved: true });
     await expect(writeSecretMessage(input)).rejects.toMatchObject({ status: 404 });

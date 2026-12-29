@@ -6,7 +6,6 @@ import { availableReactions, quickReactions } from "@/lib/reaction-policy";
 
 import { useCallback, useEffect, useMemo } from "react";
 
-import { reactionAnimationAsset } from "@/lib/client/reaction-animation";
 
 import { type ReactionSummary } from "../../types";
 import { REACTION_EMOJIS, QUICK_HOVER_REACTIONS } from "../../constants";
@@ -147,7 +146,7 @@ export function useMessageReactions(sources: MessageReactionsSources): MessageRe
         return next;
       });
       delete reactionPulseTimersRef.current[key];
-    }, (reactionAnimationAsset(emoji)?.durationMs ?? 400) + 350);
+    }, 4000);
   }, []);
 
   const toggleReaction = useCallback(

@@ -2,7 +2,9 @@
 
 import dynamic from "next/dynamic";
 
-export const SettingsDrawer = dynamic(() => import("../components/common/SettingsDrawer").then(module => module.SettingsDrawer), {
+export const loadSettingsDrawerModule = () => import("../components/common/SettingsDrawer");
+
+export const SettingsDrawer = dynamic(() => loadSettingsDrawerModule().then(module => module.SettingsDrawer), {
   ssr: false,
   loading: () => null,
 });

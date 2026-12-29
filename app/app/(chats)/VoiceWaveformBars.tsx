@@ -63,11 +63,6 @@ export function VoiceWaveformBars({
   }, [levels, live, playing, recordedLevels]);
 
   const bars = useMemo(() => {
-    const activeBars = Math.max(
-      0,
-      Math.min(displayBarCount, Math.round((progress / 100) * displayBarCount)),
-    );
-
     return Array.from({ length: displayBarCount }, (_, index) => {
       const recordedLevel = resolveLevel(recordedLevels, index, displayBarCount);
       const liveLevel = resolveLevel(levels, index, displayBarCount);
@@ -84,25 +79,30 @@ export function VoiceWaveformBars({
       }
 
       const height = barHeightFromLevel(level, live ? Math.min(18, maxBarHeight) : maxBarHeight);
-      const isActive = live ? true : index < activeBars;
-
-      return { height, isActive };
+      return { height };
     });
-  }, [displayBarCount, levels, live, maxBarHeight, playing, progress, recordedLevels, tick]);
+  }, [displayBarCount, levels, live, maxBarHeight, playing, recordedLevels, tick]);
 
-  return (
-    <div className={cn("flex w-full items-center", gapClass, className)}>
-      {bars.map((bar, index) => (
+  const renderBars = (barClass: string) => bars.map((bar, index) => (
         <span
           key={index}
           className={cn(
             barWidthClass,
-            "rounded-full transition-[height,background-color] duration-75 ease-out",
-            bar.isActive ? activeBarClass : inactiveBarClass,
+            "rounded-full",
+            barClass,
           )}
           style={{ height: `${bar.height}px`, minHeight: "2.5px" }}
         />
-      ))}
+  ));
+  const row = cn("flex w-full items-center", gapClass, className);
+  const fill = live ? 100 : Math.min(100, Math.max(0, progress));
+  return (
+    <div className="relative w-full" aria-hidden="true">
+      <div className={row}>{renderBars(inactiveBarClass)}</div>
+      <div className={cn(row, "pointer-events-none absolute inset-0 transition-[clip-path] duration-150 ease-linear motion-reduce:transition-none")}
+        style={{ clipPath: `inset(0 ${100 - fill}% 0 0)` }} data-voice-waveform-progress>
+        {renderBars(activeBarClass)}
+      </div>
     </div>
   );
 }

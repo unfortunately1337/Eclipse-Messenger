@@ -1,9 +1,9 @@
 "use client";
+import type { ProfileTab } from "../types";
 
 import { type TranslationValues, plural, translate as t } from "@/lib/i18n/translate";
 import { type ConversationResponse, type ChatSummary, type SelfProfile, type DecryptedMessage, type GroupMember, type ProfileBatchItem, type ChatImageGalleryItem } from "../types";
 import { getPresenceStatusText } from "@/lib/client/presence-status";
-import { resolveMessageMedia } from "@/lib/client/media-crypto";
 import { formatSearchCount } from "./virtualization";
 import { parseMessageContentCached } from "./message-content";
 import { formatMessageTimeLabel } from "./message-presentation";
@@ -29,15 +29,13 @@ export interface ActiveStatusTextActionContext {
   activePeerCanDisplayPresence: boolean;
   activePeerCanDisplayLastSeen: boolean;
   isGroupConversation: boolean;
-  activeTypingMembers: string[];
-  activeGroupTypingText: string;
   activeConversation: ConversationResponse | null;
   activeChat: ChatSummary | null;
   activeGroupOnlineCount: number;
   isChannelConversation: boolean;
 }
 
-export function activeStatusTextAction({ isSavedConversation, t, isEclipseConversation, isSecretChat, isSecretChatApproved, isSecretChatCreator, activeTitle, activeIsSending, activeSendingStatusText, activeIsRecording, activeRecordingStatusText, activeIsTyping, activePeerId, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, activePeerCanDisplayPresence, activePeerCanDisplayLastSeen, isGroupConversation, activeTypingMembers, activeGroupTypingText, activeConversation, activeChat, activeGroupOnlineCount, isChannelConversation }: ActiveStatusTextActionContext): string {
+export function activeStatusTextAction({ isSavedConversation, t, isEclipseConversation, isSecretChat, isSecretChatApproved, isSecretChatCreator, activeTitle, activeIsSending, activeSendingStatusText, activeIsRecording, activeRecordingStatusText, activeIsTyping, activePeerId, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, activePeerCanDisplayPresence, activePeerCanDisplayLastSeen, isGroupConversation, activeConversation, activeChat, activeGroupOnlineCount, isChannelConversation }: ActiveStatusTextActionContext): string {
 
   if (isSavedConversation) {
     return t("ваше облачное хранилище");
@@ -66,7 +64,7 @@ export function activeStatusTextAction({ isSavedConversation, t, isEclipseConver
   if (isGroupConversation) {
     if (activeIsSending) return activeSendingStatusText;
     if (activeIsRecording) return activeRecordingStatusText;
-    if (activeTypingMembers.length > 0) return activeGroupTypingText;
+    if (activeIsTyping) return t("печатает");
     const count = activeConversation?.members?.length ?? Number(activeChat?.membersCount || 0);
     if (count > 0) {
       return `${plural(count, ["участник", "участника", "участников"], "member")}${activeGroupOnlineCount > 0 ? t(", {0} в сети", { 0: activeGroupOnlineCount }) : ""}`;
@@ -99,7 +97,7 @@ export function activeStatusTextAction({ isSavedConversation, t, isEclipseConver
 
 export interface ChatSharedMediaListActionContext {
   profileMediaVisible: boolean;
-  profileActiveTab: "voice" | "music" | "members" | "media" | "files" | "links";
+  profileActiveTab: ProfileTab;
   selfId: string | null;
   selfProfile: SelfProfile | null;
   messages: DecryptedMessage[];
@@ -231,7 +229,7 @@ export function chatSharedMediaListAction({ profileMediaVisible, profileActiveTa
 
 export interface ChatSharedVoiceListActionContext {
   profileMediaVisible: boolean;
-  profileActiveTab: "voice" | "music" | "members" | "media" | "files" | "links";
+  profileActiveTab: ProfileTab;
   selfId: string | null;
   selfProfile: SelfProfile | null;
   messages: DecryptedMessage[];
@@ -262,7 +260,7 @@ export function chatSharedVoiceListAction({ profileMediaVisible, profileActiveTa
   for (const message of messages) {
     const raw = parseMessageContentCached(message.text, false);
     if (!["voice"].includes(raw.kind)) continue;
-    const parsed = resolveMessageMedia(raw);
+    const parsed = raw;
     if (parsed.kind === "voice" && raw.kind === "voice" && raw.src) {
       const isChannel = activeConversation?.chatType === "channel";
       const isMine = activeConversation?.chatType === "saved" || (effectiveSelfId ? message.senderId === effectiveSelfId : false);

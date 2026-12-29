@@ -1,0 +1,29 @@
+# Merge with the existing messenger compose files. Caddy must route
+# /realtime/ws to realtime:3011 before the app catch-all (see README).
+services:
+  realtime:
+    image: eclipse-realtime:latest
+    build:
+      context: ./app/services/realtime
+    restart: unless-stopped
+    environment:
+      REDIS_URL: ${REDIS_URL:?Redis is required}
+      REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:-https://eclip.su}
+      REALTIME_APP_URL: http://app:3000
+      WEB_PUSH_PRIVATE_KEY_PEM: ${WEB_PUSH_PRIVATE_KEY_PEM:?VAPID key is required}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-mailto:support@eclip.su}
+      RUST_LOG: warn
+    expose: ["3011"]
+    healthcheck:
+      test: ["CMD", "eclipse-realtime", "--healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+    init: true
+    stop_grace_period: 15s
+    mem_limit: 256m
+    cpus: 0.75
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    cap_drop: ["ALL"]

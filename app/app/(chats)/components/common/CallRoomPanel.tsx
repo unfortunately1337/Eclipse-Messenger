@@ -70,6 +70,7 @@ export const CallRoomPanel = memo(function CallRoomPanel({ call, selfId, glass, 
   const [cameraSwitching, setCameraSwitching] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<CallCameraFacing>("user");
   const mediaLock = useRef(false);
+  const screenLock = useRef(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [audioRecoveryVisible, setAudioRecoveryVisible] = useState(false);
   const participantAudio = useParticipantAudio(call);
@@ -161,14 +162,14 @@ export const CallRoomPanel = memo(function CallRoomPanel({ call, selfId, glass, 
   };
 
   const toggle = useCallback(async (kind: "mic" | "camera" | "screen") => {
-    if (!room?.ready || mediaLock.current || callEnded || intentionalHangup.current) return;
+    if (!room?.ready || (kind === "screen" ? screenLock.current : mediaLock.current) || callEnded || intentionalHangup.current) return;
     if (kind === "screen" && !room.localParticipant.isScreenShareEnabled && !navigator.mediaDevices?.getDisplayMedia) {
       setError(null);
       showAppToast({ type: "error", title: t("Этот браузер не поддерживает показ вашего экрана. Демонстрацию собеседника смотреть можно."), durationMs: 5000 });
       return;
     }
-    mediaLock.current = true;
-    setMediaBusy(true);
+    if (kind === "screen") screenLock.current = true;
+    else { mediaLock.current = true; setMediaBusy(true); }
     setError(null);
     try {
       if (kind === "mic") await room.localParticipant.setMicrophoneEnabled(!room.localParticipant.isMicrophoneEnabled, microphoneOptions(call.kind));
@@ -196,7 +197,10 @@ export const CallRoomPanel = memo(function CallRoomPanel({ call, selfId, glass, 
           : name === "NotReadableError" ? "Камера занята другим приложением. Закройте его и попробуйте ещё раз."
           : "Не удалось включить камеру. Проверьте разрешения браузера.");
       } else setError("Не удалось переключить устройство. Проверьте разрешения браузера.");
-    } finally { mediaLock.current = false; setMediaBusy(false); }
+    } finally {
+      if (kind === "screen") screenLock.current = false;
+      else { mediaLock.current = false; setMediaBusy(false); }
+    }
   }, [room, call.kind, callEnded, cameraFacing, t]);
 
   const flipCamera = useCallback(async () => {
@@ -344,6 +348,7 @@ export const CallRoomPanel = memo(function CallRoomPanel({ call, selfId, glass, 
       startedAt={connected && !finished ? call.startedAt : null} people={groupPeople}
       minimized={minimized} glass={glass} busy={busy} controlsDisabled={controlsDisabled} finished={finished}
       microphone={microphone} camera={camera} sharing={screen}
+      onFlipCamera={() => void flipCamera()} cameraSwitching={cameraSwitching}
       canShare={typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia)}
       canEnd={call.canEnd && call.onThisSession} audioBlocked={audioBlocked} onEnableAudio={enableAudio}
       onMinimize={minimize} onExpand={expand} onLeave={() => hangup()} onEnd={() => hangup(true)}

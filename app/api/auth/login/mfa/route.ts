@@ -1,3 +1,4 @@
+import { accountSlot } from "@/lib/server/connected-accounts";
 import { readJsonBody } from "@/lib/server/request-body";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -9,9 +10,7 @@ import { ADD_ACCOUNT_COOKIE_NAME } from "@/lib/server/constants";
 import {
   clearAddAccountCookie,
   createSession,
-  destroySessionById,
   getSessionFromRequest,
-  getSecondarySessionFromRequest,
   setSecondarySessionCookie,
   setSessionCookie,
   setActiveUserCookie,
@@ -80,14 +79,7 @@ export async function POST(req: NextRequest) {
 
     const isAddingAccount = req.cookies.get(ADD_ACCOUNT_COOKIE_NAME)?.value === "1";
     const existingSession = await getSessionFromRequest(req);
-    const existingSecondarySession = await getSecondarySessionFromRequest(req);
-
-    if (existingSession && existingSession.data.userId === user.id) {
-      throw new HttpError(400, "Этот аккаунт уже добавлен");
-    }
-    if (existingSecondarySession && existingSecondarySession.data.userId === user.id) {
-      throw new HttpError(400, "Этот аккаунт уже добавлен");
-    }
+    const slot = await accountSlot(req, existingSession?.data.userId, user.id);
 
     const userAgent = req.headers.get("user-agent");
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
@@ -101,10 +93,7 @@ export async function POST(req: NextRequest) {
     setActiveUserCookie(res, user.id);
 
     if (isAddingAccount && existingSession) {
-      if (existingSecondarySession) {
-        void destroySessionById(existingSecondarySession.sessionId).catch(() => {});
-      }
-      setSecondarySessionCookie(res, existingSession.sessionId);
+      setSecondarySessionCookie(res, existingSession.sessionId, slot);
       clearAddAccountCookie(res);
     }
     return applyCors(req, res);

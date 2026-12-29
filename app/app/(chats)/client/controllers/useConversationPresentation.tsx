@@ -313,26 +313,19 @@ export function useConversationPresentation(sources: ConversationPresentationSou
       ? activeRecordingMembers[0] ?? ""
       : t("несколько участников записывают");
 
-  const activeGroupTypingText =
-    activeTypingMembers.length === 1
-      ? t("{0} печатает", { 0: activeTypingMembers[0] })
-      : activeTypingMembers.length === 2
-        ? t("{0} и {1} печатают", { 0: activeTypingMembers[0], 1: activeTypingMembers[1] })
-        : activeTypingMembers.length > 2
-          ? t("{0} человека печатают", { 0: activeTypingMembers.length })
-          : "";
-
   const activeStatusClass =
     activeIsSending || activeIsRecording || activeIsTyping
       ? "text-white/90"
       : "text-zinc-500";
 
   const activeStatusIndicatorKind: ActivityIndicatorKind | null =
-    activeIsSending || activeIsRecording
+    activeIsSending
       ? "pulse"
-      : activeIsTyping
-        ? "typing"
-        : null;
+      : activeIsRecording
+        ? "recording"
+        : activeIsTyping
+          ? "typing"
+          : null;
 
   const mobileChatOpen = !isDesktop && Boolean(activeChat);
 
@@ -349,12 +342,11 @@ export function useConversationPresentation(sources: ConversationPresentationSou
   );
 
   const activeStatusText = useMemo(() => {
-    return activeStatusTextAction({ isSavedConversation, t, isEclipseConversation, isSecretChat, isSecretChatApproved, isSecretChatCreator, activeTitle, activeIsSending, activeSendingStatusText, activeIsRecording, activeRecordingStatusText, activeIsTyping, activePeerId, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, activePeerCanDisplayPresence, activePeerCanDisplayLastSeen, isGroupConversation, activeTypingMembers, activeGroupTypingText, activeConversation, activeChat, activeGroupOnlineCount, isChannelConversation });
+    return activeStatusTextAction({ isSavedConversation, t, isEclipseConversation, isSecretChat, isSecretChatApproved, isSecretChatCreator, activeTitle, activeIsSending, activeSendingStatusText, activeIsRecording, activeRecordingStatusText, activeIsTyping, activePeerId, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, activePeerCanDisplayPresence, activePeerCanDisplayLastSeen, isGroupConversation, activeConversation, activeChat, activeGroupOnlineCount, isChannelConversation });
   }, [
     activeChat,
     activeConversation,
     activeGroupOnlineCount,
-    activeGroupTypingText,
     activeIsRecording,
     activeIsSending,
     activeIsTyping,
@@ -364,7 +356,6 @@ export function useConversationPresentation(sources: ConversationPresentationSou
     activeRecordingStatusText,
     activeSendingStatusText,
     activeTitle,
-    activeTypingMembers.length,
     isChannelConversation,
     isEclipseConversation,
     isGroupConversation,
@@ -512,6 +503,14 @@ export function useConversationPresentation(sources: ConversationPresentationSou
     [messageById, selectedMessageIds],
   );
 
+  // Read storage once per conversation, then combine it with the live memory
+  // cache instead of parsing both JSON histories for every new message.
+  const storedReplySnapshots = useMemo(() => {
+    const type = activeConversation?.chatType;
+    if (!selfId || !selectedLink || !type) return [];
+    return [loadConversationSessionCache(selfId, selectedLink, type), loadConversationPersistentCache(selfId, selectedLink, type)];
+  }, [activeConversation?.chatType, selectedLink, selfId]);
+
   const replyMessageById = useMemo(() => {
     const map = new Map(messageById);
     if (!selfId || !selectedLink) {
@@ -523,8 +522,7 @@ export function useConversationPresentation(sources: ConversationPresentationSou
     }
     const snapshots: Array<ConversationCacheSnapshot | null> = [
       readConversationMemoryCache(selfId, selectedLink, activeChatType),
-      loadConversationSessionCache(selfId, selectedLink, activeChatType),
-      loadConversationPersistentCache(selfId, selectedLink, activeChatType),
+      ...storedReplySnapshots,
     ];
     for (const snapshot of snapshots) {
       if (!snapshot || !Array.isArray(snapshot.messages) || snapshot.messages.length === 0) continue;
@@ -534,7 +532,7 @@ export function useConversationPresentation(sources: ConversationPresentationSou
       }
     }
     return map;
-  }, [activeConversation?.chatType, messageById, selectedLink, selfId]);
+  }, [activeConversation?.chatType, messageById, selectedLink, selfId, storedReplySnapshots]);
 
   const replyTargetMessage = useMemo(
     () => (replyToMessageId ? replyMessageById.get(replyToMessageId) ?? null : null),

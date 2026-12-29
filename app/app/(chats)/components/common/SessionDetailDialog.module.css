@@ -1,0 +1,91 @@
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  background: rgb(9 7 15 / 58%);
+}
+
+.dialog {
+  --session-position: translate(0, 0);
+  position: fixed;
+  z-index: 321;
+  inset: auto 0 0;
+  width: 100%;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 44px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 30px 30px 0 0;
+  padding-block-end: max(24px, calc(16px + env(safe-area-inset-bottom, 0px)));
+  transform: var(--session-position);
+}
+
+.keyboardClose:focus-visible {
+  z-index: 1;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  width: auto;
+  height: 44px;
+  margin: 0;
+  padding-inline: 12px;
+  clip: auto;
+  clip-path: none;
+  overflow: visible;
+  border-radius: 999px;
+  color: var(--ui-ink, #f4f4f5);
+  background-color: var(--material-panel-solid, #1c1c1f);
+  outline: 2px solid var(--ui-accent-text, #aa88f1);
+  outline-offset: 2px;
+}
+
+@media (min-width: 640px) {
+  .dialog {
+    --session-position: translate(-50%, -50%);
+    inset: 50% auto auto 50%;
+    width: min(380px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    border-radius: 28px;
+    padding-block-end: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .scrim[data-state="open"] { animation: session-scrim-in 240ms cubic-bezier(.22, 1, .36, 1) both; }
+  .scrim[data-state="closed"] { animation: session-scrim-out 180ms cubic-bezier(.4, 0, .6, 1) both; }
+  .dialog[data-state="open"] { animation: session-sheet-in 340ms cubic-bezier(.22, 1, .36, 1) both; }
+  .dialog[data-state="closed"] { animation: session-sheet-out 240ms cubic-bezier(.4, 0, .85, .4) both; }
+}
+
+@media (min-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .dialog[data-state="open"] { animation: session-dialog-in 280ms cubic-bezier(.22, 1, .36, 1) both; }
+  .dialog[data-state="closed"] { animation: session-dialog-out 200ms cubic-bezier(.4, 0, .6, 1) both; }
+}
+
+@keyframes session-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes session-scrim-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes session-sheet-in {
+  from { opacity: 0; transform: translate(0, 100%); }
+  to { opacity: 1; transform: translate(0, 0); }
+}
+
+@keyframes session-sheet-out {
+  from { opacity: 1; transform: translate(0, 0); }
+  to { opacity: 0; transform: translate(0, 100%); }
+}
+
+@keyframes session-dialog-in {
+  from { opacity: 0; transform: translate(-50%, -50%) translateY(14px) scale(.95); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+@keyframes session-dialog-out {
+  from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -50%) translateY(8px) scale(.96); }
+}

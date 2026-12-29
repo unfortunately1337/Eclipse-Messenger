@@ -1,13 +1,17 @@
 "use client";
+import { directoryWithDrafts, draftKey, noDrafts } from "../message-drafts";
+import { formatChatListTimeLabel } from "../message-presentation";
+import { useChatFolders } from "../ChatFolders";
 
 import { dateLocale } from "@/lib/i18n/translate";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiRequest } from "@/lib/client/http";
 import { useStableEvent } from "@/lib/client/use-stable-event";
 
 import { readForwardedContent } from "@/lib/client/message-forwarding";
 
-import { type ConversationChatType, type DecryptedMessage } from "../../types";
+import { type ChatSummary, type ConversationChatType, type DecryptedMessage } from "../../types";
 
 import { parseChatTimestamp } from "../../chat-realtime-chatlist";
 
@@ -18,7 +22,7 @@ import { CHAT_ITEM_ESTIMATED_HEIGHT, MESSAGE_ITEM_ESTIMATED_HEIGHT, MESSAGE_ROW_
 
 import { formatMessageDayLabel } from "../message-presentation";
 
-import { clampVirtualRange } from "../virtualization";
+import { chatDirectoryWindow, createLocalChatMatcher } from "../chat-directory-model";
 
 import { warmChatDetails, openChatSearchResultAction, searchChatDirectory, virtualChatRowsAction, scrollToMessageByIdAction } from "../chat-list-selectors";
 
@@ -31,6 +35,19 @@ import type { ChatBootstrapModel } from "./useChatBootstrap";
 import type { ChatInteractionModel } from "./useChatInteraction";
 import type { MessageReactionsModel } from "./useMessageReactions";
 
+function availabilityKey(chat: ChatSummary) {
+  if (!/^[\w-]{1,64}$/.test(chat.peerId)) return "";
+  if (chat.chatType === "group" || chat.chatType === "channel") return `${chat.chatType}:${chat.peerId}`;
+  if ((chat.chatType ?? "direct") === "direct" && chat.isBot && !chat.link.startsWith("secret-")) return `bot:${chat.peerId}`;
+  return "";
+}
+
+function availabilityKeys(chats: ChatSummary[]) {
+  return [...new Set(chats.map(availabilityKey).filter(Boolean))].sort().join(",");
+}
+
+const EMPTY_LOCAL_RESULTS: ChatSummary[] = [];
+
 export interface ChatDirectorySources {
   profileMedia: Pick<ProfileMediaModel, "chatUnreadCountByLink">;
   active: Pick<ActiveConversationModel, "activeChat">;
@@ -40,8 +57,8 @@ export interface ChatDirectorySources {
     panels: Pick<ChatPageStateModel["panels"], "isDesktop">;
     account: Pick<ChatPageStateModel["account"], "selfId" | "selfProfile">;
     directorySearch: Pick<ChatPageStateModel["directorySearch"], "chatSearchQuery" | "chatSearchScope" | "chatSearchSaved" | "chatSearchEclipse" | "chatSearchUsers" | "chatSearchGroups" | "chatSearchChannels" | "setChatSearchScope" | "setChatSearchQuery" | "setChatSearchError" | "setChatSearchLoading" | "setChatSearchSaved" | "setChatSearchEclipse" | "setChatSearchUsers" | "setChatSearchGroups" | "setChatSearchChannels">;
-    selection: Pick<ChatPageStateModel["selection"], "selectedSearchTargetRef" | "selectedLinkRef" | "setSelectedLink" | "selectedLink">;
-    messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "readReceiptsRef" | "readReceiptsVersion">;
+    selection: Pick<ChatPageStateModel["selection"], "selectedSearchTargetRef" | "selectedLinkRef" | "setSelectedLink" | "selectedLink" | "drafts">;
+    messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "readReceiptsRef" | "readReceiptsVersion" | "hasMoreChats" | "loadingMoreChats" | "chatsCursor">;
     recorderPresentation: Pick<ChatPageStateModel["recorderPresentation"], "typingByLink" | "recordingByLink" | "sendingByLink">;
     attachmentDraft: Pick<ChatPageStateModel["attachmentDraft"], "stickerPickerOpen">;
 
@@ -55,7 +72,7 @@ export interface ChatDirectorySources {
     conversationScroll: Pick<ChatElementStateModel["conversationScroll"], "programmaticScrollRef" | "bottomScrollAnimationRef" | "messagesAtBottomRef" | "userScrolledUpRef">;
 
   };
-  bootstrap: {
+  bootstrap: Pick<ChatBootstrapModel, "loadChatPage"> & {
     accountNavigation: Pick<ChatBootstrapModel["accountNavigation"], "currentUserIdRef">;
 
   };
@@ -69,6 +86,7 @@ export interface ChatDirectoryDeferred {
   };
 }
 export interface ChatDirectoryModel {
+  folders: ReturnType<typeof useChatFolders>;
   otherUnreadNotifications: number;
   orderedChats: import("@/app/app/(chats)/types").ChatSummary[];
   chatSearchNormalizedQuery: string;
@@ -122,6 +140,7 @@ export interface ChatDirectoryModel {
     callPreview: import("@/lib/call-history").CallMessageData | null;
     senderPrefix: string;
     timeLabel: string;
+    draftText?: string;
     unreadCount: number;
     isChatMuted: boolean;
     isPinned: boolean;
@@ -152,7 +171,7 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
   const { isDesktop } = sources.page.panels;
   const { selfId, selfProfile } = sources.page.account;
   const { chatSearchQuery, chatSearchScope, chatSearchSaved, chatSearchEclipse, chatSearchUsers, chatSearchGroups, chatSearchChannels, setChatSearchScope, setChatSearchQuery, setChatSearchError, setChatSearchLoading, setChatSearchSaved, setChatSearchEclipse, setChatSearchUsers, setChatSearchGroups, setChatSearchChannels } = sources.page.directorySearch;
-  const { selectedSearchTargetRef, selectedLinkRef, setSelectedLink, selectedLink } = sources.page.selection;
+  const { selectedSearchTargetRef, selectedLinkRef, setSelectedLink, selectedLink, drafts = noDrafts } = sources.page.selection;
   const { readReceiptsRef, readReceiptsVersion } = sources.page.messageInteraction;
   const { typingByLink, recordingByLink, sendingByLink } = sources.page.recorderPresentation;
   const { stickerPickerOpen } = sources.page.attachmentDraft;
@@ -165,6 +184,53 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
   const { programmaticScrollRef, bottomScrollAnimationRef, messagesAtBottomRef, userScrolledUpRef } = sources.elements.conversationScroll;
   const { currentUserIdRef } = sources.bootstrap.accountNavigation;
   const { interruptMessageAutoScroll, saveChatReadingPosition } = sources.interaction;
+
+  const [unavailable, setUnavailable] = useState<{ ownerId: string; keys: Set<string> } | null>(null);
+  const listedAvailabilityKeys = useMemo(() => availabilityKeys(chats), [chats]);
+  const recentAvailabilityKeys = useMemo(() => (
+    recentSearches.ownerId === selfId ? availabilityKeys(recentSearches.items) : ""
+  ), [recentSearches, selfId]);
+
+  useEffect(() => {
+    if (!selfId || (!listedAvailabilityKeys && !recentAvailabilityKeys)) return;
+    const ownerId = selfId;
+    const targets = [...new Set(`${listedAvailabilityKeys},${recentAvailabilityKeys}`.split(",").filter(Boolean))];
+    let request: AbortController | undefined;
+
+    async function refreshAvailability() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      try {
+        const checks = [];
+        for (let offset = 0; offset < targets.length; offset += 100) {
+          const query = new URLSearchParams(targets.slice(offset, offset + 100).map(target => ["target", target]));
+          checks.push(apiRequest<{ unavailable: string[] }>(`/api/users/search/availability?${query}`, {
+            signal: controller.signal,
+            timeoutMs: 5000,
+          }));
+        }
+        const results = await Promise.all(checks);
+        if (!controller.signal.aborted) {
+          setUnavailable({ ownerId, keys: new Set(results.flatMap(result => result.unavailable)) });
+        }
+      } catch {
+        // Keep the last confirmed state while the network is unavailable.
+      }
+    }
+
+    void refreshAvailability();
+    window.addEventListener("focus", refreshAvailability);
+    return () => {
+      window.removeEventListener("focus", refreshAvailability);
+      request?.abort();
+    };
+  }, [selfId, listedAvailabilityKeys, recentAvailabilityKeys, chatSearchOpen]);
+
+  const withAvailability = useCallback((chat: ChatSummary) => {
+    const isUnavailable = unavailable?.ownerId === selfId && unavailable?.keys.has(availabilityKey(chat));
+    return isUnavailable ? { ...chat, isUnavailable: true } : chat;
+  }, [selfId, unavailable]);
 
   const totalUnreadNotifications = useMemo(() => {
     let total = 0;
@@ -207,11 +273,15 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
 
   const orderedChats = useMemo(
     () => {
-      const baseSorted = [...chats].sort((a, b) => {
+      const baseSorted = directoryWithDrafts(chats, drafts).sort((a, b) => {
         const pinnedA = pinnedChatLinkSet.has(a.link);
         const pinnedB = pinnedChatLinkSet.has(b.link);
         if (pinnedA !== pinnedB) {
           return pinnedA ? -1 : 1;
+        }
+        if (!pinnedA && drafts.size) {
+          const delta = (drafts.get(draftKey(b))?.updatedAt ?? 0) - (drafts.get(draftKey(a))?.updatedAt ?? 0);
+          if (delta) return delta;
         }
         const unreadA = chatUnreadCountByLink.get(a.link) ?? 0;
         const unreadB = chatUnreadCountByLink.get(b.link) ?? 0;
@@ -221,12 +291,13 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
         return parseChatTimestamp(b.lastMessageAt) - parseChatTimestamp(a.lastMessageAt);
       });
 
-      return baseSorted;
+      return baseSorted.map(withAvailability);
     },
-    [chats, chatUnreadCountByLink, pinnedChatLinkSet],
+    [chats, drafts, chatUnreadCountByLink, pinnedChatLinkSet, withAvailability],
   );
 
   useEffect(() => {
+    if (document.documentElement.dataset.economy === "true" || !navigator.onLine) return;
     return warmChatDetails({ orderedChats, isDesktop, readProfileFromCacheRef: deferred.reactions.realtimeHandler.readProfileFromCacheRef, selfId, profileDetailsInFlightRef, groupModalCacheRef, groupDetailsInFlightRef, channelModalCacheRef, channelDetailsInFlightRef, ensureProfilesBatchRef: deferred.reactions.realtimeHandler.ensureProfilesBatchRef });
   }, [isDesktop, orderedChats]);
 
@@ -235,33 +306,15 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
     [chatSearchQuery],
   );
 
-  const chatSearchLocalResults = useMemo(() => {
-    const recent = recentSearches.ownerId === selfId ? recentSearches.items : [];
-    const combined = [...recent.map(item => orderedChats.find(chat => chat.link === item.link && chat.chatType === item.chatType) ?? item), ...orderedChats];
-    const seen = new Set<string>();
-    const searchChats = combined.filter(chat => {
-      const key = `${chat.chatType ?? "direct"}:${chat.link}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return chatSearchScope === "all" || chatSearchScope === "chats" ||
-        (chatSearchScope === "users" && chat.chatType === "direct") ||
-        (chatSearchScope === "groups" && chat.chatType === "group") ||
-        (chatSearchScope === "channels" && chat.chatType === "channel");
-    });
-    const source =
-      chatSearchNormalizedQuery && (chatSearchSaved.length > 0 || chatSearchEclipse.length > 0)
-        ? searchChats.filter((chat) => chat.chatType !== "saved" && chat.chatType !== "eclipse")
-        : searchChats;
-    if (!chatSearchNormalizedQuery) return source.slice(0, 50);
-    return source
-      .filter((chat) => {
-        const preview = normalizeLastMessagePreviewCached(chat.lastMessage || "");
-        return [chat.displayName, chat.link, preview]
-          .filter(Boolean)
-          .some((value) => value.toLowerCase().includes(chatSearchNormalizedQuery));
-      })
-      .slice(0, 24);
-  }, [chatSearchEclipse.length, chatSearchNormalizedQuery, chatSearchSaved.length, orderedChats, recentSearches, selfId, chatSearchScope]);
+  const matchLocalChats = useMemo(() => chatSearchOpen ? createLocalChatMatcher(
+    orderedChats, recentSearches.ownerId === selfId ? recentSearches.items : [],
+    availabilityKey, withAvailability, normalizeLastMessagePreviewCached,
+  ) : null, [chatSearchOpen, orderedChats, recentSearches, selfId, withAvailability]);
+  const excludeSpecial = Boolean(chatSearchNormalizedQuery && (chatSearchSaved.length || chatSearchEclipse.length));
+  const searchLocale = dateLocale();
+  const chatSearchLocalResults = useMemo(() =>
+    matchLocalChats?.(chatSearchNormalizedQuery, chatSearchScope, excludeSpecial, searchLocale) ?? EMPTY_LOCAL_RESULTS,
+  [matchLocalChats, chatSearchNormalizedQuery, chatSearchScope, excludeSpecial, searchLocale]);
 
   const showSearchChats = chatSearchScope === "all" || chatSearchScope === "chats";
 
@@ -348,8 +401,7 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
     setChatListHelper(null);
     setChatSearchScope("all");
     setChatSearchOpen(true);
-    requestAnimationFrame(() => chatSearchInputRef.current?.focus());
-  }, []);
+  }, [setChatListHelper, setChatListMenuOpen, setChatSearchOpen, setChatSearchScope]);
 
   const closeChatSearchPanel = useCallback(() => {
     setChatSearchOpen(false);
@@ -358,20 +410,19 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
     setChatSearchLoading(false);
     setChatSearchSaved([]);
     setChatSearchEclipse([]);
-  }, []);
+  }, [setChatSearchEclipse, setChatSearchError, setChatSearchLoading, setChatSearchOpen, setChatSearchQuery, setChatSearchSaved]);
 
   const openChatSearchResult = useCallback(
     (link: string, chatType: ConversationChatType) => {
+      if (!isDesktop && link.trim()) chatSearchInputRef.current?.blur();
       return openChatSearchResultAction({ isDesktop, setChatSearchOpen, setChatSearchQuery, chats, recentSearches, selfId, chatSearchUsers, chatSearchGroups, chatSearchChannels, setRecentSearches, selectedSearchTargetRef, selectedLinkRef, setSelectedLink, router }, link, chatType);
     },
-    [chatSearchChannels, chatSearchGroups, chatSearchUsers, chats, isDesktop, router, recentSearches, selfId],
+    [chatSearchChannels, chatSearchGroups, chatSearchInputRef, chatSearchUsers, chats, isDesktop, router, recentSearches, selfId],
   );
 
   useEffect(() => {
-    if (!chatSearchOpen) return;
-    const frame = requestAnimationFrame(() => chatSearchInputRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [chatSearchOpen]);
+    if (!chatSearchOpen) chatSearchInputRef.current?.blur();
+  }, [chatSearchInputRef, chatSearchOpen]);
 
   useEffect(() => {
     return searchChatDirectory({ chatSearchOpen, deferredChatSearchQuery, setChatSearchUsers, setChatSearchGroups, setChatSearchChannels, setChatSearchSaved, setChatSearchEclipse, setChatSearchError, setChatSearchLoading, t });
@@ -382,14 +433,21 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
     [chatListHelper, chats, orderedChats],
   );
 
+  const { hasMoreChats, loadingMoreChats, chatsCursor } = sources.page.messageInteraction;
+  const { loadChatPage } = sources.bootstrap;
+  const more = useCallback(() => {
+    if (!loadingMoreChats) void loadChatPage(chatsCursor, "append");
+  }, [loadingMoreChats, chatsCursor, loadChatPage]);
+  const folders = useChatFolders(selfId, orderedChats, chatUnreadCountByLink, mutedChatLinkSet, hasMoreChats ? more : undefined);
+
   const chatListHelperFrame =
     chatListHelper && chatListViewportRef.current && chatListHelper.anchorRect
       ? (() => {
         const viewportRect = chatListViewportRef.current.getBoundingClientRect();
         const anchorRect = chatListHelper.anchorRect;
         const anchorRight = anchorRect.left + anchorRect.width;
-        const panelWidth = Math.min(210, Math.max(185, anchorRect.width - 90));
-        const estimatedPanelHeight = chatListHelper.chatType === "direct" ? 152 : 196;
+        const panelWidth = folders.folders.length ? Math.min(218, viewportRect.width - 20) : Math.min(210, Math.max(185, anchorRect.width - 90));
+        const estimatedPanelHeight = folders.folders.length ? Math.max(164, 50 + 38 * Math.min(5, folders.folders.length)) : 126;
         const left = Math.min(
           viewportRect.right - panelWidth - 10,
           Math.max(viewportRect.left + 10, anchorRight - panelWidth - 12),
@@ -451,34 +509,38 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
 
   const activeReadReceiptIso = activeChat?.link ? readReceiptByLink.get(activeChat.link) : undefined;
 
-  const chatListTotalHeight = orderedChats.length * CHAT_ITEM_ESTIMATED_HEIGHT;
+  const folderChats = folders.visible;
+  const chatListTotalHeight = folderChats.length * CHAT_ITEM_ESTIMATED_HEIGHT;
 
-  const shouldVirtualizeChatList = chatListViewportHeight > 0 && orderedChats.length > Math.ceil(chatListViewportHeight / CHAT_ITEM_ESTIMATED_HEIGHT) + chatOverscan * 2;
-
-  const chatListWindow = useMemo(() => {
-    if (orderedChats.length === 0 || !shouldVirtualizeChatList) {
-      return { start: 0, end: -1 };
-    }
-    const start = Math.floor(chatListScrollTop / CHAT_ITEM_ESTIMATED_HEIGHT);
-    const visibleCount = Math.ceil(chatListViewportHeight / CHAT_ITEM_ESTIMATED_HEIGHT);
-    const end = start + visibleCount;
-    return clampVirtualRange(orderedChats.length, start, end, chatOverscan);
-  }, [orderedChats.length, chatListScrollTop, chatListViewportHeight, chatOverscan, shouldVirtualizeChatList]);
+  const chatListWindow = useMemo(() => chatDirectoryWindow(
+    folderChats.length, chatListViewportHeight, chatListScrollTop, chatOverscan,
+  ), [folderChats.length, chatListViewportHeight, chatListScrollTop, chatOverscan]);
+  const shouldVirtualizeChatList = chatListWindow.virtual;
 
   const virtualChats = useMemo(() => {
     if (!shouldVirtualizeChatList) {
-      return orderedChats.map((chat, index) => ({ chat, index }));
+      return folderChats.map((chat, index) => ({ chat, index }));
     }
     if (chatListWindow.end < chatListWindow.start) return [];
-    return orderedChats.slice(chatListWindow.start, chatListWindow.end + 1).map((chat, offset) => ({
+    return folderChats.slice(chatListWindow.start, chatListWindow.end + 1).map((chat, offset) => ({
       chat,
       index: chatListWindow.start + offset,
     }));
-  }, [orderedChats, chatListWindow.end, chatListWindow.start, shouldVirtualizeChatList]);
+  }, [folderChats, chatListWindow.end, chatListWindow.start, shouldVirtualizeChatList]);
 
   const virtualChatRows = useMemo(() => {
-    return virtualChatRowsAction({ virtualChats, t, selfId, chatUnreadCountByLink, mutedChatLinkSet, pinnedChatLinkSet, readReceiptByLink, selectedLink, sendingLabelByLink, recordingLabelByLink, typingActiveByLink });
+    const rows = virtualChatRowsAction({ virtualChats, t, selfId, chatUnreadCountByLink, mutedChatLinkSet, pinnedChatLinkSet, readReceiptByLink, selectedLink, sendingLabelByLink, recordingLabelByLink, typingActiveByLink });
+    if (!drafts.size) return rows;
+    return rows.map(row => {
+      const draft = drafts.get(draftKey(row.chat));
+      return draft ? {
+        ...row, isEmptyChat: false,
+        draftText: draft.text.trim().replace(/\s+/gu, " ").slice(0, 200),
+        timeLabel: formatChatListTimeLabel(new Date(draft.updatedAt).toISOString()),
+      } : row;
+    });
   }, [
+    drafts,
     chatUnreadCountByLink,
     mutedChatLinkSet,
     pinnedChatLinkSet,
@@ -509,6 +571,7 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
           if (message.systemPayload) {
             const eventType = (message.systemPayload as any)?.eventType;
             if (eventType === "call") return 68;
+            if (eventType === "gift") return 226;
             if (eventType === "wallpaper_change") {
               const currentUserId = selfId ?? selfProfile?.id ?? currentUserIdRef.current ?? "";
               const senderId = (message.systemPayload as any)?.metadata?.senderId;
@@ -612,6 +675,7 @@ export function useChatDirectory(sources: ChatDirectorySources, deferred: ChatDi
 
   return {
     otherUnreadNotifications,
+    folders,
     orderedChats,
     chatSearchNormalizedQuery,
     chatSearchLocalResults,

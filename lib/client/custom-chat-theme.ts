@@ -30,7 +30,6 @@ export function normalizeCustomChatTheme(value: unknown): CustomChatTheme | null
     background: String(candidate.background), outgoingTop: String(candidate.outgoingTop), outgoingBottom: String(candidate.outgoingBottom),
     incoming: typeof candidate.incoming === "string" && color.test(candidate.incoming) ? candidate.incoming : "#212121",
     ...(typeof candidate.replyBackground === "string" && color.test(candidate.replyBackground) ? { replyBackground: candidate.replyBackground } : {}),
-    ...(typeof candidate.replyLine === "string" && color.test(candidate.replyLine) ? { replyLine: candidate.replyLine } : {}),
     backgroundMode: candidate.backgroundMode === "gradient" || candidate.backgroundMode === "image" ? candidate.backgroundMode : "solid",
     backgroundBottom: typeof candidate.backgroundBottom === "string" && color.test(candidate.backgroundBottom) ? candidate.backgroundBottom : String(candidate.background),
     backgroundAngle: typeof candidate.backgroundAngle === "number" && Number.isFinite(candidate.backgroundAngle) ? Math.max(0, Math.min(360, candidate.backgroundAngle)) : 135,

@@ -1,5 +1,6 @@
 export const SESSION_TTL_SECONDS = Number(process.env.SESSION_TTL_SECONDS ?? 60 * 60 * 24 * 30);
 export const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME ?? "eclipse.sid";
+export const SESSION_THIRD_COOKIE_NAME = process.env.SESSION_THIRD_COOKIE_NAME ?? "eclipse.sid_3";
 export const SESSION_SECONDARY_COOKIE_NAME = process.env.SESSION_SECONDARY_COOKIE_NAME ?? "eclipse.sid_2";
 export const ADD_ACCOUNT_COOKIE_NAME = "eclipse.add_account";
 export const CSRF_COOKIE_NAME = process.env.CSRF_COOKIE_NAME ?? "eclipse.csrf";

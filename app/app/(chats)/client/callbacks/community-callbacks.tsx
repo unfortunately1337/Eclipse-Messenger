@@ -4,7 +4,7 @@ import { normalizeAllowedReactions, type ReactionPolicy } from "@/lib/reaction-p
 import { CommunityReactionsPanel } from "../../components/common/CommunityReactionsPanel";
 import { CommunityTypePanel } from "../../components/common/CommunitySettingsPanel";
 
-import { type ChangeEvent } from "react";
+import type { ArtworkSelection } from "@/lib/artwork-crop";
 
 import { ArrowLeft, Check } from "lucide-react";
 
@@ -50,8 +50,8 @@ import type { ConversationPresentationModel } from "../controllers/useConversati
 import type { ChatPageCallbacks } from "../controllers/chat-page-callbacks";
 
 export interface CommunityCallbackSources {
-  readonly page: Pick<ChatPageStateModel, "t" | "setErrorText" | "detailsTargetRef" | "setRecentSearches" | "profileData" | "memberContextMenu" | "groupNavDirection" | "channelNavDirection" | "router"> & {
-    groupDetails: Pick<ChatPageStateModel["groupDetails"], "groupModalData" | "setGroupModalData" | "setGroupSubView" | "setGroupAvatarDraft" | "joiningGroup" | "setJoiningGroup" | "groupSaving" | "groupNameDraft" | "groupDescriptionDraft" | "groupAvatarDraft" | "setGroupSaving" | "setGroupNameDraft" | "setGroupDescriptionDraft" | "removingMemberId" | "setRemovingMemberId" | "removingSubscriberId" | "setRemovingSubscriberId" | "leavingGroup" | "setLeavingGroup" | "setGroupModalOpen" | "deletingGroup" | "setDeletingGroup" | "setGroupMemberRemovalTarget" | "setChannelSubscriberRemovalTarget" | "groupMembersReturnViewRef" | "setReactionSettingsDraft" | "reactionSettingsDraft" | "groupIsPublicDraft" | "groupLinkDraft" | "setGroupIsPublicDraft" | "setGroupLinkDraft">;
+  readonly page: Pick<ChatPageStateModel, "t" | "setErrorText" | "profileModalOpen" | "detailsTargetRef" | "setRecentSearches" | "profileData" | "memberContextMenu" | "groupNavDirection" | "channelNavDirection" | "router"> & {
+    groupDetails: Pick<ChatPageStateModel["groupDetails"], "groupModalData" | "setGroupModalData" | "setGroupSubView" | "setGroupAvatarDraft" | "joiningGroup" | "setJoiningGroup" | "groupSaving" | "groupNameDraft" | "groupDescriptionDraft" | "groupAvatarDraft" | "setGroupSaving" | "setGroupNameDraft" | "setGroupDescriptionDraft" | "removingMemberId" | "setRemovingMemberId" | "removingSubscriberId" | "setRemovingSubscriberId" | "leavingGroup" | "setLeavingGroup" | "groupModalOpen" | "setGroupModalOpen" | "deletingGroup" | "setDeletingGroup" | "setGroupMemberRemovalTarget" | "setChannelSubscriberRemovalTarget" | "groupMembersReturnViewRef" | "setReactionSettingsDraft" | "reactionSettingsDraft" | "groupIsPublicDraft" | "groupLinkDraft" | "setGroupIsPublicDraft" | "setGroupLinkDraft">;
     mediaAndChannel: Pick<ChatPageStateModel["mediaAndChannel"], "addingMembers" | "selectedContactIds" | "contactsForAdd" | "setAddingMembers" | "setAddMembersModalOpen" | "setSelectedContactIds" | "channelModalData" | "setChannelModalData" | "setChannelSubView" | "addMembersTargetKind" | "setChannelAvatarDraft" | "channelMembersReturnViewRef" | "setChannelNameEditing" | "setChannelModalError" | "setChannelNameDraft" | "setChannelDescriptionDraft" | "setChannelIsPublicDraft" | "setChannelLinkDraft" | "setChannelModalLoading" | "channelSaving" | "channelNameDraft" | "channelDescriptionDraft" | "channelAvatarDraft" | "setChannelSaving" | "channelLeaving" | "setChannelLeaving" | "setChannelModalOpen" | "channelDeleting" | "setChannelDeleting" | "channelDangerAction" | "setChannelDangerAction" | "channelModalOpen" | "savingRole" | "setSavingRole" | "groupDangerAction" | "setGroupDangerAction" | "channelIsPublicDraft" | "channelLinkDraft">;
     conversation: Pick<ChatPageStateModel["conversation"], "activeConversation" | "setActiveConversation" | "setChats" | "chats" | "setMessages">;
     contactEditor: Pick<ChatPageStateModel["contactEditor"], "setContactEditorOpen">;
@@ -115,23 +115,23 @@ export function createCommunityCallbacks(sources: CommunityCallbackSources): Pic
     void addMembersToGroup();
   }
 
-  async function onGroupAvatarSelected(event: ChangeEvent<HTMLInputElement>): ReturnType<ChatPageCallbacks["onGroupAvatarSelected"]> {
+  async function onGroupAvatarSelected(selection: ArtworkSelection): ReturnType<ChatPageCallbacks["onGroupAvatarSelected"]> {
     const { setErrorText, t } = sources.page;
     const { setGroupAvatarDraft } = sources.page.groupDetails;
     const { uploadMediaFile } = sources.callbacks;
 
-    return onGroupAvatarSelectedAction({ setErrorText, t, uploadMediaFile, setGroupAvatarDraft }, event);
+    return onGroupAvatarSelectedAction({ setErrorText, t, uploadMediaFile, setGroupAvatarDraft }, selection);
   }
 
-  async function onChannelAvatarSelected(event: ChangeEvent<HTMLInputElement>): ReturnType<ChatPageCallbacks["onChannelAvatarSelected"]> {
+  async function onChannelAvatarSelected(selection: ArtworkSelection): ReturnType<ChatPageCallbacks["onChannelAvatarSelected"]> {
     const { setErrorText, t } = sources.page;
     const { setChannelAvatarDraft } = sources.page.mediaAndChannel;
     const { uploadMediaFile } = sources.callbacks;
 
-    return onChannelAvatarSelectedAction({ setErrorText, t, uploadMediaFile, setChannelAvatarDraft }, event);
+    return onChannelAvatarSelectedAction({ setErrorText, t, uploadMediaFile, setChannelAvatarDraft }, selection);
   }
 
-  async function openChannelModal(link: string, options?: { forceRefresh?: boolean }): ReturnType<ChatPageCallbacks["openChannelModal"]> {
+  async function openChannelModal(link: string, options?: { forceRefresh?: boolean; sharedChannelId?: string; fromShare?: boolean }): ReturnType<ChatPageCallbacks["openChannelModal"]> {
     const { detailsTargetRef, t } = sources.page;
     const { channelMembersReturnViewRef, setChannelNameEditing, setChannelModalError, setChannelSubView, setChannelModalData, setChannelNameDraft, setChannelDescriptionDraft, setChannelAvatarDraft, setChannelIsPublicDraft, setChannelLinkDraft, setChannelModalLoading } = sources.page.mediaAndChannel;
     const { setContactEditorOpen } = sources.page.contactEditor;
@@ -142,7 +142,13 @@ export function createCommunityCallbacks(sources: CommunityCallbackSources): Pic
     const { channelModalCacheRef, channelDetailsInFlightRef } = sources.elements.conversationElement;
     const { activeChannelModalSeed } = sources.bootstrap;
 
-    return openChannelModalAction({ detailsTargetRef, channelMembersReturnViewRef, showDetailsPanel, setChannelNameEditing, setContactEditorOpen, setChannelModalError, setChannelSubView, setProfileActiveTab, channelModalCacheRef, activeChannelModalSeed, chats, setChannelModalData, setChannelNameDraft, setChannelDescriptionDraft, setChannelAvatarDraft, setChannelIsPublicDraft, setChannelLinkDraft, setChannelModalLoading, channelDetailsInFlightRef, setActiveConversation, setChatSearchChannels, setChats, t }, link, options);
+    const { selfId } = sources.page.account;
+    const isCurrentAccount = () => sources.bootstrap.accountNavigation.currentUserIdRef.current === selfId;
+    const { setChannelModalOpen, channelModalOpen } = sources.page.mediaAndChannel;
+    const { setDesktopDetailsPanelOpen, setInspectedDetailsEntity, desktopDetailsPanelOpen } = sources.page.panels;
+    const preserveOpenDetails = sources.page.profileModalOpen || desktopDetailsPanelOpen || sources.page.groupDetails.groupModalOpen || channelModalOpen;
+    const closeFailedDetails = () => { setChannelModalOpen(false); setDesktopDetailsPanelOpen(false); setInspectedDetailsEntity(null); };
+    return openChannelModalAction({ detailsTargetRef, isCurrentAccount, preserveOpenDetails, closeFailedDetails, channelMembersReturnViewRef, showDetailsPanel, setChannelNameEditing, setContactEditorOpen, setChannelModalError, setChannelSubView, setProfileActiveTab, channelModalCacheRef, activeChannelModalSeed, chats, setChannelModalData, setChannelNameDraft, setChannelDescriptionDraft, setChannelAvatarDraft, setChannelIsPublicDraft, setChannelLinkDraft, setChannelModalLoading, channelDetailsInFlightRef, setActiveConversation, setChatSearchChannels, setChats, t }, link, options);
   }
 
   async function subscribeToActiveChannel(): ReturnType<ChatPageCallbacks["subscribeToActiveChannel"]> {

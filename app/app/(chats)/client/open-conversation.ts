@@ -1,4 +1,8 @@
 "use client";
+import { queueGiftArrival } from "@/lib/client/gift-arrivals";
+import { giftHistoryWatermark, mergeGiftHistory } from "./gift-receipt-live";
+import { directV3Context, sharedV3Context } from "@/lib/client/e2ee-v3-context";
+import { observePeerKey, readPeerTrust } from "@/lib/client/peer-key-trust";
 
 import { type ChatSummary, type ConversationChatType, type ConversationResponse, type DecryptedMessage, type ProfileBatchItem, type ProfilePreview, type EncryptedMessage, type GroupMessagePayload, type ChannelMessagePayload, type EclipseSystemMessagePayload } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
@@ -8,6 +12,7 @@ import { matchesOrdinaryDirectChat } from "@/lib/client/direct-chat-summary";
 import { bindSecretDeviceKey, loadSecretDeviceIdentity } from "@/lib/client/secret-device-keys";
 import { withoutChatLocation } from "@/lib/client/chat-location";
 import { apiRequest } from "@/lib/client/http";
+import { ApiRequestError } from "@/lib/client/api-error";
 import { showAppToast } from "@/lib/client/app-toast";
 import { peekFailedMessages, readFailedMessages } from "@/lib/client/failed-message-store";
 import { ECLIPSE_LIST_STATUS } from "@/lib/eclipse-system";
@@ -15,7 +20,7 @@ import { decryptWithSharedKey } from "@/lib/client/e2e";
 import { ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT } from "../chat-message-transport";
 import { compareMessagesByTime, mergeMessageWindow } from "../chat-message-state";
 import { deduplicateChatSummaries } from "../chat-realtime-chatlist";
-import { buildConversationCacheKey, decryptWithTextCache, buildDirectDecryptCacheKey, readConversationMemoryCache, loadConversationSessionCache, loadConversationPersistentCache, normalizeConversationCacheSnapshot, isConversationCacheValid, clearConversationCaches, cacheConversationSnapshot, buildSharedDecryptCacheKey, writeConversationMemoryCache, canDecryptPayload } from "./chat-cache";
+import { buildConversationCacheKey, decryptWithTextCache, buildDirectDecryptCacheKey, readConversationMemoryCache, loadConversationSessionCache, loadConversationPersistentCache, normalizeConversationCacheSnapshot, canShowConversationHistory, clearConversationCaches, cacheConversationSnapshot, buildSharedDecryptCacheKey, writeConversationMemoryCache, canDecryptPayload } from "./chat-cache";
 import { CONVERSATION_CACHE_TTL_MS, CONVERSATION_CACHE_STALE_MAX_MS, DIRECT_MESSAGES_LIMIT_DESKTOP, DIRECT_MESSAGES_LIMIT_MOBILE } from "./config";
 import { contactDisplayName } from "./profile-primitives";
 
@@ -24,6 +29,7 @@ export interface OpenConversationActionContext {
   selectedSearchTargetRef: React.RefObject<{ link: string; chatType: ConversationChatType; isBot?: boolean | undefined; } | null>;
   openConversationInFlightRef: React.RefObject<Map<string, number>>;
   conversationRequestSeqRef: React.RefObject<number>;
+  conversationFetchRef: React.RefObject<AbortController | null>;
   selectedLinkRef: React.RefObject<string | null>;
   activeConversationRef: React.RefObject<ConversationResponse | null>;
   setActiveConversation: React.Dispatch<React.SetStateAction<ConversationResponse | null>>;
@@ -37,7 +43,7 @@ export interface OpenConversationActionContext {
   selfId: string | null;
   setSecretChatExpiresAt: React.Dispatch<React.SetStateAction<string | null>>;
   ensureOwnE2EReady: (options?: { allowPrompt?: boolean | undefined; } | undefined) => Promise<{ privateKey: CryptoKey; publicKeyBase64: string; privateKeyBase64: string | null; }>;
-  decryptMessageWithRecovery: (params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; }) => Promise<string>;
+  decryptMessageWithRecovery: (params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext; }) => Promise<string>;
   cryptoDiagnosticRef: React.RefObject<CryptoDiagnosticLogger>;
   unreadByLink: Record<string, number>;
   sanitizeMessages: (items: DecryptedMessage[]) => DecryptedMessage[];
@@ -48,7 +54,7 @@ export interface OpenConversationActionContext {
   setSelectedLink: React.Dispatch<React.SetStateAction<string | null>>;
   router: AppRouterInstance;
   setChats: React.Dispatch<React.SetStateAction<ChatSummary[]>>;
-  setReadReceiptMarker: (link: string, isoTime: string) => void;
+  setReadReceiptMarker: (link: string, isoTime: string | null) => void;
   mergeProfilesToCache: (profiles: ProfileBatchItem[]) => void;
   peerPublicKeyByLinkRef: React.RefObject<Record<string, string>>;
   messagesRef: React.RefObject<DecryptedMessage[]>;
@@ -62,17 +68,37 @@ export interface OpenConversationActionContext {
   setProfileModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-export async function openConversationAction({ chats, selectedSearchTargetRef, openConversationInFlightRef, conversationRequestSeqRef, selectedLinkRef, activeConversationRef, setActiveConversation, setMessages, setHasMoreMessagesBefore, setDecryptingConversation, setInspectedDetailsEntity, setLoadingConversation, t, currentUserIdRef, selfId, setSecretChatExpiresAt, ensureOwnE2EReady, decryptMessageWithRecovery, cryptoDiagnosticRef, unreadByLink, sanitizeMessages, ensureProfilesBatch, sendReadReceipt, setErrorText, isDesktop, setSelectedLink, router, setChats, setReadReceiptMarker, mergeProfilesToCache, peerPublicKeyByLinkRef, messagesRef, buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, privateKeyRef, suppressRequestedChatSyncRef, setProfileData, setDesktopDetailsPanelOpen, setProfileModalOpen }: OpenConversationActionContext, link: string, options?: { force?: boolean; revalidate?: boolean; chatType?: ConversationChatType }): Promise<void> {
+export type OpenConversationOptions = {
+  force?: boolean;
+  revalidate?: boolean;
+  chatType?: ConversationChatType;
+  requireSuccess?: boolean;
+  /** An optional bot history refresh, not a navigation or a delivery. */
+  refreshAfterAcceptedBotSend?: boolean;
+};
+
+export async function openConversationAction({ chats, selectedSearchTargetRef, openConversationInFlightRef, conversationRequestSeqRef, conversationFetchRef, selectedLinkRef, activeConversationRef, setActiveConversation, setMessages, setHasMoreMessagesBefore, setDecryptingConversation, setInspectedDetailsEntity, setLoadingConversation, t, currentUserIdRef, selfId, setSecretChatExpiresAt, ensureOwnE2EReady, decryptMessageWithRecovery, cryptoDiagnosticRef, unreadByLink, sanitizeMessages, ensureProfilesBatch, sendReadReceipt, setErrorText, isDesktop, setSelectedLink, router, setChats, setReadReceiptMarker, mergeProfilesToCache, peerPublicKeyByLinkRef, messagesRef, buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, privateKeyRef, suppressRequestedChatSyncRef, setProfileData, setDesktopDetailsPanelOpen, setProfileModalOpen }: OpenConversationActionContext, link: string, options?: OpenConversationOptions): Promise<void> {
+  const refreshAfterAcceptedBotSend = options?.refreshAfterAcceptedBotSend === true;
+  if (refreshAfterAcceptedBotSend && (!selfId || currentUserIdRef.current !== selfId || selectedLinkRef.current !== link ||
+    activeConversationRef.current?.chatType !== "direct" || !activeConversationRef.current.peer?.isBot || link.startsWith("secret-"))) return;
   const candidateType = options?.chatType ?? chats.find(chat => chat.link === link)?.chatType;
   const candidateKey = candidateType ? buildConversationCacheKey(link, candidateType) : link;
   if (!link.startsWith("secret-") && !options?.force && selectedSearchTargetRef.current?.link !== link &&
     openConversationInFlightRef.current.get(candidateKey) === conversationRequestSeqRef.current) return;
   const requestSeq = conversationRequestSeqRef.current + 1;
   conversationRequestSeqRef.current = requestSeq;
+  conversationFetchRef.current?.abort();
+  const request = new AbortController();
+  conversationFetchRef.current = request;
   const failedAccount = currentUserIdRef.current ?? selfId;
   const failedTarget = `${candidateType ?? "direct"}:${link}`;
   const localFailed = () => failedAccount && !link.startsWith("secret-") ? peekFailedMessages(failedAccount, failedTarget) : [];
-  const withFailed = (base: DecryptedMessage[]) => sanitizeMessages(mergeMessageWindow(base, localFailed().filter(message => !base.some(existing => existing.id === message.id || existing.localId === message.id))));
+  const withFailed = (base: DecryptedMessage[]) => {
+    const failed = localFailed();
+    if (!failed.length) return sanitizeMessages(mergeMessageWindow(base, []));
+    const ids = new Set(base.flatMap(message => [message.id, message.localId]));
+    return sanitizeMessages(mergeMessageWindow(base, failed.filter(message => !ids.has(message.id))));
+  };
 
   const currentLink = selectedLinkRef.current;
   const currentConversation = activeConversationRef.current;
@@ -108,18 +134,18 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
         secretCrypto?: ConversationResponse["secretCrypto"];
         peer: { id: string; link: string; displayName: string; avatarUrl: string | null; publicKey?: string };
         messages: any[];
-      }>('/api/chats/' + encodeURIComponent(link));
+      }>('/api/chats/' + encodeURIComponent(link), { signal: request.signal });
 
       if (res) {
-        if (requestSeq !== conversationRequestSeqRef.current) return;
+        if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
         const peer = res.peer || { id: secretChatId, link, displayName: t("Секретный чат"), avatarUrl: null };
         const secretOwnerId = currentUserIdRef.current ?? selfId ??
           (res.secretCrypto?.version === 2 ? (await apiRequest<{ id: string }>("/api/auth/me")).id : "");
-        if (requestSeq !== conversationRequestSeqRef.current) return;
+        if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
 
         if (res.secretCrypto?.version === 2 && res.secretCrypto.ownKeyId) {
           await bindSecretDeviceKey(secretOwnerId, secretChatId, res.secretCrypto, peer.publicKey ?? null, res.expiresAt);
-          if (requestSeq !== conversationRequestSeqRef.current) return;
+          if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
         }
 
         const conversationObj: ConversationResponse = {
@@ -156,7 +182,7 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
           const identity = res.secretCrypto?.version === 2
             ? res.secretCrypto.ownKeyId ? await loadSecretDeviceIdentity(secretOwnerId, res.secretCrypto) : null
             : await ensureOwnE2EReady();
-          if (requestSeq !== conversationRequestSeqRef.current) return;
+          if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
           secretPrivateKey = identity?.privateKey ?? null;
         } catch (err) {
           console.error("Failed to load E2E private key for secret chat:", err);
@@ -205,12 +231,14 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
                           cipherText: payload.cipherText,
                           iv: payload.iv,
                           encryptedKey: payload.encryptedKey,
+                          expected: directV3Context(selfId ?? "", peer.id, link, message.senderId, message.id, message.replyToMessageId ?? null),
                         }),
                       fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
                       chatLink: link,
                       messageId: message.id,
                       logger: cryptoDiagnosticRef.current,
                     }),
+                  directV3Context(selfId ?? "", peer.id, link, message.senderId, message.id, message.replyToMessageId ?? null),
                 );
                 return {
                   id: message.id,
@@ -232,16 +260,17 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
               }
             })
           );
-          if (requestSeq !== conversationRequestSeqRef.current) return;
+          if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
           decrypted.push(...chunkResult);
         }
 
-        if (requestSeq !== conversationRequestSeqRef.current) return;
+        if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
         setDecryptingConversation(false);
         setMessages(decrypted.sort(compareMessagesByTime));
       }
     } catch (err) {
-      if (requestSeq !== conversationRequestSeqRef.current) return;
+      if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
+      if (options?.requireSuccess && !(err instanceof ApiRequestError && err.status === 404)) throw err;
       console.error("Failed to load secret chat detail:", err);
     } finally {
       if (requestSeq === conversationRequestSeqRef.current) {
@@ -261,22 +290,25 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
     !cachedConversation && !sessionConversation && selfId && preferredChatType
       ? loadConversationPersistentCache(selfId, link, preferredChatType)
       : null;
-  let effectiveCached = cachedConversation ?? sessionConversation ?? persistentConversation;
-  effectiveCached = effectiveCached ? normalizeConversationCacheSnapshot(effectiveCached, selfId) : null;
-  if (effectiveCached && preferredChatType && !isConversationCacheValid(effectiveCached, selfId)) {
+  const cachedSnapshot = cachedConversation ?? sessionConversation ?? persistentConversation;
+  let effectiveCached = normalizeConversationCacheSnapshot(cachedSnapshot, selfId);
+  if (cachedSnapshot && preferredChatType && !effectiveCached) {
     clearConversationCaches(selfId ?? null, link, preferredChatType);
+  }
+  const summary = chats.find((chat) => chat.link === link && (!preferredChatType || chat.chatType === preferredChatType));
+  // Follow links outside the joined chat list only after the server authorizes access.
+  if ((preferredChatType === "group" || preferredChatType === "channel") && (!summary || summary.isTemporary)) {
     effectiveCached = null;
   }
   const cacheAge = effectiveCached ? Date.now() - (effectiveCached.savedAt ?? 0) : Number.POSITIVE_INFINITY;
   const hasCachedMessages = Boolean(effectiveCached?.messages && effectiveCached.messages.length > 0);
   const canUseCachedConversation =
-    Boolean(effectiveCached) && hasCachedMessages && (cacheAge <= CONVERSATION_CACHE_TTL_MS || !navigator.onLine);
+    Boolean(effectiveCached) && (cacheAge <= CONVERSATION_CACHE_TTL_MS || !navigator.onLine);
   const isStaleCache =
     Boolean(effectiveCached) &&
     cacheAge > CONVERSATION_CACHE_TTL_MS &&
     (cacheAge <= CONVERSATION_CACHE_STALE_MAX_MS || !navigator.onLine);
   const cachedVisibleMessages = effectiveCached?.messages ?? [];
-  const summary = chats.find((chat) => chat.link === link);
   const summaryLastAt = summary?.lastMessageAt ? Date.parse(summary.lastMessageAt) : Number.NaN;
   const cachedLastAt = effectiveCached?.messages?.length
     ? Date.parse(effectiveCached.messages[effectiveCached.messages.length - 1]?.createdAt ?? "")
@@ -289,11 +321,27 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
   const hasUnread = Boolean(unreadByLink[link]);
   const shouldRefresh = forceReload || hasUnread || cacheBehind || !hasCachedMessages || Boolean(options?.revalidate && navigator.onLine);
 
-  if ((canUseCachedConversation || isStaleCache) && effectiveCached) {
+  if (!refreshAfterAcceptedBotSend && (canUseCachedConversation || isStaleCache) && effectiveCached) {
+    const cachedPeer = effectiveCached.conversation.peer;
+    if (effectiveCached.conversation.chatType === "direct" && cachedPeer?.publicKey && !cachedPeer.publicKey.startsWith("encdet:v1:") && !cachedPeer.isBot && cachedPeer.id !== selfId && selfId) {
+      try {
+        const stored = await readPeerTrust(selfId, cachedPeer.id);
+        const trust = await observePeerKey(selfId, cachedPeer.id, stored?.publicKey ?? cachedPeer.publicKey, link);
+        effectiveCached = { ...effectiveCached, conversation: { ...effectiveCached.conversation, clientTrustedPeerFingerprint: trust.fingerprint,
+          peer: { ...cachedPeer, publicKey: trust.publicKey } } };
+        if (trust.pending) setErrorText(t("Ключ собеседника изменился. Проверьте ключ в профиле перед отправкой"));
+      } catch (error) { setErrorText(error instanceof Error ? error.message : t("Не удалось проверить ключ собеседника")); }
+      if (requestSeq !== conversationRequestSeqRef.current) return;
+    }
     setActiveConversation(effectiveCached.conversation);
     setMessages(withFailed(effectiveCached.messages));
     setHasMoreMessagesBefore(Boolean(effectiveCached.conversation.hasMoreBefore));
-    setLoadingConversation(isStaleCache || shouldRefresh);
+    setLoadingConversation(!hasCachedMessages && navigator.onLine && (isStaleCache || shouldRefresh));
+    if (!navigator.onLine && !options?.requireSuccess) {
+      setDecryptingConversation(false);
+      openConversationInFlightRef.current.delete(inFlightKey);
+      return;
+    }
     const cachedProfileIds = new Set<string>();
     if (effectiveCached.conversation.chatType === "direct" && effectiveCached.conversation.peer?.id) {
       cachedProfileIds.add(effectiveCached.conversation.peer.id);
@@ -327,11 +375,13 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
       if (openConversationInFlightRef.current.get(inFlightKey) === requestSeq) openConversationInFlightRef.current.delete(inFlightKey);
       return;
     }
-  } else {
+  } else if (!refreshAfterAcceptedBotSend) {
     setLoadingConversation(true);
   }
-  setErrorText(null);
+  if (!refreshAfterAcceptedBotSend) setErrorText(null);
 
+  const giftWatermark = giftHistoryWatermark();
+  let receivedHistory = false;
   try {
     const messageLimit = isDesktop ? DIRECT_MESSAGES_LIMIT_DESKTOP : DIRECT_MESSAGES_LIMIT_MOBILE;
     const query = new URLSearchParams({ limit: String(messageLimit) });
@@ -341,11 +391,23 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
     const data = await apiRequest<ConversationResponse>(`/api/chats/${encodeURIComponent(link)}?${query.toString()}`, {
       method: "GET",
       cache: "no-store",
+      signal: request.signal,
     });
-    if (requestSeq !== conversationRequestSeqRef.current) return;
+    receivedHistory = true;
+    if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
 
     if (link.startsWith("secret-") && data.secretCrypto?.version === 2 && data.secretCrypto.ownKeyId) {
       await bindSecretDeviceKey(selfId ?? "", link.substring("secret-".length), data.secretCrypto, data.peer?.publicKey ?? null, data.expiresAt);
+      if (requestSeq !== conversationRequestSeqRef.current) return;
+    }
+    // This marker belongs to the client, never to the untrusted directory response.
+    data.clientTrustedPeerFingerprint = undefined;
+    if (!link.startsWith("secret-") && data.chatType === "direct" && data.peer?.publicKey && !data.peer.isBot && data.peer.id !== selfId && selfId) {
+      try {
+        const trust = await observePeerKey(selfId, data.peer.id, data.peer.publicKey, link);
+        data.clientTrustedPeerFingerprint = trust.fingerprint;
+        if (trust.pending) setErrorText(t("Ключ собеседника изменился. Проверьте ключ в профиле перед отправкой"));
+      } catch (error) { setErrorText(error instanceof Error ? error.message : t("Не удалось проверить ключ собеседника")); }
       if (requestSeq !== conversationRequestSeqRef.current) return;
     }
     setActiveConversation(data);
@@ -397,7 +459,7 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
       } catch { }
     }
     setHasMoreMessagesBefore(Boolean(data.hasMoreBefore));
-    if (data.chatType === "direct" && data.readReceiptAt) {
+    if (data.chatType === "direct" && data.readReceiptAt !== undefined) {
       setReadReceiptMarker(link, data.readReceiptAt);
     }
     const profileIds = new Set<string>();
@@ -567,6 +629,14 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
       return deduplicateChatSummaries([newChat, ...prev]);
     });
 
+    if ((data.chatType === "group" || data.chatType === "channel") && !canShowConversationHistory(data, selfId)) {
+      clearConversationCaches(selfId, link, data.chatType);
+      setMessages([]);
+      setHasMoreMessagesBefore(false);
+      setDecryptingConversation(false);
+      return;
+    }
+
     if (data.chatType === "eclipse") {
       const eclipseMessages = (data.messages as EclipseSystemMessagePayload[]).map((message) => ({
         id: message.id,
@@ -680,10 +750,12 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
                             cipherText: payload.cipherText,
                             iv: payload.iv,
                             keyBase64,
+                            expected: sharedV3Context("group", chatId, message.senderId, payload.keyVersion, message.id, message.replyToMessageId ?? null),
                           }),
                         fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
                         logger: cryptoDiagnosticRef.current,
                       }),
+                    sharedV3Context("group", chatId, message.senderId, payload.keyVersion, message.id, message.replyToMessageId ?? null),
                   );
                   return {
                     id: message.id,
@@ -745,8 +817,10 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
         } catch (err) {
           console.error("Group decryption error:", err);
         } finally {
-          setDecryptingConversation(false);
-          setLoadingConversation(false);
+          if (!request.signal.aborted && requestSeq === conversationRequestSeqRef.current) {
+            setDecryptingConversation(false);
+            setLoadingConversation(false);
+          }
           if (openConversationInFlightRef.current.get(inFlightKey) === requestSeq) openConversationInFlightRef.current.delete(inFlightKey);
         }
       })();
@@ -836,10 +910,12 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
                             cipherText: payload.cipherText,
                             iv: payload.iv,
                             keyBase64,
+                            expected: sharedV3Context("channel", chatId, message.senderId, payload.keyVersion, message.id, message.replyToMessageId ?? null),
                           }),
                         fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
                         logger: cryptoDiagnosticRef.current,
                       }),
+                    sharedV3Context("channel", chatId, message.senderId, payload.keyVersion, message.id, message.replyToMessageId ?? null),
                   );
                   return {
                     id: message.id,
@@ -899,8 +975,10 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
         } catch (err) {
           console.error("Channel decryption error:", err);
         } finally {
-          setDecryptingConversation(false);
-          setLoadingConversation(false);
+          if (!request.signal.aborted && requestSeq === conversationRequestSeqRef.current) {
+            setDecryptingConversation(false);
+            setLoadingConversation(false);
+          }
           if (openConversationInFlightRef.current.get(inFlightKey) === requestSeq) openConversationInFlightRef.current.delete(inFlightKey);
         }
       })();
@@ -917,7 +995,23 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
       setDecryptingConversation(false);
       return;
     }
+    const giftPeerId = data.chatType === "saved" ? selfId : data.peer?.id;
+    const mergeLiveGifts = (history: DecryptedMessage[]) => selfId && giftPeerId
+      ? mergeGiftHistory(history, { ownerId: selfId, peerId: giftPeerId, conversationId: data.conversationId ?? null }, giftWatermark)
+      : history;
     const directMessages = data.messages as EncryptedMessage[];
+    // Gifts received while disconnected have no live arrival event.
+    if (selfId && hasUnread && data.chatType === "direct") {
+      let remaining = unreadByLink[link];
+      for (let i = directMessages.length - 1; i >= 0 && remaining > 0; i--) {
+        const message = directMessages[i];
+        if (message.senderId === selfId) continue;
+        remaining--;
+        const payload = message.systemPayload;
+        const gift = payload?.eventType === "gift" && payload.metadata?.gift;
+        if (gift && gift.recipientId === selfId) queueGiftArrival(selfId, gift.id);
+      }
+    }
     const incomingDirectMessageIds =
       selfId
         ? directMessages
@@ -967,7 +1061,8 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
             };
           });
           const sortedFallback = fallback.sort(compareMessagesByTime);
-          const nextFallbackMessages = sanitizeMessages(mergeMessageWindow(resolveMessageMergeBase(), sortedFallback));
+          if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current || currentUserIdRef.current !== selfId) return;
+          const nextFallbackMessages = sanitizeMessages(mergeLiveGifts(mergeMessageWindow(resolveMessageMergeBase(), sortedFallback)));
           setMessages(nextFallbackMessages);
           writeConversationMemoryCache(selfId, link, "direct", {
             savedAt: Date.now(),
@@ -1031,12 +1126,14 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
                         cipherText: payload.cipherText,
                         iv: payload.iv,
                         encryptedKey: payload.encryptedKey,
+                          expected: directV3Context(selfId ?? "", data.peer?.id ?? "", link, message.senderId, message.id, message.replyToMessageId ?? null),
                       }),
                     fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
                     chatLink: link,
                     messageId: message.id,
                     logger: cryptoDiagnosticRef.current,
                   }),
+                directV3Context(selfId ?? "", data.peer?.id ?? "", link, message.senderId, message.id, message.replyToMessageId ?? null),
               );
 
               return {
@@ -1069,15 +1166,9 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
           });
         }
 
-        if (requestSeq !== conversationRequestSeqRef.current) {
-          cacheConversationSnapshot(selfId, link, {
-            savedAt: Date.now(),
-            conversation: data,
-            messages: sanitizeMessages(decrypted),
-          }, "direct");
-          return;
-        }
-        const nextDirectMessages = sanitizeMessages(decrypted);
+        // An obsolete request must not replace the live cache after a chat/account change.
+        if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current || currentUserIdRef.current !== selfId) return;
+        const nextDirectMessages = sanitizeMessages(mergeLiveGifts(decrypted));
         setMessages(nextDirectMessages);
         cacheConversationSnapshot(selfId, link, {
           savedAt: Date.now(),
@@ -1087,20 +1178,34 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
       } catch (err) {
         console.error("Direct decryption error:", err);
       } finally {
-        setDecryptingConversation(false);
-        setLoadingConversation(false);
+        if (!request.signal.aborted && requestSeq === conversationRequestSeqRef.current) {
+          setDecryptingConversation(false);
+          setLoadingConversation(false);
+        }
         if (openConversationInFlightRef.current.get(inFlightKey) === requestSeq) openConversationInFlightRef.current.delete(inFlightKey);
       }
     })();
   } catch (error) {
-    if (requestSeq !== conversationRequestSeqRef.current) return;
+    if (request.signal.aborted || requestSeq !== conversationRequestSeqRef.current) return;
+    if (refreshAfterAcceptedBotSend && !receivedHistory && (error instanceof TypeError ||
+      (error instanceof ApiRequestError && (error.status === 408 || error.status >= 500)) ||
+      (error instanceof Error && error.message.startsWith("Нестабильное соединение с интернетом")))) {
+      // A transient history failure must not undo the already confirmed send or toast as if it failed.
+      setDecryptingConversation(false);
+      return;
+    }
+    if (options?.requireSuccess && !(error instanceof ApiRequestError && error.status === 404)) {
+      setDecryptingConversation(false);
+      throw error;
+    }
     const errorMsg = error instanceof Error ? error.message : t("Ошибка инициализации профиля");
-    if (options?.revalidate && hasCachedMessages && (canUseCachedConversation || isStaleCache)
+    if (hasCachedMessages && (canUseCachedConversation || isStaleCache)
       && (error instanceof TypeError || /^HTTP 5\d\d\b|^Нестабильное соединение/.test(errorMsg))) {
       setDecryptingConversation(false);
       return;
     }
     const isNotFound =
+      (error instanceof ApiRequestError && error.status === 404) ||
       errorMsg.includes("404") ||
       errorMsg.toLowerCase().includes("not found") ||
       errorMsg.toLowerCase().includes("не найден") ||
@@ -1111,8 +1216,7 @@ export async function openConversationAction({ chats, selectedSearchTargetRef, o
       const target = selectedSearchTargetRef.current?.link === link ? selectedSearchTargetRef.current : null;
       const chatType = preferredChatType ?? target?.chatType ?? "direct";
       const isBot = target?.isBot ?? chats.find(chat => chat.link === link)?.isBot ?? false;
-      const title = chatType === "channel" ? t("Канал был заблокирован или удален.")
-        : chatType === "group" ? t("Группа была заблокирована или удалена.")
+      const title = chatType === "channel" || chatType === "group" ? t("Чат недоступен")
           : isBot || chatType === "eclipse" ? t("Бот был заблокирован или удален.")
             : t("Пользователь был заблокирован или удален.");
       // Stop URL synchronization before clearing selection; the old query otherwise reopens it.

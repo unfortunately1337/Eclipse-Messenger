@@ -25,7 +25,7 @@ const schema = z.object({
 export async function POST(req: NextRequest) {
   try {
     verifyCsrf(req);
-    const { user, sessionData } = await requireUserFromRequest(req);
+    const { user, sessionId, sessionData } = await requireUserFromRequest(req);
     assertSessionCanUseSensitiveSettings(sessionData);
     const body = schema.parse(await readJsonBody(req, 384 * 1024));
 
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
       parallelism: 1,
     });
 
-    await updatePasswordAndE2EBackups({ userId: user.id, oldPasswordHash, passwordHash, backups: body.e2eBackups });
+    await updatePasswordAndE2EBackups({ userId: user.id, sessionId, oldPasswordHash, passwordHash, backups: body.e2eBackups });
 
     invalidateUserCache(user.id);
 

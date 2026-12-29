@@ -1,0 +1,438 @@
+/* Shared theme tokens also reach menus and confirmation sheets in portals. */
+:root {
+  --default-message-gradient: linear-gradient(180deg,#a78bfa,#7c4edc);
+  --default-message-solid: #8b5cf6;
+  --default-message-tail: #7c4edc;
+  --theme-preview-incoming: #212121;
+  --appearance-card-background: rgba(255,255,255,.035);
+  --appearance-card-border: rgba(255,255,255,.10);
+}
+
+html.light {
+  --default-message-gradient: linear-gradient(180deg,#45b77b,#228855);
+  --default-message-solid: #228855;
+  --default-message-tail: #228855;
+  --theme-preview-incoming: #fff;
+  --profile-action-background: rgba(82,100,125,.18);
+  --profile-action-hover-background: rgba(82,100,125,.25);
+  --profile-action-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 0 0 1px rgba(63,88,112,.08);
+  color-scheme: light;
+  --background: #eef2f5;
+  --foreground: #17212b;
+  --card: #fff;
+  --card-foreground: #17212b;
+  --popover: #fff;
+  --popover-foreground: #17212b;
+  --primary: #3390ec;
+  --primary-foreground: #fff;
+  --secondary: #edf2f6;
+  --secondary-foreground: #17212b;
+  --muted: #edf2f6;
+  --muted-foreground: #788995;
+  --accent: #e8f2fc;
+  --accent-foreground: #2481cc;
+  --border: #e0e6eb;
+  --input: #e0e6eb;
+  --ring: #3390ec;
+  --sidebar: #fff;
+  --sidebar-foreground: #17212b;
+  --sidebar-primary: #3390ec;
+  --sidebar-primary-foreground: #fff;
+  --sidebar-accent: #e8f2fc;
+  --sidebar-accent-foreground: #2481cc;
+  --sidebar-border: #e0e6eb;
+  --sidebar-ring: #3390ec;
+  --ui-ink: #17212b;
+  --ui-secondary-ink: #637788;
+  --ui-muted-ink: #8796a3;
+  --glass-ink: #17212b;
+  --glass-secondary-ink: #637788;
+  --glass-muted-ink: #8796a3;
+  --ui-surface: #fff;
+  --ui-card: #f1f4f7;
+  --ui-app-background: #eef2f5;
+  --ui-soft-surface: rgba(60,78,102,.10);
+  --ui-hover-surface: rgba(33,115,190,.07);
+  --ui-line: rgba(32,68,99,.11);
+  --ui-action-background: var(--ui-accent-solid);
+  --ui-action-foreground: var(--ui-accent-contrast);
+  --ui-accent-text: #228855;
+  --ui-accent-solid: #228855;
+  --ui-accent-contrast: #fff;
+  --ui-accent-bg: rgba(34,136,85,.1);
+  --ui-accent-bg-strong: rgba(34,136,85,.18);
+  --ui-accent-ring: rgba(34,136,85,.28);
+  --ui-accent-glow: rgba(34,136,85,.08);
+  --inline-emoji-filter: brightness(0);
+  --material-panel-solid: #fff;
+  --material-panel-glass: rgba(255,255,255,.84);
+  --material-floating-glass: rgba(255,255,255,.72);
+  --material-menu-glass: rgba(255,255,255,.88);
+  --material-glass-sheen: linear-gradient(180deg,rgba(255,255,255,.065),rgba(255,255,255,0) 58%);
+  --material-glass-filter: blur(10px) saturate(1.15);
+  --material-floating-filter: blur(18px) saturate(1.2);
+  --material-menu-filter: blur(16px) saturate(1.15);
+  --material-border: rgba(255,255,255,.8);
+  --material-highlight: inset 0 0 0 1px rgba(255,255,255,.5), inset 0 1px 0 rgba(255,255,255,.9), 0 2px 4px rgba(25,35,45,.045);
+  --material-menu-shadow: inset 0 0 0 1px rgba(255,255,255,.55), inset 0 1px 0 rgba(255,255,255,.7), 0 12px 28px rgba(25,25,35,.12), 0 2px 5px rgba(25,25,35,.04);
+  --appearance-card-background: #fff;
+  --appearance-card-border: #e0e6eb;
+  --chat-wallpaper-none: radial-gradient(at 15% 15%,#e0edda,transparent 62%), radial-gradient(at 85% 80%,#d5e8e4,transparent 65%), linear-gradient(140deg,#e7efdc,#d7e8df);
+  --chat-wallpaper-neon: linear-gradient(140deg,#ece3f3,#e0e7f6);
+  --chat-wallpaper-emerald: linear-gradient(140deg,#dcebdc,#d4e9e0);
+  --chat-wallpaper-ocean: linear-gradient(140deg,#dcebf3,#dce8ec);
+  --chat-wallpaper-midnight: linear-gradient(140deg,#e2e5f2,#d9e5f2);
+  --chat-wallpaper-sunset: linear-gradient(140deg,#f7e6d7,#f1dfdf);
+  --chat-wallpaper-aurora: linear-gradient(140deg,#dceee4,#dae9ee);
+  --chat-wallpaper-violet: linear-gradient(140deg,#ede0f3,#e2e4f4);
+  --chat-wallpaper-crimson: linear-gradient(140deg,#f3dfe7,#efe3e5);
+  --chat-wallpaper-mono: linear-gradient(140deg,#e5e9ed,#dde4e8);
+  --chat-wallpaper-frost: linear-gradient(140deg,#e1f0f4,#dfe9f6);
+  --chat-wallpaper-lava: linear-gradient(140deg,#f6e3dc,#f0e1df);
+  --chat-pattern-ink: color-mix(in srgb,var(--ui-accent-solid) 38%,#6c7b8e);
+  --chat-pattern-opacity: .32;
+  --chat-wallpaper-vignette-opacity: 0;
+}
+
+html.light[data-app-transparent-visual="true"],
+html.light :is([data-app-toast], [data-chat-action-toast]) {
+  /* Shared panels and floating controls often overlap scrolling content or video.
+     Tint and specular highlights give them depth without a live backdrop layer. */
+  --material-panel-glass: rgba(255,255,255,.94);
+  --material-floating-glass: rgba(255,255,255,.92);
+  --material-glass-filter: none;
+  --material-floating-filter: none;
+  --material-menu-filter: var(--app-popover-filter, none);
+  --app-panel-background: var(--material-panel-glass);
+  --app-panel-sheen: var(--material-glass-sheen);
+  --app-panel-filter: var(--material-glass-filter);
+  --app-panel-border: var(--material-border);
+  --app-panel-highlight: var(--material-highlight);
+  --app-panel-card-background: rgba(255,255,255,.42);
+}
+html.light[data-app-transparent-visual="false"] {
+  --app-panel-background: #fff;
+  --app-panel-sheen: none;
+  --app-panel-filter: none;
+  --app-panel-border: transparent;
+  --app-panel-highlight: none;
+  --app-panel-card-background: #f1f4f7;
+}
+html.light[data-app-transparent-visual="false"] :is([data-confirmation-dialog], [data-verification-details], [data-story-pack-picker], .app-chat-menu-surface) {
+  --app-panel-background: #fff;
+  --app-panel-filter: none;
+  --app-panel-highlight: none;
+}
+/* Settings cover their backing sidebar, so retain a stable luminous base. */
+html.light[data-app-transparent-visual="true"] [data-settings-drawer] {
+  --app-panel-background: #f8f9fb;
+  --app-panel-sheen: var(--material-glass-sheen);
+}
+html.light[data-app-transparent-visual="true"] :is([data-confirmation-dialog], [data-verification-details], [data-story-pack-picker], .app-chat-menu-surface) {
+  --app-panel-background: var(--material-menu-glass);
+  --app-panel-sheen: var(--material-glass-sheen);
+  --app-panel-filter: var(--material-menu-filter);
+  --app-panel-border: var(--material-border);
+  --app-panel-highlight: var(--material-menu-shadow);
+}
+html.light[data-app-transparent-visual] :is([data-app-panel], .app-panel-surface, [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
+  background-image: var(--app-panel-sheen) !important;
+}
+/* Floating menus are independent surfaces even when hosted inside a panel. */
+html.light[data-app-transparent-visual="true"] :is([data-liquid-glass]:not([data-app-panel], .app-panel-surface), [data-message-meta][data-liquid-glass], [data-sonner-toast]) {
+  --app-panel-background: var(--material-floating-glass);
+  --app-panel-filter: var(--material-floating-filter);
+}
+html.light[data-app-transparent-visual="true"] :is(.app-chat-menu-surface, [data-message-helper][class*="rounded"]:not([data-reaction-button]), [data-chat-context-menu], [data-profile-action-menu], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
+  --app-panel-background: var(--material-menu-glass);
+  --app-panel-filter: var(--material-menu-filter);
+  --app-panel-highlight: var(--material-menu-shadow);
+}
+html.light[data-app-transparent-visual="true"] :is(.app-chat-menu-surface, [data-message-helper][class*="rounded"]:not([data-reaction-button]), [data-profile-action-menu], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
+  -webkit-backdrop-filter: var(--app-panel-filter) !important;
+  backdrop-filter: var(--app-panel-filter) !important;
+}
+/* Explicit material markers include legacy helpers and story controls that used
+   local dark fills instead of the shared panel style. */
+html.light[data-app-transparent-visual] :is([data-liquid-glass], [data-message-helper][class*="rounded"]:not([data-reaction-button]), [data-chat-context-menu], [data-profile-action-menu], [data-sonner-toast]) {
+  --ui-ink: var(--glass-ink);
+  --ui-secondary-ink: var(--glass-secondary-ink);
+  --ui-muted-ink: var(--glass-muted-ink);
+  --inline-emoji-filter: brightness(0);
+  color: var(--ui-ink);
+  background-color: var(--app-panel-background) !important;
+  background-image: var(--app-panel-sheen) !important;
+  border-color: var(--app-panel-border) !important;
+  box-shadow: var(--app-panel-highlight) !important;
+  -webkit-backdrop-filter: var(--app-panel-filter) !important;
+  backdrop-filter: var(--app-panel-filter) !important;
+}
+
+/* Call canvases and controls have a light palette in both call types. */
+html.light [data-call-theme] {
+  --call-window-fill: #edf3f7;
+  --call-theme-ambient: linear-gradient(135deg,#a9d3f1,#d5c6ec 38%,#bce5d5 72%,#bad7f1);
+  background-color: #edf3f7 !important;
+}
+html.light [data-call-theme][data-call-has-video="true"] {
+  --ui-ink: #fff;
+  --ui-secondary-ink: rgba(255,255,255,.85);
+  --ui-muted-ink: rgba(255,255,255,.65);
+}
+html.light :is(.call-control-surface, [data-call-emoji-panel], [data-call-volume-menu]) {
+  --ui-ink: var(--glass-ink);
+  --ui-secondary-ink: var(--glass-secondary-ink);
+  --ui-muted-ink: var(--glass-muted-ink);
+}
+html.light[data-app-transparent-visual="true"] :is(.call-control-surface, [data-call-emoji-panel][data-visual="glass"], [data-call-volume-menu]) {
+  background-color: var(--material-floating-glass) !important;
+  background-image: var(--material-glass-sheen) !important;
+  border-color: var(--material-border) !important;
+  box-shadow: var(--material-highlight) !important;
+  -webkit-backdrop-filter: var(--material-floating-filter) !important;
+  backdrop-filter: var(--material-floating-filter) !important;
+}
+html.light .call-control-surface[aria-pressed="true"] {
+  background-color: var(--ui-accent-solid) !important;
+  background-image: none !important;
+  color: var(--ui-accent-contrast);
+}
+html.light [data-call-emoji-panel][data-visual="plain"] { background-color: #e5edf3 !important; }
+html.light [data-group-call-transition] {
+  background: radial-gradient(circle,color-mix(in srgb,var(--ui-accent-solid) 7%,#f9fbff),color-mix(in srgb,var(--ui-accent-solid) 13%,#ecf1f7) 55%,color-mix(in srgb,var(--ui-accent-solid) 18%,#e3ecf3)) !important;
+}
+html.light [data-call-outcome-wave] {
+  background: radial-gradient(circle,color-mix(in srgb,var(--ui-accent-solid) 7%,#f9fbff),color-mix(in srgb,var(--ui-accent-solid) 13%,#ecf1f7) 55%,color-mix(in srgb,var(--ui-accent-solid) 18%,#e3ecf3)) !important;
+}
+html.light [data-call-outcome-wave="failed"] {
+  background: radial-gradient(circle,#fbe9ec,#f5d6dc 55%,#eec6cf) !important;
+}
+html.light [data-group-call-person]:not([data-group-call-person-media]) [data-call-person-label] {
+  background-image: linear-gradient(to top,rgba(239,246,250,.85),rgba(239,246,250,0));
+}
+/* Small floating controls use the same material as the composer. */
+html.light[data-app-transparent-visual="true"] .chat-service-pill {
+  background-image: var(--material-glass-sheen);
+}
+@media (max-width: 767px) {
+  html.light {
+    --material-glass-filter: blur(8px) saturate(1.1);
+    --material-floating-filter: blur(12px) saturate(1.18);
+    --material-menu-filter: blur(12px) saturate(1.12);
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html.light { --material-panel-glass: rgba(255,255,255,.97); --material-floating-glass: rgba(255,255,255,.97); --material-menu-glass: rgba(255,255,255,.98); }
+  html.light[data-app-transparent-visual] :is([data-confirmation-dialog], [data-verification-details], [data-story-pack-picker], .app-chat-menu-surface) {
+    --app-panel-background: rgba(250,253,255,.97);
+  }
+}
+html.light :is([data-app-panel], .app-panel-surface, [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
+  --ui-ink: #17212b;
+  --ui-secondary-ink: #637788;
+  --ui-muted-ink: #8796a3;
+}
+
+/* Bridge existing dark utility classes to shared semantic tokens. No image filters
+   or colour inversion: photographs, stickers and user artwork retain their colours. */
+html.light :is([class~="text-white"], [class~="text-zinc-50"], [class~="text-zinc-100"], [class~="text-zinc-200"], [class~="text-zinc-900"], [class~="text-zinc-950"], [class~="text-black"]) { color: var(--ui-ink); }
+html.light :is([class~="text-zinc-300"], [class~="text-zinc-400"], [class~="text-white/70"], [class~="text-white/65"], [class~="text-white/60"]) { color: var(--ui-secondary-ink); }
+html.light [class~="text-zinc-300/74"] { color: var(--ui-secondary-ink); }
+html.light .chat-service-pill { color: var(--ui-secondary-ink); }
+html.light :is([class~="text-zinc-500"], [class~="text-zinc-600"], [class~="text-white/50"], [class~="text-white/45"], [class~="text-white/40"]) { color: var(--ui-muted-ink); }
+html.light :is([class~="text-white/90"], [class~="text-white/85"], [class~="text-white/80"], [class~="text-white/75"]) { color: var(--ui-ink); }
+html.light :is([class~="text-white/95"], [class~="text-white/94"], [class~="text-white/92"], [class~="text-white/88"]) { color: var(--ui-ink); }
+html.light [class~="text-white/68"] { color: var(--ui-secondary-ink); }
+html.light :is([class~="placeholder:text-zinc-500"], [class~="placeholder:text-zinc-400"])::placeholder { color: var(--ui-muted-ink); }
+html.light :is([class~="bg-zinc-950"], [class~="bg-zinc-900"], [class~="bg-zinc-800"], [class~="bg-zinc-700"]) { background-color: var(--ui-card); }
+html.light :is([class~="bg-white/[0.025]"], [class~="bg-white/[0.03]"], [class~="bg-white/[0.035]"], [class~="bg-white/[0.04]"], [class~="bg-white/[0.05]"], [class~="bg-white/[0.06]"], [class~="bg-white/[0.08]"], [class~="bg-white/5"], [class~="bg-white/10"], [class~="bg-white/15"], [class~="bg-white/20"]) { background-color: var(--ui-soft-surface); }
+html.light :is([class~="hover:bg-white/5"], [class~="hover:bg-white/10"], [class~="hover:bg-white/[0.035]"], [class~="hover:bg-white/[0.05]"], [class~="hover:bg-white/[0.06]"], [class~="hover:bg-white/[0.08]"]):hover { background-color: var(--ui-hover-surface); }
+html.light :is([class~="border-white/10"], [class~="border-white/15"], [class~="border-white/[0.06]"], [class~="border-white/[0.07]"], [class~="border-white/[0.08]"], [class~="border-white/[0.10]"]) { border-color: var(--ui-line); }
+html.light :is([class~="text-red-400"], [class~="text-red-300"]) { color: #d94f4f; }
+html.light :is([class~="text-sky-300"], [class~="text-sky-400"], [class~="text-blue-400"]) { color: var(--ui-accent-text); }
+html.light button[class~="bg-white"][class~="text-zinc-950"], html.light [data-composer-send] {
+  --ui-ink: var(--ui-action-foreground);
+  color: var(--ui-action-foreground) !important;
+  background-color: var(--ui-action-background) !important;
+}
+html.light [data-chat-selected] {
+  --ui-ink: #fff;
+  --ui-secondary-ink: rgba(255,255,255,.9);
+  --ui-muted-ink: rgba(255,255,255,.74);
+  --ui-soft-surface: rgba(255,255,255,.17);
+  --ui-hover-surface: #2d85da;
+  --inline-emoji-filter: brightness(0) invert(1);
+  background: #3390ec;
+}
+@media (min-width: 768px) {
+  html.light [data-chat-selected] {
+    --ui-ink: #17212b;
+    --ui-secondary-ink: #637788;
+    --ui-muted-ink: #788995;
+    --ui-soft-surface: rgba(65,84,101,.08);
+    --ui-hover-surface: #dde4e9;
+    --inline-emoji-filter: brightness(0);
+    background: #e5eaee;
+  }
+}
+html.light [data-message-mine] { --ui-ink: var(--incoming-message-text,#17212b); }
+html.light [data-message-mine="true"] { --ui-ink: var(--outgoing-message-text,#17212b); }
+
+/* Deliberately dark canvases and labels on artwork use their own palette. */
+html.light :is([data-on-color], [data-slot="avatar"]) {
+  --ui-ink: #fff;
+  --ui-secondary-ink: rgba(255,255,255,.85);
+  --ui-muted-ink: rgba(255,255,255,.65);
+  --inline-emoji-filter: brightness(0) invert(1);
+}
+/* Profile chrome owns its palette; banner/avatar colours must not leak into a
+   plain panel header through inherited ink tokens or legacy white utilities. */
+html.light [data-profile-header] {
+  --profile-header-ink: #17212b;
+  --profile-header-secondary: #637788;
+  color: var(--profile-header-ink);
+}
+html.light [data-profile-header][data-on-color] {
+  --profile-header-ink: #fff;
+  --profile-header-secondary: rgba(255,255,255,.85);
+}
+html.light [data-profile-header] h2 { color: var(--profile-header-ink); }
+html.light [data-profile-header] button { color: var(--profile-header-secondary); }
+html.light [data-profile-header] button:hover { color: var(--profile-header-ink); }
+html.light [data-dark-ui] {
+  --glass-ink: #f4f4f5;
+  --glass-secondary-ink: #a1a1aa;
+  --glass-muted-ink: #71717a;
+  --ui-ink: #f4f4f5;
+  --ui-secondary-ink: #a1a1aa;
+  --ui-muted-ink: #71717a;
+  --ui-surface: #1c1c1e;
+  --ui-card: #252527;
+  --ui-app-background: #0e0e10;
+  --ui-soft-surface: rgba(255,255,255,.04);
+  --ui-hover-surface: rgba(255,255,255,.08);
+  --ui-line: rgba(255,255,255,.08);
+  --ui-action-background: #f1f2f4;
+  --ui-action-foreground: #111315;
+  --material-panel-solid: #1c1c1e;
+  --material-panel-glass: rgba(24,24,28,.92);
+  --material-glass-sheen: none;
+  --material-glass-filter: blur(8px) saturate(1.05);
+  --material-border: rgba(255,255,255,.07);
+  --material-highlight: inset 0 1px 0 rgba(255,255,255,.06);
+  --material-menu-shadow: 0 18px 42px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
+  --inline-emoji-filter: brightness(0) invert(1);
+  --app-panel-background: #1c1c1e;
+  --app-panel-sheen: none;
+  --app-panel-filter: blur(8px) saturate(1.05);
+  --app-panel-card-background: #252527;
+}
+html.light [data-dark-ui] :is(.app-panel-surface, [data-app-panel]) { --ui-ink: #f4f4f5; --ui-secondary-ink: #a1a1aa; --ui-muted-ink: #71717a; }
+
+
+/* Neutral legacy surfaces retain their dark values outside light mode. */
+html.light :is([class~="bg-[#141416]"], [class~="bg-[#0e0e10]"], [class~="bg-[#07080a]"], [class~="bg-[#121214]"], [class~="bg-[#090a0d]"], [class~="bg-[#14151b]"], [class~="bg-[#14151a]"], [class~="bg-[#101012]"]) { background-color: var(--ui-app-background); }
+html.light :is([class~="bg-[#1c1c1e]"], [class~="bg-[#18181a]"], [class~="bg-[#161618]"], [class~="bg-[#1b1b1b]"], [class~="bg-[#181818]"], [class~="bg-[#1f1f1f]"], [class~="bg-[#18181b]"], [class~="bg-[#1e1e1e]"], [class~="bg-[#171719]"], [class~="bg-[#1a1a1c]"], [class~="bg-[#1a1a1e]"], [class~="bg-[#18181c]"], [class~="bg-[#1c1c1f]"], [class~="bg-[#191b1d]"], [class~="bg-[#191a1e]"]) { background-color: var(--ui-surface); }
+html.light :is([class~="bg-[#222226]"], [class~="bg-[#202022]"], [class~="bg-[#212124]"], [class~="bg-[#28282c]"], [class~="bg-[#202020]"], [class~="bg-[#222222]"], [class~="bg-[#202024]"], [class~="bg-[#202326]"], [class~="bg-[#212121]"], [class~="bg-[#222224]"], [class~="bg-[#202127]"], [class~="bg-[#202124]"]) { background-color: var(--ui-card); }
+
+html.light [class~="text-zinc-200/90"] { color: var(--ui-secondary-ink); }
+html.light [data-call-theme] { box-shadow: 0 12px 40px rgba(41,65,90,.2), 0 0 0 1px rgba(62,88,112,.24) !important; }
+html.light [data-call-signal="good"] svg rect { fill: #21845f !important; }
+html.light [data-call-signal="unknown"] svg rect { fill: #617787 !important; }
+html.light :is([data-app-toast], [data-chat-action-toast]) { color: #111315; }
+html.light [data-app-toast] [data-toast-undo] { color: #000; }
+html.light [data-confirmation-dialog],
+html.light[data-app-transparent-visual] [data-confirmation-dialog] {
+  --app-panel-background: rgba(252, 253, 255, 0.84);
+  --app-panel-filter: blur(22px) saturate(1.35);
+  --app-panel-border: rgba(15, 23, 42, 0.06);
+  --app-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 22px 54px rgba(15, 23, 42, 0.14);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0) 48%) !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  html.light [data-confirmation-dialog],
+  html.light[data-app-transparent-visual] [data-confirmation-dialog] {
+    --app-panel-background: rgba(252, 253, 255, 0.97);
+    --app-panel-filter: none;
+  }
+}
+html.light [data-confirmation-dialog] [data-confirm-media] {
+  background: radial-gradient(circle at 50% 25%, rgba(255, 255, 255, 0.92), rgba(15, 23, 42, 0.05) 72%);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 6px 18px rgba(15, 23, 42, 0.07);
+  color: #19232f;
+}
+html.light [data-confirmation-dialog] [data-confirm-pill] {
+  background-color: rgba(15, 23, 42, 0.055);
+  border: 1px solid rgba(15, 23, 42, 0.045);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+html.light [data-confirmation-dialog] [data-confirm-pill]:hover:not(:disabled) {
+  background-color: rgba(15, 23, 42, 0.095);
+}
+html.light [data-confirmation-dialog] [data-confirm-pill="danger"] {
+  color: #d9382e;
+}
+html.light [data-confirmation-dialog] [data-confirm-pill="cancel"] {
+  color: #111315;
+}
+html.light :is([data-call-signal="poor"], [data-call-signal="reconnecting"]) svg rect { fill: #b9770e !important; }
+html.light [data-call-signal="lost"] svg rect { fill: #c94444 !important; }
+html.light [data-message-meta][data-liquid-glass] .message-status-ticks { color: inherit !important; }
+
+html.light [data-message-reaction]:not([data-liquid-glass]) {
+  color: var(--ui-ink);
+  background-color: color-mix(in srgb,var(--ui-ink) 10%,transparent) !important;
+}
+html.light [data-message-reaction][data-reacted="true"]:not([data-liquid-glass]) {
+  background-color: color-mix(in srgb,var(--ui-ink) 19%,transparent) !important;
+}
+html.light [data-message-mine="false"] [data-message-reaction][data-reacted="true"]:not([data-liquid-glass]) {
+  color: var(--ui-accent-text);
+  background-color: var(--ui-accent-bg-strong) !important;
+}
+html.light [data-message-meta][data-liquid-glass] .message-status-ticks { color: var(--glass-ink) !important; }
+
+html.light[data-app-transparent-visual] .call-control-surface[aria-pressed="true"] {
+  background-color: var(--ui-accent-solid) !important;
+  background-image: none !important;
+  color: var(--ui-accent-contrast) !important;
+}
+
+html.light :is([class~="text-zinc-700"], [class~="text-zinc-800"]) { color: var(--ui-ink); }
+html.light [data-message-mine="true"] {
+  --ui-secondary-ink: color-mix(in srgb,var(--outgoing-message-text,#fff) 85%,transparent);
+  --ui-muted-ink: color-mix(in srgb,var(--outgoing-message-text,#fff) 72%,transparent);
+}
+
+/* Only independent floating surfaces need another backdrop sampling pass.
+   A panel has already filtered the wallpaper for its embedded controls. */
+html.light[data-app-transparent-visual] :is([data-app-panel], .app-panel-surface) [data-liquid-glass] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.light[data-app-transparent-visual] :is([data-settings-drawer], [data-call-theme], [data-call-theme] > section, [data-group-call-person]) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.light[data-app-transparent-visual="true"] :is([data-profile-action-menu], [data-chat-context-menu], .app-chat-menu-surface, [data-message-helper][class*="rounded"]:not([data-reaction-button]), [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-message-meta][data-liquid-glass]) {
+  -webkit-backdrop-filter: var(--app-panel-filter) !important;
+  backdrop-filter: var(--app-panel-filter) !important;
+}
+html.light[data-app-transparent-visual="true"] [data-forward-picker] {
+  background-color: rgba(255, 255, 255, 0.95) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.light [data-forward-scroll-thumb] {
+  background-color: rgba(23, 33, 43, 0.22);
+}
+html.light .custom-scrollbar {
+  scrollbar-color: rgba(23, 33, 43, 0.18) transparent;
+}
+html.light .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(23, 33, 43, 0.18);
+}
+html.light .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(23, 33, 43, 0.32);
+}

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { apiRequest } from "@/lib/client/http";
+import { currentRealtime } from "@/lib/client/realtime/connection";
 import { IMPORTER_BOT_LINK, type ImportCard } from "@/lib/imported-packs";
 import { useLanguage, useTranslation } from "./LocaleProvider";
 import { plural } from "@/lib/i18n/translate";
@@ -23,8 +24,14 @@ export default function ImportPackCard({ value, messageId, renderBody = body => 
       void apiRequest<{ card: ImportCard }>(`/api/packs/import-status?messageId=${encodeURIComponent(messageId)}`, { cache: "no-store" })
         .then(data => { if (live) setLocal({ key: sourceKey, card: data.card }); }).catch(() => {}).finally(() => { running = false; });
     };
-    const timer = window.setInterval(poll, 1500); poll();
-    return () => { live = false; window.clearInterval(timer); };
+    const changed = (event:Event) => {
+      const detail=(event as CustomEvent).detail;
+      if(detail?.name==="bot:changed" && detail.data?.messageId===messageId) poll();
+    };
+    window.addEventListener("eclipse:realtime-event",changed);
+    window.addEventListener("eclipse:realtime-resync",poll);
+    const timer = window.setInterval(() => { if(currentRealtime()?.state!=="connected")poll(); }, 1500); poll();
+    return () => { live = false; window.clearInterval(timer); window.removeEventListener("eclipse:realtime-event",changed); window.removeEventListener("eclipse:realtime-resync",poll); };
   }, [card.status, messageId, sourceKey]);
   useEffect(() => { if (card.status === "ready") window.dispatchEvent(new Event("eclipse:packs-updated")); }, [card.status]);
   async function act(action: "import" | "cancel") {

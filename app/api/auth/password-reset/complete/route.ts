@@ -4,10 +4,12 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
-import { prisma } from "@/lib/server/prisma";
+import { withAccountSecurityWrite } from "@/lib/server/account-security-write";
+import { getAccountLoginRestriction } from "@/lib/server/account-security";
+import { invalidateUserCache } from "@/lib/server/auth";
 import { clearPasswordResetCookie, consumePasswordReset, getPasswordResetToken } from "@/lib/server/password-reset";
 import { passwordSchema } from "@/lib/server/validation";
-import { destroySessionById, listSessionsForUser } from "@/lib/server/session";
+import { destroySessionById, getSessionFromRequest, listSessionsForUser } from "@/lib/server/session";
 
 const schema = z
   .object({
@@ -40,16 +42,19 @@ export async function POST(req: NextRequest) {
       parallelism: 1,
     });
 
-    await prisma.user.update({
-      where: { id: pending.userId },
-      data: { passwordHash },
-      select: { id: true },
-    });
-
-    const sessions = await listSessionsForUser(pending.userId);
-    await Promise.all(sessions.map((item) => destroySessionById(item.sessionId)));
-
-    const res = jsonOk({ redirectTo: "/login" });
+    const current = await getSessionFromRequest(req);
+    const currentId = current?.data.userId === pending.userId ? current.sessionId : null;
+    const preserve = await withAccountSecurityWrite(pending.userId, currentId, async tx => {
+      const lock = await getAccountLoginRestriction(pending.userId);
+      const account = await tx.user.updateMany({ where: { id: pending.userId, email: pending.email }, data: { passwordHash } });
+      if (account.count !== 1) throw new HttpError(401, "Сессия сброса пароля истекла");
+      const keep = lock?.ownerSessionId === currentId && currentId !== null;
+      const sessions = await listSessionsForUser(pending.userId);
+      await Promise.all(sessions.filter(item => !keep || item.sessionId !== currentId).map(item => destroySessionById(item.sessionId)));
+      return keep;
+    }, true);
+    invalidateUserCache(pending.userId);
+    const res = jsonOk({ redirectTo: preserve ? "/app" : "/login" });
     ensureCsrfCookie(req, res);
     clearPasswordResetCookie(res);
     return applyCors(req, res);

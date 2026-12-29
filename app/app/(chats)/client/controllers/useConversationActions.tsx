@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { apiRequest } from "@/lib/client/http";
 
 import { MUSIC_SHARE_EVENT, takePendingMusicShare } from "@/lib/client/music-share";
-import { type ForwardRecipient } from "../../components/common/ForwardRecipientPicker";
+import { buildForwardRecipients } from "../forward-recipients";
 
 import { type ConversationChatType, type DecryptedMessage } from "../../types";
 
@@ -16,6 +16,7 @@ import { parseMessageContent, getEditableTextFromParsed } from "../message-conte
 import { updateLastMessagePreviewAfterDeleteAction, syncConversationCacheMessagesAction, animateDeleteMessageAction, finalizePendingSelectionDeleteAction } from "../recording-actions";
 import { cancelMessageDissolve } from "@/lib/client/message-dissolve";
 import { deleteSelectedMessagesAction } from "../message-actions";
+import { animateRestoredElements } from "../delete-confirm-store";
 import { mergeMessageWindow } from "../../chat-message-state";
 
 import type { ChatPageStateModel } from "./useChatPageState";
@@ -31,7 +32,7 @@ export interface ConversationActionsSources {
     conversation: Pick<ChatPageStateModel["conversation"], "setChats" | "activeConversationRef" | "messages" | "setActiveConversation" | "setMessages" | "chats" | "setAttachmentMenuOpen">;
     account: Pick<ChatPageStateModel["account"], "selfId" | "selfProfile">;
     selection: Pick<ChatPageStateModel["selection"], "selectedLink" | "selectedLinkRef" | "messageText" | "setMessageText">;
-    messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "setRemovingMessageIds" | "setDeletingShift" | "setDeletingMessageId" | "setSelectionDeleting" | "setSelectionMode" | "setSelectedMessageIds" | "setSelectionDeleteDialogOpen" | "setForwardPickerMode" | "setForwardPickerMessages" | "forwardDraft" | "setForwardDraft" | "selectionDeleting">;
+    messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "setRemovingMessageIds" | "setDeletingShift" | "setDeletingMessageId" | "setSelectionDeleting" | "setSelectionMode" | "setSelectedMessageIds" | "setSelectionDeleteDialogOpen" | "forwardPickerMode" | "setForwardPickerMode" | "setForwardPickerMessages" | "forwardDraft" | "setForwardDraft" | "selectionDeleting">;
     panels: Pick<ChatPageStateModel["panels"], "pendingDeleteRef" | "pendingSelectionDeleteRef" | "isDesktop">;
     appearance: Pick<ChatPageStateModel["appearance"], "setMessageHelperId">;
     mediaAndChannel: Pick<ChatPageStateModel["mediaAndChannel"], "contactsForAdd">;
@@ -53,6 +54,7 @@ export interface ConversationActionsSources {
 }
 
 export interface ConversationActionsModel {
+  updateLastMessagePreviewAfterDelete: (nextMessages: DecryptedMessage[], link: string) => void;
   updateLastMessagePreviewAfterEdit: (link: string, editedMessage: import("@/app/app/(chats)/types").DecryptedMessage, editedText: string) => void;
   syncConversationCacheMessages: (link: string, chatType: import("@/app/app/(chats)/types").ConversationChatType, updater: (messages: import("@/app/app/(chats)/types").DecryptedMessage[]) => import("@/app/app/(chats)/types").DecryptedMessage[]) => void;
   animateDeleteMessage: (messageId: string, link: string, chatType?: import("@/app/app/(chats)/types").ConversationChatType) => void;
@@ -60,7 +62,7 @@ export interface ConversationActionsModel {
   toggleMessageSelection: (messageId: string) => void;
   forwardRecipients: import("@/app/app/(chats)/components/common/ForwardRecipientPicker").ForwardRecipient[];
   beginSelectionMode: (messageId: string) => void;
-  deleteSelectedMessages: () => Promise<void>;
+  deleteSelectedMessages: (mode?: "mine" | "everyone") => Promise<void>;
   beginMessageSwipe: (event: React.TouchEvent<HTMLDivElement>, message: import("@/app/app/(chats)/types").DecryptedMessage, isMine: boolean) => void;
   moveMessageSwipe: (event: React.TouchEvent<HTMLDivElement>) => void;
   endMessageSwipe: (message: import("@/app/app/(chats)/types").DecryptedMessage) => void;
@@ -74,7 +76,7 @@ export function useConversationActions(sources: ConversationActionsSources): Con
   const { setStickerPickerOpen } = sources.page.attachmentDraft;
   const { selfId, selfProfile } = sources.page.account;
   const { selectedLink, selectedLinkRef, messageText, setMessageText } = sources.page.selection;
-  const { setRemovingMessageIds, setDeletingShift, setDeletingMessageId, setSelectionDeleting, setSelectionMode, setSelectedMessageIds, setSelectionDeleteDialogOpen, setForwardPickerMode, setForwardPickerMessages, forwardDraft, setForwardDraft, selectionDeleting } = sources.page.messageInteraction;
+  const { setRemovingMessageIds, setDeletingShift, setDeletingMessageId, setSelectionDeleting, setSelectionMode, setSelectedMessageIds, setSelectionDeleteDialogOpen, forwardPickerMode, setForwardPickerMode, setForwardPickerMessages, forwardDraft, setForwardDraft, selectionDeleting } = sources.page.messageInteraction;
   const { pendingDeleteRef, pendingSelectionDeleteRef, isDesktop } = sources.page.panels;
   const { setMessageHelperId } = sources.page.appearance;
   const { contactsForAdd } = sources.page.mediaAndChannel;
@@ -140,15 +142,17 @@ export function useConversationActions(sources: ConversationActionsSources): Con
       clearTimeout(timer);
       delete deleteAnimationTimersRef.current[pending.messageId];
     }
-    setDeletingShift(null);
     clearMessageDeletedTombstone(pending.messageId);
-    setRemovingMessageIds((prev) => {
-      const next = new Set(prev);
-      next.delete(pending.messageId);
-      return next;
-    });
-    setMessages(pending.previousMessages);
     syncConversationCacheMessages(pending.link, pending.chatType, () => pending.previousMessages);
+    if (selectedLinkRef.current === pending.link && activeConversationRef.current?.chatType === pending.chatType) {
+      setDeletingShift(null);
+      setRemovingMessageIds((prev) => {
+        const next = new Set(prev);
+        next.delete(pending.messageId);
+        return next;
+      });
+      setMessages(pending.previousMessages);
+    }
     updateLastMessagePreviewAfterDelete(pending.previousMessages, pending.link);
   }, [clearMessageDeletedTombstone, syncConversationCacheMessages, updateLastMessagePreviewAfterDelete]);
 
@@ -156,7 +160,8 @@ export function useConversationActions(sources: ConversationActionsSources): Con
     const pending = pendingDeleteRef.current;
     if (!pending) return;
     pendingDeleteRef.current = null;
-    if (pending.messageId.startsWith("optimistic:") || pending.messageId.startsWith("msg:")) {
+    const target = pending.previousMessages.find(message => message.id === pending.messageId);
+    if (target?.pending || target?.sendFailure) {
       return;
     }
     setDeletingMessageId(pending.messageId);
@@ -192,25 +197,35 @@ export function useConversationActions(sources: ConversationActionsSources): Con
       cancelMessageDissolve(messageId);
       clearMessageDeletedTombstone(messageId);
     });
-    setDeletingShift(previous => {
-      const rows = previous?.rows?.filter(row => !pending.messageIds.includes(row.id));
-      return rows?.length ? { afterIndex: rows[0].index, shiftY: rows.reduce((sum, row) => sum + row.height, 0), rows } : null;
-    });
-    setRemovingMessageIds((prev) => {
-      const next = new Set(prev);
-      pending.messageIds.forEach((messageId) => next.delete(messageId));
-      return next;
-    });
     const restored = pending.previousMessages.filter(message => pending.messageIds.includes(message.id));
-    setMessages(current => sanitizeMessages(mergeMessageWindow(current, restored)));
-    setLocallyHiddenMessageIds(new Set(pending.previousHiddenMessageIds));
     syncConversationCacheMessages(pending.link, pending.chatType, current => mergeMessageWindow(current, restored));
+    const sameConversation =
+      selectedLinkRef.current === pending.link && activeConversationRef.current?.chatType === pending.chatType;
+    if (sameConversation) {
+      setDeletingShift(previous => {
+        const rows = previous?.rows?.filter(row => !pending.messageIds.includes(row.id));
+        return rows?.length ? { afterIndex: rows[0].index, shiftY: rows.reduce((sum, row) => sum + row.height, 0), rows } : null;
+      });
+      setRemovingMessageIds((prev) => {
+        const next = new Set(prev);
+        pending.messageIds.forEach((messageId) => next.delete(messageId));
+        return next;
+      });
+      setMessages(current => sanitizeMessages(mergeMessageWindow(current, restored)));
+      setLocallyHiddenMessageIds(new Set(pending.previousHiddenMessageIds));
+      animateRestoredElements(
+        pending.messageIds.map((id) => {
+          const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"');
+          return `[data-message-id="${escaped}"]`;
+        }),
+      );
+    }
     updateLastMessagePreviewAfterDelete(pending.previousMessages, pending.link);
-  }, [clearMessageDeletedTombstone, syncConversationCacheMessages, updateLastMessagePreviewAfterDelete]);
+  }, [clearMessageDeletedTombstone, sanitizeMessages, syncConversationCacheMessages, updateLastMessagePreviewAfterDelete]);
 
   const finalizePendingSelectionDelete = useCallback(async () => {
-    return finalizePendingSelectionDeleteAction({ pendingSelectionDeleteRef, setSelectionDeleting, rollbackPendingSelectionDelete, setErrorText, t });
-  }, [rollbackPendingSelectionDelete, setErrorText, t]);
+    return finalizePendingSelectionDeleteAction({ selfId, pendingSelectionDeleteRef, setSelectionDeleting, rollbackPendingSelectionDelete, setErrorText, t });
+  }, [rollbackPendingSelectionDelete, selfId, setErrorText, t]);
 
   const undoPendingSelectionDelete = useCallback(() => {
     const pending = pendingSelectionDeleteRef.current;
@@ -262,26 +277,7 @@ export function useConversationActions(sources: ConversationActionsSources): Con
     return () => window.removeEventListener(MUSIC_SHARE_EVENT, share);
   }, [selfId, selfProfile?.displayName, loadChatPage, ensureCreateChatContacts, t]);
 
-  const forwardRecipients = useMemo(() => {
-    const saved = chats.find(chat => chat.chatType === "saved");
-    const result: ForwardRecipient[] = [{ id: selfId || "saved", link: saved?.link || selfProfile?.link || "", name: t("Избранное"), chatType: "saved" }];
-    const seen = new Set<string>();
-    for (const chat of chats) {
-      if (chat.link.startsWith("secret-") || chat.isBot || chat.peerId === selfId) continue;
-      if (chat.chatType === "group" || chat.chatType === "channel") {
-        if (chat.canSendMessages === true) {
-          result.push({ id: chat.peerId, link: chat.link, name: chat.displayName, avatarUrl: chat.avatarUrl, chatType: chat.chatType });
-        }
-        continue;
-      }
-      if ((chat.chatType ?? "direct") !== "direct") continue;
-      seen.add(chat.peerId);
-      const contact = contactsForAdd.find(contact => contact.id === chat.peerId);
-      result.push({ id: chat.peerId, link: chat.link, name: contact?.alias || chat.displayName, avatarUrl: chat.avatarUrl, chatType: "direct" });
-    }
-    for (const contact of contactsForAdd) if (!seen.has(contact.id) && contact.id !== selfId) result.push({ id: contact.id, link: contact.link, name: contact.alias || contact.displayName || contact.link, avatarUrl: contact.avatarUrl, chatType: "direct" });
-    return result.filter(recipient => recipient.link);
-  }, [chats, contactsForAdd, selfId, selfProfile?.link, t]);
+  const forwardRecipients = useMemo(() => buildForwardRecipients({ chats, contactsForAdd, selfId, selfLink: selfProfile?.link, forwardPickerMode, t }), [chats, contactsForAdd, selfId, selfProfile?.link, forwardPickerMode, t]);
 
   useEffect(() => {
     if (forwardDraft && (selectedLink !== forwardDraft.link || editTarget || replyToMessageId || storyReplyTarget)) setForwardDraft(null);
@@ -295,10 +291,11 @@ export function useConversationActions(sources: ConversationActionsSources): Con
     setSelectedMessageIds((prev) => (prev.includes(messageId) ? prev : [messageId]));
   }, []);
 
-  const deleteSelectedMessages = useCallback(async () => {
-    return deleteSelectedMessagesAction({ activeChat, selectedMessages, selectionDeleting, setMessageHelperId, setSelectionDeleteDialogOpen, pendingSelectionDeleteRef, finalizePendingSelectionDelete, messages, locallyHiddenMessageIds, sanitizeMessages, setMessages, syncConversationCacheMessages, updateLastMessagePreviewAfterDelete, clearSelectionMode, animateDeleteMessages: animateDeleteMessage });
+  const deleteSelectedMessages = useCallback(async (mode: "mine" | "everyone" = "everyone") => {
+    return deleteSelectedMessagesAction({ activeChat, selectedMessages, selectionDeleting, setMessageHelperId, setSelectionDeleteDialogOpen, pendingSelectionDeleteRef, finalizePendingSelectionDelete, undoPendingSelectionDelete, messages, locallyHiddenMessageIds, sanitizeMessages, setMessages, syncConversationCacheMessages, updateLastMessagePreviewAfterDelete, clearSelectionMode, animateDeleteMessages: animateDeleteMessage, t }, mode);
   }, [
     activeChat,
+    animateDeleteMessage,
     clearSelectionMode,
     finalizePendingSelectionDelete,
     locallyHiddenMessageIds,
@@ -308,6 +305,8 @@ export function useConversationActions(sources: ConversationActionsSources): Con
     selectionDeleting,
     setErrorText,
     syncConversationCacheMessages,
+    t,
+    undoPendingSelectionDelete,
     updateLastMessagePreviewAfterDelete,
   ]);
 
@@ -376,6 +375,7 @@ export function useConversationActions(sources: ConversationActionsSources): Con
   }, [swipeOffsetX]);
 
   return {
+    updateLastMessagePreviewAfterDelete,
     updateLastMessagePreviewAfterEdit,
     syncConversationCacheMessages,
     animateDeleteMessage,

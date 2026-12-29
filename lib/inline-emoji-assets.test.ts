@@ -4,7 +4,8 @@ import sharp from "sharp";
 import assets from "./client/inline-emoji-assets.json";
 import { ALL_AVAILABLE_REACTIONS } from "@/app/app/(chats)/constants";
 import { DEFAULT_ANIMATED_EMOJIS } from "./client/default-animated-emojis";
-import { getTelegramEmojiGifUrl, TELEGRAM_COMPOSER_EMOJIS } from "./client/telegram-emoji-gifs";
+import { emojiKey, telemoji } from "./telemoji";
+import { getTelegramEmojiGifUrl } from "./client/telegram-emoji-gifs";
 
 it.skipIf(!existsSync("public"+assets["big-smile.gif"].preview))("keeps padding transparent on every frame of non-square emoji",async()=>{
  for(const [name,axis] of [['big-smile.gif','row'],['thumbs-up.gif','column']] as const){
@@ -26,14 +27,15 @@ it.skipIf(!existsSync("public"+assets["nerd.gif"].large))("provides separate sha
   expect((await sharp('public'+asset.largeStill).metadata()).width).toBe(320);
  }
 });
-it("removes the three unavailable reactions without removing animated ones",()=>{
- for(const emoji of ['🤨','🎁','👽'])expect(ALL_AVAILABLE_REACTIONS).not.toContain(emoji);
- for(const emoji of ['❤️','👍','😁'])expect(ALL_AVAILABLE_REACTIONS).toContain(emoji);
+it("only offers reactions with matching artwork",()=>{
+ for(const emoji of ['🎁','👽'])expect(ALL_AVAILABLE_REACTIONS).not.toContain(emoji);
+ for(const emoji of ['❤️','👍','😁','🤨','🤡'])expect(ALL_AVAILABLE_REACTIONS).toContain(emoji);
 });
 it.skipIf(!existsSync("public"+assets["big-smile.gif"].preview))("offers only real animations in Default",async()=>{
  expect(DEFAULT_ANIMATED_EMOJIS.length).toBeGreaterThan(0);
- expect(DEFAULT_ANIMATED_EMOJIS.length).toBeLessThan(new Set(TELEGRAM_COMPOSER_EMOJIS).size);
+ expect(DEFAULT_ANIMATED_EMOJIS.length).toBeGreaterThanOrEqual(842);
  for(const emoji of DEFAULT_ANIMATED_EMOJIS){
+  if(telemoji[emojiKey(emoji)])continue;
   const filename=getTelegramEmojiGifUrl(emoji)!.split('/').pop()!;
   const asset=(assets as Record<string,{preview:string;animated:boolean}>)[filename];
   expect(asset.animated).toBe(true);

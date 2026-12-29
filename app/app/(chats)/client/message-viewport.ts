@@ -9,20 +9,19 @@ import { dayKeyFromIso } from "./message-presentation";
 import { SCROLL_TO_BOTTOM_BUTTON_THRESHOLD, MOBILE_CHAT_HEADER_HIDE_DISTANCE } from "./config";
 import { decryptedPayloadFailureCache } from "./chat-cache";
 
+const standalone = (message: DecryptedMessage) =>
+  message.systemPayload?.eventType === "call" || message.systemPayload?.eventType === "gift";
+
 export interface RenderedMessagesViewContext {
   selfId: string | null;
   selfProfile: SelfProfile | null;
   currentUserIdRef: React.RefObject<string | null>;
   messages: DecryptedMessage[];
-  messagesViewportHeight: number;
   activeConversation: ConversationResponse | null;
-  messageVerticalOffset: number;
-  bannersHeight: number;
-  messageOffsets: { offsets: number[]; totalHeight: number; };
   virtualMessages: { message: DecryptedMessage; index: number; top: number; }[];
 }
 
-export function renderedMessagesView({ selfId, selfProfile, currentUserIdRef, messages, messagesViewportHeight, activeConversation, messageVerticalOffset, bannersHeight, messageOffsets, virtualMessages }: RenderedMessagesViewContext): { message: DecryptedMessage; index: number; top: number; chainWithPrevious: boolean; chainWithNext: boolean; showDateSeparator: boolean; rowSpacingClassName: string; }[] {
+export function renderedMessagesView({ selfId, selfProfile, currentUserIdRef, messages, activeConversation, virtualMessages }: RenderedMessagesViewContext): { message: DecryptedMessage; index: number; top: number; chainWithPrevious: boolean; chainWithNext: boolean; showDateSeparator: boolean; rowSpacingClassName: string; }[] {
   const currentUserId = selfId ?? selfProfile?.id ?? currentUserIdRef.current ?? "";
 
   const isMessageVisible = (msg: typeof messages[0]) => {
@@ -38,54 +37,6 @@ export function renderedMessagesView({ selfId, selfProfile, currentUserIdRef, me
     return null;
   };
 
-  if (messagesViewportHeight <= 0) {
-    // ResizeObserver has not measured the viewport yet. A cached conversation
-    // may contain hundreds of rows; mount only the latest screenful until then.
-    const start = Math.max(0, messages.length - 32);
-    return messages.slice(start).map((message, offset) => {
-      const index = start + offset;
-      const previousMessage = getPreviousVisibleMessage(index);
-      const nextMessage = index < messages.length - 1 ? messages[index + 1] : null;
-      const dayKey = dayKeyFromIso(message.createdAt);
-      const nextDayKey = nextMessage ? dayKeyFromIso(nextMessage.createdAt) : null;
-      const isCurrentVisible = isMessageVisible(message);
-      let showDateSeparator = isCurrentVisible && (!previousMessage || dayKeyFromIso(previousMessage.createdAt) !== dayKey);
-      if (showDateSeparator && !previousMessage) {
-        const communityCreatedAt = activeConversation?.chatType === "group"
-          ? activeConversation.group?.createdAt
-          : activeConversation?.chatType === "channel"
-            ? activeConversation.channel?.createdAt
-            : null;
-        if (communityCreatedAt) {
-          const communityDayKey = dayKeyFromIso(communityCreatedAt);
-          if (communityDayKey === dayKey) {
-            showDateSeparator = false;
-          }
-        }
-      }
-      const chainWithPrevious = Boolean(
-        previousMessage &&
-        previousMessage.senderId === message.senderId && previousMessage.systemPayload?.eventType !== "call" && message.systemPayload?.eventType !== "call" &&
-        dayKeyFromIso(previousMessage.createdAt) === dayKey,
-      );
-      const chainWithNext = Boolean(nextMessage && nextMessage.senderId === message.senderId && nextMessage.systemPayload?.eventType !== "call" && message.systemPayload?.eventType !== "call" && nextDayKey === dayKey);
-      const rowSpacingClassName = showDateSeparator
-        ? "pb-2"
-        : chainWithNext
-          ? "pb-[2px]"
-          : "pb-2";
-
-      return {
-        message,
-        index,
-        top: messageVerticalOffset + bannersHeight + (messageOffsets.offsets[index] ?? 0),
-        chainWithPrevious,
-        chainWithNext,
-        showDateSeparator,
-        rowSpacingClassName,
-      };
-    });
-  }
   return virtualMessages.map(({ message, index, top }) => {
     const prevMessage = getPreviousVisibleMessage(index);
     const nextMessage = index < messages.length - 1 ? messages[index + 1] : null;
@@ -107,9 +58,9 @@ export function renderedMessagesView({ selfId, selfProfile, currentUserIdRef, me
       }
     }
     const chainWithPrevious = Boolean(
-      prevMessage && prevMessage.senderId === message.senderId && prevMessage.systemPayload?.eventType !== "call" && message.systemPayload?.eventType !== "call" && dayKeyFromIso(prevMessage.createdAt) === dayKey,
+      prevMessage && prevMessage.senderId === message.senderId && !standalone(prevMessage) && !standalone(message) && dayKeyFromIso(prevMessage.createdAt) === dayKey,
     );
-    const chainWithNext = Boolean(nextMessage && nextMessage.senderId === message.senderId && nextMessage.systemPayload?.eventType !== "call" && message.systemPayload?.eventType !== "call" && nextDayKey === dayKey);
+    const chainWithNext = Boolean(nextMessage && nextMessage.senderId === message.senderId && !standalone(nextMessage) && !standalone(message) && nextDayKey === dayKey);
     const rowSpacingClassName = showDateSeparator
       ? "pb-2"
       : chainWithNext
@@ -148,7 +99,20 @@ export function restoreConversationReadingPosition({ chatScrollRef, messagesView
   const chat = chatScrollRef.current;
   const viewport = messagesViewportRef.current;
   const canvas = viewport?.querySelector<HTMLElement>("[data-chat-message-canvas]");
-  if (!chat || chat.link !== selectedLink || !activeConversation || !viewport || !canvas || !messages.length) return;
+  if (!chat || chat.link !== selectedLink || !activeConversation || !viewport || !canvas) return;
+
+  // Empty communities still render creation/join banners in the canvas. They
+  // need the same bottom alignment as messages, including the composer inset.
+  if (!messages.length) {
+    if (loadingConversation) return;
+    userScrolledUpRef.current = false;
+    userSentMessageRef.current = false;
+    chat.initial = false;
+    chatReadingPositionsRef.current.delete(chat.key);
+    scrollMessagesToBottom("auto");
+    setShowScrollToBottomButton(false);
+    return;
+  }
 
   const last = messages[messages.length - 1];
   const lastMessageId = last.localId ?? last.id;

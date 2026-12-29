@@ -9,6 +9,12 @@ export { ApiRequestError } from "./api-error";
 let forcedLogoutInProgress = false;
 let csrfInitialization: Promise<string> | null = null;
 let sessionValidation: Promise<boolean | null> | null = null;
+// This document still owns the previous user's UI until location.replace commits.
+let accountHandoff = false;
+export function beginAccountHandoff() {
+  accountHandoff = true;
+  pendingInformation.clear();
+}
 function activeAccount() {
   try { return window.localStorage?.getItem("eclipse:active-user-id") ?? ""; } catch { return ""; }
 }
@@ -76,9 +82,9 @@ function shouldForceLogout(pathname: string, error?: string) {
 
   if (pathname === "/api/auth/me") return true;
 
-  // A wrong password or TOTP code does not mean the authenticated session died.
-  if (["/api/settings/verify-password", "/api/settings/password", "/api/settings/totp"].includes(pathname) &&
-      ["Неверный пароль", "Текущий пароль неверный", "Неверный код подтверждения"].includes(error ?? "")) return false;
+  // A wrong password, TOTP code, or email confirmation code does not mean the authenticated session died.
+  if (["/api/settings/verify-password", "/api/settings/password", "/api/settings/totp", "/api/settings/email"].includes(pathname) &&
+      ["Неверный пароль", "Текущий пароль неверный", "Неверный код подтверждения", "Введите действующий код 2FA", "Неверный или истекший код"].includes(error ?? "")) return false;
 
   // Do not force-logout on auth entry endpoints where 401 is part of normal UX.
   if (
@@ -185,6 +191,7 @@ async function performApiRequest<T>(
   url: string,
   init?: RequestInit & { skipCsrf?: boolean; timeoutMs?: number },
 ) {
+  if (accountHandoff) throw cancelledSessionRequest();
   const requestAccount = activeAccount();
   const startedOnAuthPage = typeof window !== "undefined" && isAuthPagePath(window.location.pathname);
   const normalizedUrl = normalizeRequestUrl(url);
@@ -200,6 +207,7 @@ async function performApiRequest<T>(
   try {
   if (method !== "GET" && method !== "HEAD" && !init?.skipCsrf) {
     const csrfToken = await ensureCsrfToken();
+    if (accountHandoff || (requestAccount && requestAccount !== activeAccount())) throw cancelledSessionRequest();
     headers.set("X-CSRF-Token", csrfToken);
   }
 
@@ -254,6 +262,7 @@ async function performApiRequest<T>(
     contentType.includes("text/html") &&
     normalizedUrl.startsWith("/api/");
   if (isLikelyHtml404 && normalizedUrl !== url) {
+    if (accountHandoff || (requestAccount && requestAccount !== activeAccount())) throw cancelledSessionRequest();
     res = await fetch(url, {
       ...init,
       headers,
@@ -284,13 +293,13 @@ async function performApiRequest<T>(
 
   const pathname = getPathname(normalizedUrl);
   // Requests from the previous account must never update the newly selected account or log it out.
-  if (requestAccount && requestAccount !== activeAccount()) throw cancelledSessionRequest();
+  if (accountHandoff || (requestAccount && requestAccount !== activeAccount())) throw cancelledSessionRequest();
   if (res.status === 401 && (forcedLogoutInProgress || (startedOnAuthPage && !pathname.startsWith("/api/auth/login") && !pathname.startsWith("/api/auth/email") && !pathname.startsWith("/api/auth/register") && !pathname.startsWith("/api/auth/password-reset")))) {
     throw cancelledSessionRequest();
   }
   if (res.status === 401 && shouldForceLogout(pathname, parsed?.error)) {
     const valid = await sessionIsStillValid();
-    if (requestAccount && requestAccount !== activeAccount()) throw cancelledSessionRequest();
+    if (accountHandoff || (requestAccount && requestAccount !== activeAccount())) throw cancelledSessionRequest();
     if (valid === false) {
       await forceLogoutAndRedirect();
       throw cancelledSessionRequest();

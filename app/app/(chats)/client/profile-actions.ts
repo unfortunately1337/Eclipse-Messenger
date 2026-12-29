@@ -1,4 +1,5 @@
 "use client";
+import type { ProfileTab } from "../types";
 
 import { type ConversationResponse, type ChatSummary, type ProfilePreview, type GroupModalData, type CreateChatKind, type SelfProfile, type CreateChatDraft, type CreateChatStep, type DecryptedMessage, type ConversationChatType, type ContactResponse } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
@@ -11,6 +12,7 @@ import { broadcastProfileUpdated } from "@/lib/client/local-updates";
 import { splitContactAliasParts } from "../helpers";
 import { readProfileDetailsMemoryCache, loadProfilePersistentCache, writeProfileDetailsMemoryCache, saveProfilePersistentCache } from "./chat-cache";
 import { isLikelyPublicLink } from "./message-links";
+import { beginProfileOpen, profileOpenAborted, profileOpenDenied, showProfileOpenFailure } from "./profile-open-navigation";
 import { GROUP_MODAL_CACHE_TTL_MS, CONTACTS_FOR_ADD_CACHE_TTL_MS } from "./config";
 
 export interface OpenProfileModalActionContext {
@@ -22,8 +24,12 @@ export interface OpenProfileModalActionContext {
   setContactEditorOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setContactEditorTarget: React.Dispatch<React.SetStateAction<{ link: string; displayName: string; avatarUrl?: string | null | undefined; } | null>>;
   setProfileSubView: React.Dispatch<React.SetStateAction<"qrcode" | "contact_editor" | "secret_chat" | null>>;
-  setProfileActiveTab: React.Dispatch<React.SetStateAction<"voice" | "music" | "members" | "media" | "files" | "links">>;
+  setProfileActiveTab: React.Dispatch<React.SetStateAction<ProfileTab>>;
   setContactExists: React.Dispatch<React.SetStateAction<boolean>>;
+  setContactDetailsReady?: (ready: boolean) => void;
+  isCurrentAccount?: () => boolean;
+  preserveOpenDetails?: boolean;
+  closeFailedDetails?: () => void;
   setContactFirstName: React.Dispatch<React.SetStateAction<string>>;
   setContactLastName: React.Dispatch<React.SetStateAction<string>>;
   setContactEditorInitial: React.Dispatch<React.SetStateAction<{ firstName: string; lastName: string; } | null>>;
@@ -41,8 +47,8 @@ export interface OpenProfileModalActionContext {
   setProfileModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-export async function openProfileModalAction({ activeConversation, activeChat, detailsTargetRef, setProfileOpenedExternally, showDetailsPanel, setContactEditorOpen, setContactEditorTarget, setProfileSubView, setProfileActiveTab, setContactExists, setContactFirstName, setContactLastName, setContactEditorInitial, setProfileData, t, setProfileLoading, setProfileError, setProfileMoreOpen, selfId, chats, setContactMessage, setInspectedDetailsEntity, setChats, setDesktopDetailsPanelOpen, setProfileModalOpen }: OpenProfileModalActionContext, link: string, external = true): Promise<void> {
-  if (!link) return;
+export async function openProfileModalAction({ activeConversation, activeChat, detailsTargetRef, isCurrentAccount, preserveOpenDetails, closeFailedDetails, setContactDetailsReady, setProfileOpenedExternally, showDetailsPanel, setContactEditorOpen, setContactEditorTarget, setProfileSubView, setProfileActiveTab, setContactExists, setContactFirstName, setContactLastName, setContactEditorInitial, setProfileData, t, setProfileLoading, setProfileError, setProfileMoreOpen, selfId, chats, setContactMessage, setInspectedDetailsEntity, setChats, setDesktopDetailsPanelOpen, setProfileModalOpen }: OpenProfileModalActionContext, link: string, external = true): Promise<void> {
+  if (!link || (isCurrentAccount && !isCurrentAccount())) return;
   let targetLink = link.trim().replace(/^@+/, "");
   const lower = targetLink.toLowerCase();
   if (!targetLink) return;
@@ -50,26 +56,32 @@ export async function openProfileModalAction({ activeConversation, activeChat, d
     targetLink = (activeConversation?.peer?.link || (activeChat as any)?.peer?.link || "").replace(/^@+/, "");
     if (!targetLink) return;
   }
-  detailsTargetRef.current = { kind: "direct", link: targetLink };
-  const isCurrent = () => detailsTargetRef.current?.kind === "direct" && detailsTargetRef.current.link === targetLink;
+  const target = { kind: "direct" as const, link: targetLink };
+  const opening = beginProfileOpen(detailsTargetRef, target, isCurrentAccount);
+  const isCurrent = opening.isCurrent;
 
-  setProfileOpenedExternally(external);
-  showDetailsPanel("direct", targetLink);
-  setContactEditorOpen(false);
-  setContactEditorTarget(null);
-  setProfileSubView(null);
-  setProfileActiveTab((prev) => (prev === "members" ? "media" : prev));
+  const open = () => {
+    if (!opening.activate()) return;
+    setProfileOpenedExternally(external);
+    showDetailsPanel("direct", targetLink);
+    setContactEditorOpen(false);
+    setContactEditorTarget(null);
+    setProfileSubView(null);
+    setProfileActiveTab(lower === ECLIPSE_DIALOG_LINK || lower === "saved" ? "media" : "gifts");
 
-  // Reset contact state immediately to avoid showing previous user's contact details
-  setContactExists(false);
-  setContactFirstName("");
-  setContactLastName("");
-  setContactEditorInitial({
-    firstName: "",
-    lastName: "",
-  });
+    // Reset contact state immediately to avoid showing previous user's contact details
+    setContactExists(false);
+    setContactFirstName("");
+    setContactLastName("");
+    setContactEditorInitial({
+      firstName: "",
+      lastName: "",
+    });
+  };
 
   if (lower === ECLIPSE_DIALOG_LINK || lower === "saved") {
+    open();
+    setContactDetailsReady?.(true);
     const saved = lower === "saved";
     setProfileData({
       id: saved ? "saved" : "eclipse-system",
@@ -164,37 +176,61 @@ export async function openProfileModalAction({ activeConversation, activeChat, d
     };
   })();
 
-  setProfileData(seedProfile);
-  setContactEditorTarget({
-    link: seedProfile.link,
-    displayName: seedProfile.displayName,
-    avatarUrl: seedProfile.avatarUrl ?? null,
-  });
-  if (cachedProfile?.contact?.exists) {
-    setContactExists(true);
-    const draftParts = splitContactAliasParts(cachedProfile.contact.contact?.alias ?? cachedProfile.profile.displayName);
-    setContactFirstName(draftParts.firstName);
-    setContactLastName(draftParts.lastName);
-    setContactEditorInitial({
-      firstName: draftParts.firstName.trim(),
-      lastName: draftParts.lastName.trim(),
+  const deferOpen = !seedProfile.id || Boolean(preserveOpenDetails && !opening.sameTarget() && !isFreshProfile);
+  if (!deferOpen) {
+    open();
+    setProfileData(seedProfile);
+    setContactEditorTarget({
+      link: seedProfile.link,
+      displayName: seedProfile.displayName,
+      avatarUrl: seedProfile.avatarUrl ?? null,
     });
-  }
+    if (cachedProfile?.contact?.exists) {
+      setContactExists(true);
+      const draftParts = splitContactAliasParts(cachedProfile.contact.contact?.alias ?? cachedProfile.profile.displayName);
+      setContactFirstName(draftParts.firstName);
+      setContactLastName(draftParts.lastName);
+      setContactEditorInitial({
+        firstName: draftParts.firstName.trim(),
+        lastName: draftParts.lastName.trim(),
+      });
+    }
 
-  setProfileLoading(!cachedProfile && seedProfile.id === "");
-  setProfileError(null);
-  setContactMessage(null);
+    setProfileLoading(false);
+    setContactDetailsReady?.(isFreshProfile);
+    setProfileError(null);
+    setContactMessage(null);
+  }
 
   if (isFreshProfile) {
     return;
   }
 
+  let published = false;
   try {
-    const [profile, contact] = await Promise.all([
-      apiRequest<ProfilePreview>(`/api/profile/${encodeURIComponent(targetLink)}`, { method: "GET" }),
-      apiRequest<ContactResponse>(`/api/contacts/${encodeURIComponent(targetLink)}`, { method: "GET" }).catch(() => ({ exists: false, contact: null })),
-    ]);
+    const profileRequest = apiRequest<ProfilePreview>("/api/profile/" + encodeURIComponent(targetLink), { method: "GET" });
+    const contactRequest = apiRequest<ContactResponse>("/api/contacts/" + encodeURIComponent(targetLink), { method: "GET" }).catch(() => null);
+    const profile = await profileRequest;
     if (!isCurrent()) return;
+
+    // The returned profile has already passed server-side access checks. Contact aliases
+    // and editing controls can wait independently without withholding that profile.
+    published = true;
+    if (deferOpen) {
+      open();
+      setProfileError(null);
+      setContactMessage(null);
+      setContactDetailsReady?.(false);
+    }
+    setProfileData(profile);
+    setInspectedDetailsEntity((current) =>
+      current?.type === "direct" && current.link === targetLink ? { ...current, link: profile.link } : current,
+    );
+    setContactEditorTarget({ link: profile.link, displayName: profile.displayName, avatarUrl: profile.avatarUrl ?? null });
+    setProfileLoading(false);
+
+    const contact = await contactRequest;
+    if (!isCurrent() || !contact || (contact.exists && !contact.contact)) return;
 
     const snapshot = { savedAt: Date.now(), profile, contact };
     writeProfileDetailsMemoryCache(selfId, targetLink, snapshot);
@@ -214,11 +250,7 @@ export async function openProfileModalAction({ activeConversation, activeChat, d
       }
     }
 
-    setProfileData(profile);
-    setInspectedDetailsEntity((current) =>
-      current?.type === "direct" && current.link === targetLink ? { ...current, link: profile.link } : current,
-    );
-    setContactEditorTarget({ link: profile.link, displayName: profile.displayName, avatarUrl: profile.avatarUrl ?? null });
+    setContactDetailsReady?.(true);
     if (contact.exists && contact.contact) {
       setContactExists(true);
       const draftParts = splitContactAliasParts(contact.contact.alias);
@@ -265,28 +297,27 @@ export async function openProfileModalAction({ activeConversation, activeChat, d
       )
     );
   } catch (error) {
-    if (isCurrent() && !cachedProfile && seedProfile.id === "") {
-      setProfileData(null);
-      setContactEditorTarget(null);
-      setDesktopDetailsPanelOpen(false);
-      setInspectedDetailsEntity(null);
-      setProfileModalOpen(false);
-      const msg = error instanceof Error ? error.message : t("Не удалось загрузить профиль");
-      setProfileError(msg);
-      showAppToast({
-        type: "error",
-        title: t("Пользователь не найден"),
-        description: t("Пользователь @{0} не найден или не существует.", { 0: targetLink }),
-        durationMs: 4000,
-      });
+    if (!published && isCurrent() && !profileOpenAborted(error) &&
+        (deferOpen || (!cachedProfile && seedProfile.id === "") || profileOpenDenied(error))) {
+      if (opening.hasOpened()) {
+        if (closeFailedDetails) closeFailedDetails();
+        else { setDesktopDetailsPanelOpen(false); setInspectedDetailsEntity(null); setProfileModalOpen(false); }
+        setProfileData(null);
+        setContactEditorTarget(null);
+        setProfileError(null);
+      }
+      showProfileOpenFailure(error, seedProfile.isBot ? "bot" : "direct", t);
     }
   } finally {
-    if (isCurrent()) setProfileLoading(false);
+    if (!published && opening.hasOpened() && isCurrent()) setProfileLoading(false);
   }
 }
 
 export interface OpenGroupModalActionContext {
   detailsTargetRef: React.RefObject<{ kind: "direct" | "group" | "channel"; link: string; } | null>;
+  isCurrentAccount?: () => boolean;
+  preserveOpenDetails?: boolean;
+  closeFailedDetails?: () => void;
   groupMembersReturnViewRef: React.RefObject<"settings" | null>;
   showDetailsPanel: (kind: "direct" | "group" | "channel", link: string) => void;
   setGroupNameEditing: React.Dispatch<React.SetStateAction<boolean>>;
@@ -294,7 +325,7 @@ export interface OpenGroupModalActionContext {
   setGroupModalError: React.Dispatch<React.SetStateAction<string | null>>;
   setContactMessage: React.Dispatch<React.SetStateAction<string | null>>;
   setGroupSubView: React.Dispatch<React.SetStateAction<"type" | "members" | "settings" | "qrcode" | "reactions" | "admins" | "add_members" | null>>;
-  setProfileActiveTab: React.Dispatch<React.SetStateAction<"voice" | "music" | "members" | "media" | "files" | "links">>;
+  setProfileActiveTab: React.Dispatch<React.SetStateAction<ProfileTab>>;
   groupModalCacheRef: React.RefObject<Map<string, { savedAt: number; data: GroupModalData; }>>;
   activeGroupModalSeed: GroupModalData | null;
   chats: ChatSummary[];
@@ -309,17 +340,22 @@ export interface OpenGroupModalActionContext {
   t: (source: string, values?: TranslationValues | undefined) => string;
 }
 
-export async function openGroupModalAction({ detailsTargetRef, groupMembersReturnViewRef, showDetailsPanel, setGroupNameEditing, setContactEditorOpen, setGroupModalError, setContactMessage, setGroupSubView, setProfileActiveTab, groupModalCacheRef, activeGroupModalSeed, chats, setGroupModalData, setGroupNameDraft, setGroupDescriptionDraft, setGroupAvatarDraft, setGroupIsPublicDraft, setGroupLinkDraft, setGroupModalLoading, groupDetailsInFlightRef, t }: OpenGroupModalActionContext, link: string, options?: { forceRefresh?: boolean }): Promise<void> {
-  detailsTargetRef.current = { kind: "group", link };
-  const isCurrent = () => detailsTargetRef.current?.kind === "group" && detailsTargetRef.current.link === link;
-  groupMembersReturnViewRef.current = null;
-  showDetailsPanel("group", link);
-  setGroupNameEditing(false);
-  setContactEditorOpen(false);
-  setGroupModalError(null);
-  setContactMessage(null);
-  setGroupSubView(null);
-  setProfileActiveTab("members");
+export async function openGroupModalAction({ detailsTargetRef, isCurrentAccount, preserveOpenDetails, closeFailedDetails, groupMembersReturnViewRef, showDetailsPanel, setGroupNameEditing, setContactEditorOpen, setGroupModalError, setContactMessage, setGroupSubView, setProfileActiveTab, groupModalCacheRef, activeGroupModalSeed, chats, setGroupModalData, setGroupNameDraft, setGroupDescriptionDraft, setGroupAvatarDraft, setGroupIsPublicDraft, setGroupLinkDraft, setGroupModalLoading, groupDetailsInFlightRef, t }: OpenGroupModalActionContext, link: string, options?: { forceRefresh?: boolean }): Promise<void> {
+  link = link.trim().replace(/^@+/, "").toLowerCase();
+  if (!link || !(isCurrentAccount?.() ?? true)) return;
+  const opening = beginProfileOpen(detailsTargetRef, { kind: "group", link }, isCurrentAccount);
+  const isCurrent = opening.isCurrent;
+  const open = (canonical = link) => {
+    if (!opening.activate(canonical)) return;
+    groupMembersReturnViewRef.current = null;
+    showDetailsPanel("group", canonical);
+    setGroupNameEditing(false);
+    setContactEditorOpen(false);
+    setGroupModalError(null);
+    setContactMessage(null);
+    setGroupSubView(null);
+    setProfileActiveTab("members");
+  };
   const cached = groupModalCacheRef.current.get(link);
   const seeded = activeGroupModalSeed?.group.link === link ? activeGroupModalSeed : null;
   const fallbackGroupChat = chats.find((c) => c.link === link && c.chatType === "group");
@@ -338,14 +374,16 @@ export async function openGroupModalAction({ detailsTargetRef, groupMembersRetur
   } : null;
   const immediate = cached?.data ?? seeded ?? fallbackSeed;
   const isFresh = cached ? (Date.now() - cached.savedAt <= GROUP_MODAL_CACHE_TTL_MS && (cached.data.members?.length ?? 0) > 0) : false;
-  if (immediate) {
+  const deferOpen = Boolean(preserveOpenDetails && !opening.sameTarget() && !(cached && isFresh && !options?.forceRefresh));
+  if (!deferOpen) open();
+  if (!deferOpen && immediate) {
     setGroupModalData(immediate);
     setGroupNameDraft(immediate.group.name ?? "");
     setGroupDescriptionDraft(immediate.group.description ?? "");
     setGroupAvatarDraft(immediate.group.avatarUrl ?? null);
     setGroupIsPublicDraft(Boolean(immediate.group.isPublic));
     setGroupLinkDraft(immediate.group.link ?? "");
-  } else {
+  } else if (!deferOpen) {
     setGroupModalData(null);
     setGroupNameDraft("");
     setGroupDescriptionDraft("");
@@ -353,11 +391,8 @@ export async function openGroupModalAction({ detailsTargetRef, groupMembersRetur
     setGroupIsPublicDraft(false);
     setGroupLinkDraft("");
   }
-  setGroupModalLoading(!immediate);
+  if (!deferOpen) setGroupModalLoading(!immediate);
   if (cached && isFresh && !options?.forceRefresh) {
-    return;
-  }
-  if (groupDetailsInFlightRef.current.has(link) && immediate && !options?.forceRefresh) {
     return;
   }
   groupDetailsInFlightRef.current.add(link);
@@ -366,8 +401,9 @@ export async function openGroupModalAction({ detailsTargetRef, groupMembersRetur
       method: "GET",
       cache: "no-store",
     });
-    groupModalCacheRef.current.set(link, { savedAt: Date.now(), data });
     if (!isCurrent()) return;
+    groupModalCacheRef.current.set(link, { savedAt: Date.now(), data });
+    if (deferOpen) open(data.group.link);
     setGroupModalData(data);
     setGroupNameDraft(data.group.name ?? "");
     setGroupDescriptionDraft(data.group.description ?? "");
@@ -375,13 +411,13 @@ export async function openGroupModalAction({ detailsTargetRef, groupMembersRetur
     setGroupIsPublicDraft(Boolean(data.group.isPublic));
     setGroupLinkDraft(data.group.link ?? "");
   } catch (error) {
-    if (isCurrent() && !immediate) {
-      setGroupModalData(null);
-      setGroupModalError(error instanceof Error ? error.message : t("Не удалось загрузить группу"));
+    if (isCurrent() && !profileOpenAborted(error) && (deferOpen || !immediate || profileOpenDenied(error))) {
+      if (opening.hasOpened()) { closeFailedDetails?.(); setGroupModalData(null); setGroupModalError(null); }
+      showProfileOpenFailure(error, "group", t);
     }
   } finally {
     groupDetailsInFlightRef.current.delete(link);
-    if (isCurrent()) setGroupModalLoading(false);
+    if (opening.hasOpened() && isCurrent()) setGroupModalLoading(false);
   }
 }
 

@@ -6,7 +6,7 @@ vi.mock("./redis", () => ({ redis: {
   setIfAbsent: async (key: string, token: string) => { if (mocks.store.has(key)) return false; mocks.store.set(key, token); return true; },
   compareAndDelete: async (key: string, token: string) => { if (mocks.store.get(key) === token) return mocks.store.delete(key); return false; },
 } }));
-vi.mock("./beams", () => ({ publishBeamsCallToUser: mocks.publish }));
+vi.mock("./web-push", () => ({ publishCallPush: mocks.publish }));
 import { deliverCallNotification } from "./call-notifications";
 import type { CallRecord } from "./calls";
 const call = (): CallRecord => ({ id: "id", kind: "direct", mode: "audio", status: "ringing", chatId: "chat", link: "bob", callerId: "alice", invitedIds: ["alice", "bob"], parties: {}, createdAt: Date.now(), startedAt: null, expiresAt: Date.now() + 45000, revision: 1 });

@@ -1,20 +1,23 @@
 "use client";
+import type { ProfileTab } from "../types";
 
 import { type GroupModalData, type ConversationResponse, type ChannelModalData, type ChatSummary, type ChatSearchChannel, type ConversationChatType, type DecryptedMessage, type ProfilePreview, type GroupMember, type ContactResponse } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { ChangeEvent } from "react";
+import { withArtworkCrop, type ArtworkSelection } from "@/lib/artwork-crop";
 import { apiRequest } from "@/lib/client/http";
+import { ApiRequestError } from "@/lib/client/api-error";
 import { showAppToast, appToast as toast } from "@/lib/client/app-toast";
 import { ECLIPSE_DIALOG_LINK } from "@/lib/eclipse-system";
 import { broadcastProfileUpdated } from "@/lib/client/local-updates";
 import { splitContactAliasParts } from "../helpers";
-import { GROUP_AVATAR_LIMITS, HEIC_IMAGE_TYPES, isGifFile, CHANNEL_AVATAR_LIMITS } from "./media-files";
-import { convertHeicToJpeg, getVideoDurationMs } from "./media-recording";
+import { GROUP_AVATAR_LIMITS, isGifFile, CHANNEL_AVATAR_LIMITS } from "./media-files";
+import { getVideoDurationMs } from "./media-recording";
 import { isLikelyPublicLink } from "./message-links";
 import { decryptedPayloadFailureCache, readProfileDetailsMemoryCache, loadProfilePersistentCache, writeProfileDetailsMemoryCache, saveProfilePersistentCache } from "./chat-cache";
 import { GROUP_MODAL_CACHE_TTL_MS, CHANNEL_MODAL_CACHE_TTL_MS } from "./config";
 import { contactDisplayName } from "./profile-primitives";
+import { beginProfileOpen, profileOpenAborted, profileOpenDenied, showProfileOpenFailure } from "./profile-open-navigation";
 
 export interface AddMembersToGroupActionContext {
   groupModalData: GroupModalData | null;
@@ -243,46 +246,39 @@ export interface OnGroupAvatarSelectedActionContext {
   setGroupAvatarDraft: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
-export async function onGroupAvatarSelectedAction({ setErrorText, t, uploadMediaFile, setGroupAvatarDraft }: OnGroupAvatarSelectedActionContext, event: ChangeEvent<HTMLInputElement>): Promise<void> {
-  const file = event.target.files?.[0];
-  event.target.value = "";
-  if (!file) return;
+export async function onGroupAvatarSelectedAction({ setErrorText, t, uploadMediaFile, setGroupAvatarDraft }: OnGroupAvatarSelectedActionContext, { file, crop }: ArtworkSelection): Promise<void> {
   const limits = GROUP_AVATAR_LIMITS;
-  let uploadFile = file;
   try {
-    if (HEIC_IMAGE_TYPES.has(uploadFile.type)) {
-      uploadFile = await convertHeicToJpeg(uploadFile);
-    }
-    const isVideo = uploadFile.type.startsWith("video/");
+    const isVideo = file.type.startsWith("video/");
 
     if (isVideo) {
-      if (uploadFile.size > limits.videoMaxBytes) {
+      if (file.size > limits.videoMaxBytes) {
         setErrorText(t("Видео слишком большое. Максимум {0} МБ.", { 0: Math.round(limits.videoMaxBytes / 1024 / 1024) }));
         return;
       }
-      const durationMs = await getVideoDurationMs(uploadFile);
+      const durationMs = await getVideoDurationMs(file);
       if (durationMs > limits.maxDurationMs) {
         setErrorText(t("Видео слишком длинное. Максимум {0} сек.", { 0: Math.round(limits.maxDurationMs / 1000) }));
         return;
       }
-      const uploaded = await uploadMediaFile(uploadFile, "video", durationMs);
-      setGroupAvatarDraft(uploaded.url);
+      const uploaded = await uploadMediaFile(file, "video", durationMs);
+      setGroupAvatarDraft(withArtworkCrop(uploaded.url, crop));
 
       return;
     }
 
-    if (!uploadFile.type.startsWith("image/")) {
+    if (!file.type.startsWith("image/")) {
       setErrorText(t("Выберите изображение, GIF или видео для аватара группы"));
       return;
     }
 
-    if (uploadFile.size > limits.imageMaxBytes) {
+    if (file.size > limits.imageMaxBytes) {
       setErrorText(t("Файл слишком большой. Максимум {0} МБ.", { 0: Math.round(limits.imageMaxBytes / 1024 / 1024) }));
       return;
     }
 
-    const uploaded = await uploadMediaFile(uploadFile, "image");
-    setGroupAvatarDraft(uploaded.url);
+    const uploaded = await uploadMediaFile(file, "image");
+    setGroupAvatarDraft(withArtworkCrop(uploaded.url, crop));
 
   } catch {
     setErrorText(isGifFile(file) ? t("Не удалось обработать GIF") : t("Не удалось обработать файл"));
@@ -296,46 +292,39 @@ export interface OnChannelAvatarSelectedActionContext {
   setChannelAvatarDraft: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
-export async function onChannelAvatarSelectedAction({ setErrorText, t, uploadMediaFile, setChannelAvatarDraft }: OnChannelAvatarSelectedActionContext, event: ChangeEvent<HTMLInputElement>): Promise<void> {
-  const file = event.target.files?.[0];
-  event.target.value = "";
-  if (!file) return;
+export async function onChannelAvatarSelectedAction({ setErrorText, t, uploadMediaFile, setChannelAvatarDraft }: OnChannelAvatarSelectedActionContext, { file, crop }: ArtworkSelection): Promise<void> {
   const limits = CHANNEL_AVATAR_LIMITS;
-  let uploadFile = file;
   try {
-    if (HEIC_IMAGE_TYPES.has(uploadFile.type)) {
-      uploadFile = await convertHeicToJpeg(uploadFile);
-    }
-    const isVideo = uploadFile.type.startsWith("video/");
+    const isVideo = file.type.startsWith("video/");
 
     if (isVideo) {
-      if (uploadFile.size > limits.videoMaxBytes) {
+      if (file.size > limits.videoMaxBytes) {
         setErrorText(t("Видео слишком большое. Максимум {0} МБ.", { 0: Math.round(limits.videoMaxBytes / 1024 / 1024) }));
         return;
       }
-      const durationMs = await getVideoDurationMs(uploadFile);
+      const durationMs = await getVideoDurationMs(file);
       if (durationMs > limits.maxDurationMs) {
         setErrorText(t("Видео слишком длинное. Максимум {0} сек.", { 0: Math.round(limits.maxDurationMs / 1000) }));
         return;
       }
-      const uploaded = await uploadMediaFile(uploadFile, "video", durationMs);
-      setChannelAvatarDraft(uploaded.url);
+      const uploaded = await uploadMediaFile(file, "video", durationMs);
+      setChannelAvatarDraft(withArtworkCrop(uploaded.url, crop));
 
       return;
     }
 
-    if (!uploadFile.type.startsWith("image/")) {
+    if (!file.type.startsWith("image/")) {
       setErrorText(t("Выберите изображение, GIF или видео для аватара канала"));
       return;
     }
 
-    if (uploadFile.size > limits.imageMaxBytes) {
+    if (file.size > limits.imageMaxBytes) {
       setErrorText(t("Файл слишком большой. Максимум {0} МБ.", { 0: Math.round(limits.imageMaxBytes / 1024 / 1024) }));
       return;
     }
 
-    const uploaded = await uploadMediaFile(uploadFile, "image");
-    setChannelAvatarDraft(uploaded.url);
+    const uploaded = await uploadMediaFile(file, "image");
+    setChannelAvatarDraft(withArtworkCrop(uploaded.url, crop));
 
   } catch {
     setErrorText(isGifFile(file) ? t("Не удалось обработать GIF") : t("Не удалось обработать файл"));
@@ -344,13 +333,16 @@ export async function onChannelAvatarSelectedAction({ setErrorText, t, uploadMed
 
 export interface OpenChannelModalActionContext {
   detailsTargetRef: React.RefObject<{ kind: "direct" | "group" | "channel"; link: string; } | null>;
+  isCurrentAccount?: () => boolean;
+  preserveOpenDetails?: boolean;
+  closeFailedDetails?: () => void;
   channelMembersReturnViewRef: React.RefObject<"settings" | null>;
   showDetailsPanel: (kind: "direct" | "group" | "channel", link: string) => void;
   setChannelNameEditing: React.Dispatch<React.SetStateAction<boolean>>;
   setContactEditorOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setChannelModalError: React.Dispatch<React.SetStateAction<string | null>>;
   setChannelSubView: React.Dispatch<React.SetStateAction<"type" | "subscribers" | "settings" | "qrcode" | "reactions" | "admins" | "add_subscribers" | null>>;
-  setProfileActiveTab: React.Dispatch<React.SetStateAction<"voice" | "music" | "members" | "media" | "files" | "links">>;
+  setProfileActiveTab: React.Dispatch<React.SetStateAction<ProfileTab>>;
   channelModalCacheRef: React.RefObject<Map<string, { savedAt: number; data: ChannelModalData; }>>;
   activeChannelModalSeed: ChannelModalData | null;
   chats: ChatSummary[];
@@ -368,16 +360,22 @@ export interface OpenChannelModalActionContext {
   t: (source: string, values?: TranslationValues | undefined) => string;
 }
 
-export async function openChannelModalAction({ detailsTargetRef, channelMembersReturnViewRef, showDetailsPanel, setChannelNameEditing, setContactEditorOpen, setChannelModalError, setChannelSubView, setProfileActiveTab, channelModalCacheRef, activeChannelModalSeed, chats, setChannelModalData, setChannelNameDraft, setChannelDescriptionDraft, setChannelAvatarDraft, setChannelIsPublicDraft, setChannelLinkDraft, setChannelModalLoading, channelDetailsInFlightRef, setActiveConversation, setChatSearchChannels, setChats, t }: OpenChannelModalActionContext, link: string, options?: { forceRefresh?: boolean }): Promise<void> {
-  detailsTargetRef.current = { kind: "channel", link };
-  const isCurrent = () => detailsTargetRef.current?.kind === "channel" && detailsTargetRef.current.link === link;
-  channelMembersReturnViewRef.current = null;
-  showDetailsPanel("channel", link);
-  setChannelNameEditing(false);
-  setContactEditorOpen(false);
-  setChannelModalError(null);
-  setChannelSubView(null);
-  setProfileActiveTab((prev) => (prev === "members" ? "media" : prev));
+export async function openChannelModalAction({ detailsTargetRef, isCurrentAccount, preserveOpenDetails, closeFailedDetails, channelMembersReturnViewRef, showDetailsPanel, setChannelNameEditing, setContactEditorOpen, setChannelModalError, setChannelSubView, setProfileActiveTab, channelModalCacheRef, activeChannelModalSeed, chats, setChannelModalData, setChannelNameDraft, setChannelDescriptionDraft, setChannelAvatarDraft, setChannelIsPublicDraft, setChannelLinkDraft, setChannelModalLoading, channelDetailsInFlightRef, setActiveConversation, setChatSearchChannels, setChats, t }: OpenChannelModalActionContext, link: string, options?: { forceRefresh?: boolean; sharedChannelId?: string; fromShare?: boolean }): Promise<void> {
+  link = link.trim().replace(/^@+/, "").toLowerCase();
+  const sharedId = options?.sharedChannelId;
+  if ((!link && !sharedId) || !(isCurrentAccount?.() ?? true)) return;
+  const opening = beginProfileOpen(detailsTargetRef, { kind: "channel", link }, isCurrentAccount);
+  const isCurrent = opening.isCurrent;
+  const open = (canonical = link) => {
+    if (!opening.activate(canonical)) return;
+    channelMembersReturnViewRef.current = null;
+    showDetailsPanel("channel", canonical);
+    setChannelNameEditing(false);
+    setContactEditorOpen(false);
+    setChannelModalError(null);
+    setChannelSubView(null);
+    setProfileActiveTab((prev) => (prev === "members" || prev === "gifts" ? "media" : prev));
+  };
   const cached = channelModalCacheRef.current.get(link);
   const seeded = activeChannelModalSeed?.channel.link === link ? activeChannelModalSeed : null;
   const fallbackChannelChat = chats.find((c) => c.link === link && c.chatType === "channel");
@@ -398,14 +396,17 @@ export async function openChannelModalAction({ detailsTargetRef, channelMembersR
     subscribers: [],
   } : null;
   const immediate = seeded ?? cached?.data ?? fallbackSeed;
-  if (immediate) {
+  // Shared posts identify their original channel, not whatever now owns the old handle.
+  const deferOpen = Boolean(options?.fromShare || sharedId || (preserveOpenDetails && !opening.sameTarget()));
+  if (!deferOpen) open();
+  if (!deferOpen && immediate) {
     setChannelModalData(immediate);
     setChannelNameDraft(immediate.channel.name);
     setChannelDescriptionDraft(immediate.channel.description ?? "");
     setChannelAvatarDraft(immediate.channel.avatarUrl ?? null);
     setChannelIsPublicDraft(Boolean(immediate.channel.isPublic));
     setChannelLinkDraft(immediate.channel.link ?? "");
-  } else {
+  } else if (!deferOpen) {
     setChannelModalData(null);
     setChannelNameDraft("");
     setChannelDescriptionDraft("");
@@ -413,15 +414,16 @@ export async function openChannelModalAction({ detailsTargetRef, channelMembersR
     setChannelIsPublicDraft(false);
     setChannelLinkDraft("");
   }
-  setChannelModalLoading(!immediate);
-  if (channelDetailsInFlightRef.current.has(link) && immediate && !options?.forceRefresh) {
-    return;
-  }
-  channelDetailsInFlightRef.current.add(link);
+  if (!deferOpen) setChannelModalLoading(!immediate);
+  const requestKey = sharedId ? "shared:" + sharedId : link;
+  channelDetailsInFlightRef.current.add(requestKey);
   try {
-    const data = await apiRequest<ChannelModalData>(`/api/channels/${encodeURIComponent(link)}`, { method: "GET", cache: "no-store" });
-    channelModalCacheRef.current.set(link, { savedAt: Date.now(), data });
+    const path = "/api/channels/" + encodeURIComponent(link || "shared") + (sharedId ? "?sharedChannelId=" + encodeURIComponent(sharedId) : "");
+    const data = await apiRequest<ChannelModalData>(path, { method: "GET", cache: "no-store" });
     if (!isCurrent()) return;
+    if (sharedId && data.channel.id !== sharedId) throw new ApiRequestError("NOT_FOUND", 404);
+    channelModalCacheRef.current.set(data.channel.link, { savedAt: Date.now(), data });
+    if (deferOpen) open(data.channel.link);
     setChannelModalData(data);
     setActiveConversation(prev => prev?.chatType === "channel" && prev.channel?.link === link ? { ...prev, channel: { ...prev.channel, isSubscribed: data.channel.isSubscribed, subscribersCount: data.channel.subscribersCount } } : prev);
     setChatSearchChannels(prev => prev.map(channel => channel.link === link ? { ...channel, subscribersCount: data.channel.subscribersCount } : channel));
@@ -432,13 +434,13 @@ export async function openChannelModalAction({ detailsTargetRef, channelMembersR
     setChannelIsPublicDraft(Boolean(data.channel.isPublic));
     setChannelLinkDraft(data.channel.link ?? "");
   } catch (error) {
-    if (isCurrent() && !immediate) {
-      setChannelModalData(null);
-      setChannelModalError(error instanceof Error ? error.message : t("Не удалось загрузить канал"));
+    if (isCurrent() && !profileOpenAborted(error) && (deferOpen || !immediate || profileOpenDenied(error))) {
+      if (opening.hasOpened()) { closeFailedDetails?.(); setChannelModalData(null); setChannelModalError(null); }
+      showProfileOpenFailure(error, "channel", t);
     }
   } finally {
-    channelDetailsInFlightRef.current.delete(link);
-    if (isCurrent()) setChannelModalLoading(false);
+    channelDetailsInFlightRef.current.delete(requestKey);
+    if (opening.hasOpened() && isCurrent()) setChannelModalLoading(false);
   }
 }
 
@@ -467,7 +469,7 @@ export async function subscribeToActiveChannelAction({ activeConversation, setAc
       { method: "POST", body: JSON.stringify({}) },
     );
     setActiveConversation((prev) =>
-      prev?.chatType === "channel" && prev.channel
+      prev?.chatType === "channel" && prev.channel?.link === link
         ? { ...prev, channel: { ...prev.channel, isSubscribed: data.subscribed, subscribersCount: data.subscribersCount } }
         : prev,
     );
@@ -1061,12 +1063,15 @@ export async function resolveChatListDangerActionAction({ setChatListHelper }: R
 }
 
 export interface LoadDesktopDetailsContext {
+  activeChat?: ChatSummary | null;
   isDesktop: boolean;
+  detailsTargetRef?: React.RefObject<{ kind: "direct" | "group" | "channel"; link: string } | null>;
+  closeFailedDetails?: () => void;
   desktopDetailsPanelOpen: boolean;
   activeDetailsLink: string | null;
   inspectedDetailsEntity: { type: "direct" | "group" | "channel"; link: string; } | null;
   activeDetailsChatType: ConversationChatType | null;
-  setProfileActiveTab: React.Dispatch<React.SetStateAction<"voice" | "music" | "members" | "media" | "files" | "links">>;
+  setProfileActiveTab: React.Dispatch<React.SetStateAction<ProfileTab>>;
   setGroupModalError: React.Dispatch<React.SetStateAction<string | null>>;
   groupModalCacheRef: React.RefObject<Map<string, { savedAt: number; data: GroupModalData; }>>;
   activeGroupModalSeed: GroupModalData | null;
@@ -1098,16 +1103,12 @@ export interface LoadDesktopDetailsContext {
   setActiveConversation: React.Dispatch<React.SetStateAction<ConversationResponse | null>>;
 }
 
-export function loadDesktopDetails({ isDesktop, desktopDetailsPanelOpen, activeDetailsLink, inspectedDetailsEntity, activeDetailsChatType, setProfileActiveTab, setGroupModalError, groupModalCacheRef, activeGroupModalSeed, setGroupModalData, setGroupNameDraft, setGroupAvatarDraft, setGroupModalLoading, groupDetailsInFlightRef, t, setChannelModalError, channelModalCacheRef, activeChannelModalSeed, setChannelModalData, setChannelNameDraft, setChannelAvatarDraft, setChannelModalLoading, channelDetailsInFlightRef, selfId, setProfileData, setContactEditorTarget, setContactExists, setChats, setContactFirstName, setContactLastName, setContactEditorInitial, setProfileLoading, setProfileError, setContactMessage, setActiveConversation }: LoadDesktopDetailsContext): (() => void) | undefined {
-  if (!isDesktop || !desktopDetailsPanelOpen || !activeDetailsLink) return;
-  if (
-    inspectedDetailsEntity &&
-    (inspectedDetailsEntity.link.toLowerCase() !== activeDetailsLink.toLowerCase() ||
-      inspectedDetailsEntity.type !== activeDetailsChatType)
-  ) {
-    return;
-  }
+export function loadDesktopDetails({ activeChat, isDesktop, detailsTargetRef, closeFailedDetails, desktopDetailsPanelOpen, activeDetailsLink, inspectedDetailsEntity, activeDetailsChatType, setProfileActiveTab, setGroupModalError, groupModalCacheRef, activeGroupModalSeed, setGroupModalData, setGroupNameDraft, setGroupAvatarDraft, setGroupModalLoading, groupDetailsInFlightRef, t, setChannelModalError, channelModalCacheRef, activeChannelModalSeed, setChannelModalData, setChannelNameDraft, setChannelAvatarDraft, setChannelModalLoading, channelDetailsInFlightRef, selfId, setProfileData, setContactEditorTarget, setContactExists, setChats, setContactFirstName, setContactLastName, setContactEditorInitial, setProfileLoading, setProfileError, setContactMessage, setActiveConversation }: LoadDesktopDetailsContext): (() => void) | undefined {
+  // An explicit opening owns its request; duplicate desktop loads must not race it.
+  if (!isDesktop || !desktopDetailsPanelOpen || !activeDetailsLink || inspectedDetailsEntity) return;
   let cancelled = false;
+  const initialTarget = detailsTargetRef?.current;
+  const isCurrent = () => !cancelled && detailsTargetRef?.current === initialTarget;
 
   async function loadDesktopDetails() {
     if (!activeDetailsLink) return;
@@ -1149,25 +1150,27 @@ export function loadDesktopDetails({ isDesktop, desktopDetailsPanelOpen, activeD
           method: "GET",
           cache: "no-store",
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         groupModalCacheRef.current.set(link, { savedAt: Date.now(), data });
         setGroupModalData(data);
         setGroupNameDraft(data.group.name ?? "");
         setGroupAvatarDraft(data.group.avatarUrl ?? null);
       } catch (error) {
-        if (!cancelled && !immediate) {
+        if (isCurrent() && !profileOpenAborted(error) && (!immediate || profileOpenDenied(error))) {
+          closeFailedDetails?.();
           setGroupModalData(null);
-          setGroupModalError(error instanceof Error ? error.message : t("Не удалось загрузить группу"));
+          setGroupModalError(null);
+          showProfileOpenFailure(error, "group", t);
         }
       } finally {
         groupDetailsInFlightRef.current.delete(link);
-        if (!cancelled) setGroupModalLoading(false);
+        if (isCurrent()) setGroupModalLoading(false);
       }
       return;
     }
 
     if (activeDetailsChatType === "channel") {
-      setProfileActiveTab((prev) => (prev === "members" ? "media" : prev));
+      setProfileActiveTab((prev) => (prev === "members" || prev === "gifts" ? "media" : prev));
       const link = activeDetailsLink;
       setChannelModalError(null);
       const cached = channelModalCacheRef.current.get(link);
@@ -1192,25 +1195,28 @@ export function loadDesktopDetails({ isDesktop, desktopDetailsPanelOpen, activeD
           method: "GET",
           cache: "no-store",
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         channelModalCacheRef.current.set(link, { savedAt: Date.now(), data });
         setChannelModalData(data);
         setChannelNameDraft(data.channel.name);
         setChannelAvatarDraft(data.channel.avatarUrl ?? null);
       } catch (error) {
-        if (!cancelled && !immediate) {
+        if (isCurrent() && !profileOpenAborted(error) && (!immediate || profileOpenDenied(error))) {
+          closeFailedDetails?.();
           setChannelModalData(null);
-          setChannelModalError(error instanceof Error ? error.message : t("Не удалось загрузить канал"));
+          setChannelModalError(null);
+          showProfileOpenFailure(error, "channel", t);
         }
       } finally {
         channelDetailsInFlightRef.current.delete(link);
-        if (!cancelled) setChannelModalLoading(false);
+        if (isCurrent()) setChannelModalLoading(false);
       }
       return;
     }
 
     const link = activeDetailsLink;
-    setProfileActiveTab((prev) => (prev === "members" ? "media" : prev));
+    const peer = activeChat?.link === link && activeChat.peerId && (activeChat.chatType ?? "direct") === "direct" ? activeChat : null;
+    setProfileActiveTab("gifts");
     const cachedProfile = selfId
       ? readProfileDetailsMemoryCache(selfId, link) ?? loadProfilePersistentCache(selfId, link)
       : null;
@@ -1246,22 +1252,29 @@ export function loadDesktopDetails({ isDesktop, desktopDetailsPanelOpen, activeD
       });
       writeProfileDetailsMemoryCache(selfId, link, cachedProfile);
     } else {
-      setProfileData(null);
+      setContactExists(false);
+      setContactEditorTarget(null);
+      setProfileData(peer ? {
+        id: peer.peerId, link, displayName: peer.displayName, avatarUrl: peer.avatarUrl,
+        secondaryLinks: peer.secondaryLinks, isBot: peer.isBot, description: null, createdAt: "",
+      } : null);
     }
-    setProfileLoading(!cachedProfile);
+    setProfileLoading(!cachedProfile && !peer);
     setProfileError(null);
     setContactMessage(null);
     if (isFreshProfile) return;
     try {
-      const [profile, contact] = await Promise.all([
-        apiRequest<ProfilePreview>(`/api/profile/${encodeURIComponent(link)}`, { method: "GET" }),
-        apiRequest<ContactResponse>(`/api/contacts/${encodeURIComponent(link)}`, { method: "GET" }),
-      ]);
-      if (cancelled) return;
+      const profileRequest = apiRequest<ProfilePreview>(`/api/profile/${encodeURIComponent(link)}`, { method: "GET" });
+      const contactRequest = apiRequest<ContactResponse>("/api/contacts/" + encodeURIComponent(link), { method: "GET" }).catch((): ContactResponse => ({ exists: false, contact: null }));
+      const profile = await profileRequest;
+      if (!isCurrent()) return;
+      setProfileData(profile);
+      setProfileLoading(false);
+      const contact = await contactRequest;
+      if (!isCurrent()) return;
       const snapshot = { savedAt: Date.now(), profile, contact };
       writeProfileDetailsMemoryCache(selfId, link, snapshot);
       if (selfId) saveProfilePersistentCache(selfId, link, snapshot);
-      setProfileData(profile);
       setContactEditorTarget({ link: profile.link, displayName: profile.displayName, avatarUrl: profile.avatarUrl ?? null });
       setContactExists(contact.exists);
       broadcastProfileUpdated({
@@ -1308,12 +1321,14 @@ export function loadDesktopDetails({ isDesktop, desktopDetailsPanelOpen, activeD
         lastName: draftParts.lastName.trim(),
       });
     } catch (error) {
-      if (!cancelled) {
+      if (isCurrent() && !profileOpenAborted(error) && (!cachedProfile || profileOpenDenied(error))) {
+        closeFailedDetails?.();
         setProfileData(null);
-        setProfileError(error instanceof Error ? error.message : t("Не удалось загрузить профиль"));
+        setProfileError(null);
+        showProfileOpenFailure(error, cachedProfile?.profile.isBot ? "bot" : "direct", t);
       }
     } finally {
-      if (!cancelled) setProfileLoading(false);
+      if (isCurrent()) setProfileLoading(false);
     }
   }
 

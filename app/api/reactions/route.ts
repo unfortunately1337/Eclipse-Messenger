@@ -1,4 +1,4 @@
-import { isReactionAllowed } from "@/lib/reaction-policy";
+import { canonicalReaction, isReactionAllowed } from "@/lib/reaction-policy";
 import { readJsonBody } from "@/lib/server/request-body";
 import { createReactionSummarySnapshot } from "@/lib/server/reaction-summary";
 import { NextRequest } from "next/server";
@@ -44,11 +44,8 @@ export async function POST(req: NextRequest) {
     const { user } = await requireUserFromRequest(req);
     const payload = bodySchema.parse(await readJsonBody(req, 128 * 1024));
 
-    if (payload.messageId.startsWith("optimistic:") || payload.messageId.startsWith("msg:")) {
-      throw new HttpError(400, "Message is still being sent");
-    }
-
-    if (!emojiRegex.test(payload.emoji)) {
+    payload.emoji = canonicalReaction(payload.emoji) ?? payload.emoji;
+    if (!canonicalReaction(payload.emoji) && !emojiRegex.test(payload.emoji)) {
       throw new HttpError(400, "Unsupported reaction");
     }
 
@@ -108,6 +105,9 @@ export async function POST(req: NextRequest) {
         (row) => normalizeEmojiForCompare(row.emoji) === normalizeEmojiForCompare(payload.emoji),
       );
 
+      if (!shouldRemove && !isReactionAllowed(undefined, payload.emoji)) {
+        throw new HttpError(403, "Эта реакция недоступна в этом чате");
+      }
       try {
         await prisma.$transaction([
           prisma.messageReaction.deleteMany({

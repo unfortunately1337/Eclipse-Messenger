@@ -1,9 +1,10 @@
+import { hideDirectMessages } from "@/lib/server/private-message-deletion";
 import { readJsonBody } from "@/lib/server/request-body";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { findDirectConversation } from "@/lib/server/chat";
 import { invalidateChatListPayloadCache } from "@/lib/server/chat-list";
-import { setChannelReadMarker, setGroupReadMarker } from "@/lib/server/chat-read-state";
+import { publishReadReceiptMarker, setChannelReadMarker, setGroupReadMarker } from "@/lib/server/chat-read-state";
 import { requireUserFromRequest } from "@/lib/server/auth";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
@@ -98,12 +99,15 @@ export async function POST(req: NextRequest) {
           ? new Date(Math.max(...validMessages.map((message) => message.createdAt.getTime())))
           : null;
 
+      let advancedGroupReadMarker = false;
       if (latestReadAt) {
-        await setGroupReadMarker(user.id, group.id, latestReadAt);
+        advancedGroupReadMarker = await setGroupReadMarker(user.id, group.id, latestReadAt);
         await invalidateChatListPayloadCache(user.id);
       }
 
-      if (validMessageIds.length > 0 && privacy.showReadReceipts) {
+      if (latestReadAt && advancedGroupReadMarker && privacy.showReadReceipts && await publishReadReceiptMarker("group", {
+        chatId: group.id, readerId: user.id, enabled: privacy.showReadReceipts,
+      }, latestReadAt)) {
         const messagesBySender = new Map<string, string[]>();
         for (const message of validMessages) {
           const ids = messagesBySender.get(message.senderId) ?? [];
@@ -212,10 +216,7 @@ export async function POST(req: NextRequest) {
     });
     const validMessageIds = validMessages.map((message) => message.id);
     if (privacy.autoDeleteReadMessages && validMessageIds.length > 0) {
-      await prisma.hiddenChatMessage.createMany({
-        data: validMessageIds.map((messageId) => ({ userId: user.id, chatType: "direct", messageId })),
-        skipDuplicates: true,
-      });
+      await hideDirectMessages(user.id, conversationId, { ids: validMessageIds });
     }
     const latestReadAt =
       validMessages.length > 0
@@ -234,8 +235,10 @@ export async function POST(req: NextRequest) {
       advancedReadMarker = updated > 0;
     }
 
-    if (validMessageIds.length > 0 && privacy.showReadReceipts) {
-      if (advancedReadMarker) await grantInteractionPresence(user.id, [peer.id]);
+    const publishedReceipt = latestReadAt && advancedReadMarker && privacy.showReadReceipts
+      && await publishReadReceiptMarker("direct", { chatId: conversationId, readerId: user.id, enabled: privacy.showReadReceipts }, latestReadAt);
+    if (publishedReceipt) {
+      await grantInteractionPresence(user.id, [peer.id]);
       try {
         await triggerRealtimeEvent({
           channel: userPrivateChannel(peer.id),
@@ -255,7 +258,7 @@ export async function POST(req: NextRequest) {
 
     const res = jsonOk({ ok: true, count: validMessageIds.length });
     if (latestReadAt) {
-      await invalidateChatListPayloadCache(user.id);
+      await invalidateChatListPayloadCache(publishedReceipt ? [user.id, peer.id] : user.id);
     }
     ensureCsrfCookie(req, res);
     return applyCors(req, res);

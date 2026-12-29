@@ -1,3 +1,4 @@
+import { cleanupDeletedMessageMedia } from "./message-media-cleanup";
 import { prisma } from "./prisma";
 import { deleteMediaObject } from "./media-storage";
 
@@ -42,8 +43,8 @@ export function startSecretChatCleanup() {
   const run = async () => {
     if (running) return;
     running = true;
-    try { await cleanupExpiredSecretChats(); }
-    catch { console.warn("Secret cleanup database unavailable; retry scheduled"); }
+    try { await Promise.all([cleanupExpiredSecretChats(), cleanupDeletedMessageMedia()]); }
+    catch { console.warn("Chat cleanup database unavailable, retry scheduled"); }
     finally { running = false; }
   };
   state.eclipseSecretCleanup = setInterval(() => { void run(); }, 30_000);

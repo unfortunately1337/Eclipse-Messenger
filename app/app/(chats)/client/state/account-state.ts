@@ -98,7 +98,12 @@ export function useNotificationAndContactsState() {
     touch: boolean;
     anchorRect?: { left: number; top: number; width: number; height: number } | null;
   } | null>(null);
-  const [directChatDeleteConfirm, setDirectChatDeleteConfirm] = useState<{ link: string; displayName: string } | null>(null);
+  const [directChatDeleteConfirm, setDirectChatDeleteConfirm] = useState<{
+    link: string;
+    displayName: string;
+    chatType?: "direct" | "eclipse";
+    avatarUrl?: string | null;
+  } | null>(null);
   const [liveBackgroundPreset, setLiveBackgroundPreset] = useState<LiveBackgroundNeatPreset>("none");
   const [liveBackgroundOpacity, setLiveBackgroundOpacity] = useState<LiveBackgroundSettings["opacity"]>(0.28);
   const [liveBackgroundMotionSpeed, setLiveBackgroundMotionSpeed] = useState<LiveBackgroundSettings["motionSpeed"]>(1);

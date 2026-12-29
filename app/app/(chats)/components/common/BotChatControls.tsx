@@ -1,14 +1,18 @@
 "use client";
-import { SmoothContentUpdate } from "@/components/SmoothContentUpdate";
+import { currentRealtime } from "@/lib/client/realtime/connection";
 import { useLanguage, useTranslation } from "@/components/LocaleProvider";
 
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { CgMenuRound } from "react-icons/cg";
-import { AnimatePresence, motion } from "framer-motion";
+import { Terminal } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { apiRequest } from "@/lib/client/http";
-import { DEFAULT_BOT_CHAT_SETTINGS, type BotChatSettings, type BotMenuButton } from "@/lib/bot-chat-settings";
-import { toast } from "sonner";
+import { DEFAULT_BOT_CHAT_SETTINGS, hasBotCommandsMenu, type BotChatSettings, type BotMenuButton } from "@/lib/bot-chat-settings";
+import { SmoothContentUpdate } from "@/components/SmoothContentUpdate";
+import { anchoredMenuMotion } from "@/lib/client/panel-motion";
+import { BotKeyboardMenu } from "./BotKeyboardMenu";
+import { appToast as toast } from "@/lib/client/app-toast";
 import { IMPORTER_BOT_LINK } from "@/lib/imported-packs";
 import { IMPORTER_EMPTY_TEXT } from "@/lib/importer-copy";
 import { localizeSystemText } from "@/lib/i18n/translate";
@@ -20,23 +24,46 @@ export function useBotChatSettings({ enabled, link, chatId, userId }: { enabled:
   const key = enabled && link ? `${userId}:${link}:${chatId ?? ""}` : "";
   const [snapshot, setSnapshot] = useState<(Snapshot & { key: string }) | null>(null);
   const [opening, setOpening] = useState<{ key: string; open: boolean } | null>(null);
+  const [commandsOpenKey, setCommandsOpenKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!key || !link) return;
-    let live = true, sequence = 0;
-    const refresh = () => {
-      const current = ++sequence;
-      void apiRequest<Snapshot>(`/api/bots/${encodeURIComponent(link)}/ui${chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ""}`, { cache: "no-store" }).then(data => {
-        if (live && current === sequence) setSnapshot({ ...data, key });
-      }).catch(() => {});
+    const lifetime = new AbortController();
+    let pending = false;
+    let invalidated = false;
+    let lastLoadedAt = 0;
+    const refresh = (force = false) => {
+      if (lifetime.signal.aborted) return;
+      if (pending) { invalidated ||= force; return; }
+      pending = true;
+      void apiRequest<Snapshot>(`/api/bots/${encodeURIComponent(link)}/ui${chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ""}`, { cache: "no-store", signal: lifetime.signal }).then(data => {
+        if (lifetime.signal.aborted) return;
+        lastLoadedAt = Date.now();
+        setSnapshot({ ...data, key });
+      }).catch(() => {}).finally(() => {
+        pending = false;
+        if (invalidated) { invalidated = false; refresh(true); }
+      });
     };
     refresh();
-    const visible = () => { if (document.visibilityState === "visible") refresh(); };
-    const interval = window.setInterval(visible, 10000);
-    window.addEventListener("eclipse:bot-ui-updated", refresh);
+    const visible = () => { if (!document.hidden && Date.now() - lastLoadedAt > 10_000) refresh(); };
+    const interval = window.setInterval(() => { if (currentRealtime()?.state !== "connected") visible(); }, 30_000);
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ conversationId?: string }>).detail;
+      if (!detail?.conversationId || !chatId || detail.conversationId === chatId) refresh(true);
+    };
+    window.addEventListener("eclipse:bot-ui-updated", onChanged);
+    window.addEventListener("eclipse:realtime-resync", onChanged);
     window.addEventListener("focus", visible);
     document.addEventListener("visibilitychange", visible);
-    return () => { live = false; window.clearInterval(interval); window.removeEventListener("eclipse:bot-ui-updated", refresh); window.removeEventListener("focus", visible); document.removeEventListener("visibilitychange", visible); };
+    return () => {
+      lifetime.abort();
+      window.clearInterval(interval);
+      window.removeEventListener("eclipse:realtime-resync", onChanged);
+      window.removeEventListener("eclipse:bot-ui-updated", onChanged);
+      window.removeEventListener("focus", visible);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, [key, link, chatId]);
   const current = key && snapshot?.key === key ? snapshot : null;
   const settings = useMemo(() => {
@@ -45,7 +72,7 @@ export function useBotChatSettings({ enabled, link, chatId, userId }: { enabled:
     return { ...base, empty_text: localizeSystemText(IMPORTER_EMPTY_TEXT, locale), input_placeholder: t(base.input_placeholder), menu: base.menu.type === "keyboard" ? { ...base.menu, button_text: t(base.menu.button_text ?? "Меню"), keyboard: base.menu.keyboard.map(row => row.map(button => ({ ...button, text: t(button.text) }))) } : base.menu };
   }, [current, link, t, locale]);
   const commands = current?.commands ?? [];
-  const openingKey = `${key}:${JSON.stringify(settings.menu)}`;
+  const openingKey = useMemo(() => `${key}:${JSON.stringify(settings.menu)}`, [key, settings.menu]);
   const menuOpen = opening?.key === openingKey ? opening.open : settings.menu.type === "keyboard" && settings.menu.open_by_default !== false;
   const setMenuOpen = (open: boolean) => setOpening({ key: openingKey, open });
   async function callback(row: number, column: number) {
@@ -58,22 +85,54 @@ export function useBotChatSettings({ enabled, link, chatId, userId }: { enabled:
       window.dispatchEvent(new Event("eclipse:bot-ui-updated"));
     } finally { setBusy(false); }
   }
-  return { settings, commands, menuOpen, setMenuOpen, busy, callback };
+  const commandsOpen = Boolean(key && commandsOpenKey === key && hasBotCommandsMenu(settings, commands.length));
+  const setCommandsOpen = useCallback((open: boolean) => setCommandsOpenKey(open ? key : null), [key]);
+  return { settings, commands, menuOpen, setMenuOpen, commandsOpen, setCommandsOpen, busy, callback };
 }
-type Controller = ReturnType<typeof useBotChatSettings>;
-export function BotMenuToggle({ controller, onMessage }: { controller: Controller; onMessage: (text: string) => void }) {
+export type BotChatController = ReturnType<typeof useBotChatSettings>;
+export function BotMenuToggle({ controller, onMessage }: { controller: BotChatController; onMessage: (text: string) => void }) {
   const t = useTranslation();
-  const { settings, commands, menuOpen, setMenuOpen } = controller;
+  const reduced = useReducedMotion();
+  const { settings, commands, menuOpen, setMenuOpen, commandsOpen, setCommandsOpen } = controller;
+  const commandsRoot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!commandsOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !commandsRoot.current?.contains(event.target)) setCommandsOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setCommandsOpen(false);
+      commandsRoot.current?.querySelector("button")?.focus();
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [commandsOpen, setCommandsOpen]);
   const menu = settings.menu;
-  if (menu.type === "none" || (menu.type === "commands" && !commands.length)) return null;
-  return <div className="relative shrink-0 composer-inline-action self-end mb-1 md:mb-[5px] mr-1">
-    <button type="button" aria-label={menu.type === "keyboard" ? menu.button_text ?? t("Меню бота") : t("Команды бота")} aria-expanded={menuOpen} aria-controls={menu.type === "keyboard" ? "custom-bot-menu" : "bot-commands-menu"} onClick={() => setMenuOpen(!menuOpen)} className="flex h-7 w-7 md:h-7.5 md:w-7.5 items-center justify-center rounded-full text-zinc-400 hover:bg-white/8 hover:text-zinc-100 active:scale-95"><CgMenuRound size={18} className="shrink-0" /></button>
-    {menu.type === "commands" && menuOpen && <div id="bot-commands-menu" className="absolute bottom-10 right-0 z-50 max-h-64 w-64 overflow-auto rounded-[20px] border border-white/10 bg-zinc-900/95 p-2 shadow-xl backdrop-blur-xl">
-      {commands.map(item => <button type="button" key={item.command} onClick={() => { setMenuOpen(false); onMessage(`/${item.command}`); }} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-white/8"><span className="text-sm text-zinc-100">/{item.command}</span><span className="block text-xs text-zinc-400">{item.description}</span></button>)}
+  const showCommands = hasBotCommandsMenu(settings, commands.length);
+  if (menu.type !== "keyboard" && !showCommands) return null;
+  const buttonClass = "grid size-7 place-items-center rounded-full text-zinc-400 hover:bg-white/8 hover:text-zinc-100 active:scale-95 md:size-7.5";
+  return <div className="composer-inline-action mb-1 mr-1 flex shrink-0 items-center gap-0.5 self-end md:mb-[5px]">
+    {menu.type === "keyboard" && <button type="button" title={menu.button_text ?? t("Меню бота")} aria-label={menu.button_text ?? t("Меню бота")} aria-expanded={menuOpen} aria-controls="custom-bot-menu"
+      onClick={() => { setCommandsOpen(false); setMenuOpen(!menuOpen); }} className={buttonClass}><CgMenuRound size={18} /></button>}
+    {showCommands && <div className="relative" ref={commandsRoot}>
+      <button type="button" title={t("Команды бота")} aria-label={t("Команды бота")} aria-expanded={commandsOpen} aria-controls="bot-commands-menu"
+        onClick={() => setCommandsOpen(!commandsOpen)} className={buttonClass}><Terminal size={16} /></button>
+      <AnimatePresence>{commandsOpen && <motion.div id="bot-commands-menu" role="group" aria-label={t("Команды бота")} data-liquid-glass className="app-panel-surface absolute bottom-full right-0 z-50 mb-1.5 max-h-[min(13rem,40dvh)] w-[min(13rem,72vw)] overflow-auto overscroll-contain rounded-2xl border border-white/10 bg-zinc-900/95 p-1 shadow-xl backdrop-blur-xl"
+        style={{ transformOrigin: "calc(100% - 14px) calc(100% + 20px)" }} {...anchoredMenuMotion(reduced, "above")}>
+        {commands.map(item => <button type="button" key={item.command} title={item.description} onClick={() => { setCommandsOpen(false); onMessage(`/${item.command}`); }} className="block min-h-9 w-full rounded-xl px-2.5 py-1 text-left leading-tight hover:bg-white/8 focus-visible:bg-white/8">
+          <span className="block truncate text-[13px] font-medium text-zinc-100">/{item.command}</span>
+          <span className="block truncate text-[11px] text-zinc-400">{item.description}</span>
+        </button>)}
+      </motion.div>}</AnimatePresence>
     </div>}
   </div>;
 }
-export function BotReplyMenu({ controller, material, onMessage, onUrl }: { controller: Controller; material: CSSProperties; onMessage: (text: string) => void; onUrl: (url: string) => void }) {
+export function BotReplyMenu({ controller, material, onMessage, onUrl }: { controller: BotChatController; material: CSSProperties; onMessage: (text: string) => void; onUrl: (url: string) => void }) {
   const t = useTranslation();
   const { settings, menuOpen, busy, callback } = controller;
   const menu = settings.menu;
@@ -83,7 +142,7 @@ export function BotReplyMenu({ controller, material, onMessage, onUrl }: { contr
     else if (button.callback_data) void callback(row, column);
     else onMessage(button.message ?? button.text);
   }
-  return <AnimatePresence initial={false}>{menuOpen && <motion.div id="custom-bot-menu" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+  return <BotKeyboardMenu id="custom-bot-menu" open={menuOpen}>
     <SmoothContentUpdate revision={JSON.stringify(menu.keyboard)}>
     <div className="flex max-h-[40dvh] flex-col gap-2 overflow-y-auto px-0.5 pb-0.5 pt-2" aria-label={t("Меню бота")}>
       {menu.keyboard.map((row, rowIndex) => <div className="flex gap-2" key={rowIndex}>
@@ -91,5 +150,5 @@ export function BotReplyMenu({ controller, material, onMessage, onUrl }: { contr
       </div>)}
     </div>
     </SmoothContentUpdate>
-  </motion.div>}</AnimatePresence>;
+  </BotKeyboardMenu>;
 }

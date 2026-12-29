@@ -1,11 +1,17 @@
 "use client";
 
+import { acknowledgeV3Outgoing } from "@/lib/client/e2ee-v3-runtime";
+import { outgoingV3Metadata } from "@/lib/client/e2ee-v3-context";
 import { type ChatSummary, type ConversationResponse, type StoryReplyTarget, type DecryptedMessage, type PendingImagePayload, type PendingVideoPayload, type PendingAudioPayload, type PendingFilePayload, type PendingAlbumItem, type ConversationChatType, type EditTarget, type EncryptedMessage, type GroupMessagePayload, type ChannelMessagePayload } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type BotManagementState, type BotManagementAction } from "@/lib/bot-management";
-import { bindSecretDeviceKey, loadSecretDeviceIdentity, secretEncryptionContext } from "@/lib/client/secret-device-keys";
+import { requireSecretSendIdentity, requireSecretV2, secretEncryptionContext } from "@/lib/client/secret-device-keys";
+import { requireTrustedPeerKey, requirePinnedDirectTransport } from "@/lib/client/peer-key-trust";
+import { flyFromComposer } from "./message-flight";
+import { queueEvent, temporaryFailure } from "./offline-delivery";
 import { apiRequest } from "@/lib/client/http";
 import { isCallPlaybackActive } from "@/lib/client/call-playback";
+import { MEDIA_PREFIX } from "../chat-message-transport";
 import { parseMessageContent } from "./message-content";
 import { appToast as toast } from "@/lib/client/app-toast";
 import { serializeForwardedContent, copyForwardMedia, type ForwardedContent } from "@/lib/client/message-forwarding";
@@ -17,9 +23,11 @@ import { MEDIA_UPLOAD_CONCURRENCY } from "../constants";
 import { encryptMessageForUsers, encryptWithSharedKey } from "@/lib/client/e2e";
 import { MAX_MEDIA_ALBUM_ITEMS, serializeAlbumContent, serializeFileContent, serializeMessageContent, serializeMusicContent, serializeStoryReplyContent, serializeVideoContent } from "../chat-message-transport";
 import { finalizeOptimisticMessage } from "../chat-message-state";
+import type { OpenConversationOptions } from "./open-conversation";
 import { shouldApplyChatPreviewByTimestamp } from "../chat-realtime-chatlist";
 import { assertMessageCooldown, messageRateLimit, rememberMessageCooldown } from "@/lib/client/message-send-limit";
 import { forgetOutgoingMessage, peekOutgoingMessage, rememberOutgoingMessage, removeFailedMessage, saveFailedMessage } from "@/lib/client/failed-message-store";
+import { messageMediaIds } from "@/lib/client/media-crypto";
 
 export interface SendPreparedMessageActionContext {
   activeChat: ChatSummary | null;
@@ -44,7 +52,7 @@ export interface SendPreparedMessageActionContext {
   setPendingAudio: React.Dispatch<React.SetStateAction<PendingAudioPayload | null>>;
   setPendingFile: React.Dispatch<React.SetStateAction<PendingFilePayload | null>>;
   setPendingMediaBatch: React.Dispatch<React.SetStateAction<PendingAlbumItem[] | null>>;
-  openConversationRef: React.RefObject<(link: string, options?: { force?: boolean | undefined; revalidate?: boolean | undefined; chatType?: ConversationChatType | undefined; } | undefined) => Promise<void>>;
+  openConversationRef: React.RefObject<(link: string, options?: OpenConversationOptions) => Promise<void>>;
   buildSharedChatKeyId: (chatType: "group" | "channel", chatId: string) => string;
   ensureSharedKeyFromServer: (chatType: "group" | "channel", link: string, chatId: string, version?: number | null | undefined) => Promise<{ version: number; keyBase64: string; createdAt: number; } | null>;
   rotateSharedKey: (chatType: "group" | "channel", link: string, chatId: string) => Promise<{ version: number; keyBase64: string; createdAt: number; }>;
@@ -60,7 +68,16 @@ export interface SendPreparedMessageActionContext {
   activeTitle: string;
 }
 
-export async function sendPreparedMessageAction({ activeChat, activeConversation, t, selectedLinkRef, currentUserIdRef, selfId, removeOptimisticMessage, beginMessageSend, eclipseBots, setMessageText, setReplyToMessageId, setStoryReplyTarget, endMessageSend, replyToMessageId, setErrorText, setMessages, sanitizeMessages, setPendingImage, setPendingVideo, setPendingAudio, setPendingFile, setPendingMediaBatch, openConversationRef, buildSharedChatKeyId, ensureSharedKeyFromServer, rotateSharedKey, animatedMessageIdsRef, isMessageMarkedDeleted, markMessageDeletedTombstone, pendingDeleteRef, setChats, ensureOwnE2EReady, peerPublicKeyByLinkRef, setActiveConversation, handleSecretChatExpired, activeTitle }: SendPreparedMessageActionContext, payloadText: string, options?: { resetComposer?: boolean; replyToMessageId?: string | null; optimisticMessageId?: string | null; throwOnError?: boolean }): Promise<void> {
+export type SendPreparedMessageOptions = {
+  resetComposer?: boolean;
+  replyToMessageId?: string | null;
+  optimisticMessageId?: string | null;
+  throwOnError?: boolean;
+  /** The source text and reply were consumed synchronously by the submit click. */
+  composerAlreadySubmitted?: boolean;
+};
+
+export async function sendPreparedMessageAction({ activeChat, activeConversation, t, selectedLinkRef, currentUserIdRef, selfId, removeOptimisticMessage, beginMessageSend, eclipseBots, setMessageText, setReplyToMessageId, setStoryReplyTarget, endMessageSend, replyToMessageId, setErrorText, setMessages, sanitizeMessages, setPendingImage, setPendingVideo, setPendingAudio, setPendingFile, setPendingMediaBatch, openConversationRef, buildSharedChatKeyId, ensureSharedKeyFromServer, rotateSharedKey, animatedMessageIdsRef, isMessageMarkedDeleted, markMessageDeletedTombstone, pendingDeleteRef, setChats, ensureOwnE2EReady, peerPublicKeyByLinkRef, setActiveConversation, handleSecretChatExpired, activeTitle }: SendPreparedMessageActionContext, payloadText: string, options?: SendPreparedMessageOptions): Promise<void> {
   if (!payloadText || !activeChat || !activeConversation) {
     if (options?.throwOnError) throw new Error(t("Чат ещё загружается"));
     return;
@@ -89,30 +106,96 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
   beginMessageSend();
   setErrorText(null);
   const account = selfId ?? currentUserIdRef.current ?? "";
-  const sendTarget = `${activeConversation.chatType}:${activeChat.link}`;
+  const sendTarget = `${activeConversation.chatType ?? activeChat.chatType ?? "direct"}:${activeChat.link}`;
   const snapshot = peekOutgoingMessage(clientMessageId) ?? { id: clientMessageId, localId: clientMessageId, senderId: account, text: payloadText, createdAt: new Date().toISOString(), replyToMessageId: targetReplyId };
-  rememberOutgoingMessage({ ...snapshot, text: payloadText, pending: true, sendFailure: undefined });
-  if (stillCurrentDialog()) setMessages(previous => previous.map(message => message.id === clientMessageId ? { ...message, pending: true, sendFailure: undefined } : message));
-  const sendRequest = async <T,>(url: string, init: RequestInit): Promise<T> => {
-    if (recordingBlocked()) throw new Error(recordingBlockedText());
-    const result = await apiRequest<T>(url, init);
-    void removeFailedMessage(clientMessageId);
+  const alreadyPending = snapshot.pending === true && snapshot.sendFailure === undefined;
+  if (!alreadyPending || snapshot.text !== payloadText) {
+    rememberOutgoingMessage({ ...snapshot, text: payloadText, pending: true, sendFailure: undefined });
+  }
+  // Fresh optimistic rows are already pending. Only failed/retried rows need a second update.
+  if (options?.optimisticMessageId && !alreadyPending && stillCurrentDialog()) {
+    setMessages(previous => previous.map(message => message.id === clientMessageId ? { ...message, pending: true, sendFailure: undefined } : message));
+  }
+  const resetSubmittedComposer = () => {
+    if (options?.composerAlreadySubmitted) return;
+    if (options?.resetComposer ?? true) {
+      setMessageText("");
+      setPendingImage(null);
+      setPendingVideo(null);
+      setPendingAudio(null);
+      setPendingFile(null);
+      setPendingMediaBatch(null);
+    }
+    setReplyToMessageId(null);
+    setStoryReplyTarget(null);
+  };
+  const confirmedByPost = (response: { message?: Pick<EncryptedMessage, "id" | "senderId" | "createdAt">; chatType?: ConversationChatType }) => {
+    const message = response?.message;
+    return Boolean(account && message?.senderId === account && typeof message.id === "string" && message.id.trim() &&
+      typeof message.createdAt === "string" && Number.isFinite(Date.parse(message.createdAt)) &&
+      (!response.chatType || response.chatType === activeConversation.chatType));
+  };
+  const finishOutgoing = () => {
     forgetOutgoingMessage(clientMessageId);
+    // A first-attempt success never had a durable retry record.
+    if (snapshot.sendFailure) void removeFailedMessage(clientMessageId);
+  };
+  let wire: string | undefined;
+  const sendRequest = async <T extends { message: Pick<EncryptedMessage, "id" | "senderId" | "createdAt"> }>(url: string, init: RequestInit): Promise<T> => {
+    if (recordingBlocked()) throw new Error(recordingBlockedText());
+    if (account && url.startsWith("/api/chats/") && !activeChat.link.startsWith("secret-") && typeof init.body === "string") {
+      const body = JSON.parse(init.body);
+      if (body.cipherText) {
+        const mediaAssetIds = messageMediaIds(payloadText);
+        const poll = payloadText.startsWith(MEDIA_PREFIX) ? parseMessageContent(payloadText) : null;
+        const pollRules = poll?.kind === "poll" ? {
+          count: poll.options.length, multiple: poll.multiple, allowChange: poll.allowChange, expiresAt: poll.expiresAt,
+        } : undefined;
+        if (mediaAssetIds.length || pollRules) init.body = JSON.stringify({ ...body, mediaAssetIds, pollRules });
+        if (!options?.throwOnError) {
+          wire = init.body;
+          if (typeof navigator !== "undefined" && navigator.onLine === false) throw new TypeError("Offline");
+        }
+      }
+    }
+    const result = await apiRequest<T>(url, init);
+    wire = undefined;
+    if (account === currentUserIdRef.current && typeof init.body === "string") {
+      try {
+        const wire = JSON.parse(init.body) as { cipherText?: string };
+        if (wire.cipherText) await acknowledgeV3Outgoing(wire.cipherText);
+      } catch (error) {
+        // This is local bookkeeping after the response to this exact POST, not delivery.
+        // Without proof that this account/chat accepted the message, report the error as before.
+        if (!confirmedByPost(result)) throw error;
+        console.warn("Local message bookkeeping could not finish after confirmed delivery.");
+      }
+    }
+    finishOutgoing();
     return result;
   };
 
   try {
     assertMessageCooldown(account, sendTarget);
+    if (activeChat.link.startsWith("secret-")) {
+      requireSecretV2(activeConversation.secretCrypto);
+      if (activeConversation.chatType !== "direct" || activeConversation.peer?.isBot) throw new Error(t("Тип секретного чата изменился. Отправка заблокирована"));
+    } else {
+      await requirePinnedDirectTransport(selfId ?? "", activeChat.link, activeConversation.chatType ?? "direct", activeConversation.peer?.isBot, activeConversation.peer?.id);
+    }
     if (activeConversation.chatType === "eclipse") {
       const completed = await eclipseBots.act("submit", { text: payloadText, throwOnRateLimit: true });
       if (completed) {
-        void removeFailedMessage(clientMessageId);
+        finishOutgoing();
         if (stillCurrentDialog()) {
           removeOptimisticMessage(clientMessageId);
           if (options?.resetComposer ?? true) setMessageText("");
           setReplyToMessageId(null); setStoryReplyTarget(null);
         }
-      } else if (stillCurrentDialog()) removeOptimisticMessage(clientMessageId);
+      } else {
+        forgetOutgoingMessage(clientMessageId);
+        if (stillCurrentDialog()) removeOptimisticMessage(clientMessageId);
+      }
       return;
     }
     if (activeConversation.chatType === "direct" && activeConversation.peer?.isBot && !activeChat.link.startsWith("secret-")) {
@@ -124,9 +207,13 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
         prev: sanitizeMessages(previous), optimisticMessageId: options?.optimisticMessageId,
         nextMessage: { id: data.message.id, senderId: data.message.senderId, text: payloadText, createdAt: data.message.createdAt, replyToMessageId: targetReplyId, reactions: [] }
       }));
-      if (options?.resetComposer ?? true) { setMessageText(""); setPendingImage(null); setPendingVideo(null); setPendingAudio(null); setPendingFile(null); setPendingMediaBatch(null); }
-      setReplyToMessageId(null); setStoryReplyTarget(null);
-      void openConversationRef.current(activeChat.link, { force: true, chatType: "direct" });
+      resetSubmittedComposer();
+      void Promise.resolve().then(() => {
+        if (!stillCurrentDialog()) return;
+        return openConversationRef.current(activeChat.link, {
+          force: true, chatType: "direct", refreshAfterAcceptedBotSend: confirmedByPost(data),
+        });
+      }).catch(() => { console.warn("Could not refresh the bot chat after its send response."); });
       return;
     }
     if (activeConversation.chatType === "group") {
@@ -156,6 +243,7 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
       const encrypted = await encryptWithSharedKey({
         plainText: payloadText,
         keyBase64: keyEntry.keyBase64,
+        v3: outgoingV3Metadata(selfId ?? "", activeConversation, activeChat.link, clientMessageId, targetReplyId, keyEntry.version, snapshot.createdAt),
       });
 
       const data = await sendRequest<{ message: GroupMessagePayload }>(
@@ -221,16 +309,7 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
         ),
       );
 
-      if (options?.resetComposer ?? true) {
-        setMessageText("");
-        setPendingImage(null);
-        setPendingVideo(null);
-        setPendingAudio(null);
-        setPendingFile(null);
-        setPendingMediaBatch(null);
-      }
-      setReplyToMessageId(null);
-      setStoryReplyTarget(null);
+      resetSubmittedComposer();
       return;
     }
 
@@ -267,6 +346,7 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
       const encrypted = await encryptWithSharedKey({
         plainText: payloadText,
         keyBase64: keyEntry.keyBase64,
+        v3: outgoingV3Metadata(selfId ?? "", activeConversation, activeChat.link, clientMessageId, targetReplyId, keyEntry.version, snapshot.createdAt),
       });
 
       const data = await sendRequest<{ message: ChannelMessagePayload }>(
@@ -330,24 +410,14 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
         ),
       );
 
-      if (options?.resetComposer ?? true) {
-        setMessageText("");
-        setPendingImage(null);
-        setPendingVideo(null);
-        setPendingAudio(null);
-        setPendingFile(null);
-        setPendingMediaBatch(null);
-      }
-      setReplyToMessageId(null);
-      setStoryReplyTarget(null);
+      resetSubmittedComposer();
       return;
     }
 
     const secretInfo = activeChat.link.startsWith("secret-") ? activeConversation.secretCrypto : undefined;
-    if (secretInfo?.version === 2) {
-      await bindSecretDeviceKey(selfId ?? "", activeChat.link.substring("secret-".length), secretInfo, activeConversation.peer?.publicKey ?? null, activeConversation.expiresAt);
-    }
-    const ownKeys = secretInfo?.version === 2 ? await loadSecretDeviceIdentity(selfId ?? "", secretInfo) : await ensureOwnE2EReady();
+    const ownKeys = activeChat.link.startsWith("secret-")
+      ? await requireSecretSendIdentity(selfId ?? "", activeChat.link.substring("secret-".length), secretInfo, activeConversation.peer?.publicKey ?? null, activeConversation.expiresAt)
+      : await ensureOwnE2EReady();
 
     const isSavedDialog = activeConversation.chatType === "saved";
     let recipientPublicKey = isSavedDialog ? ownKeys.publicKeyBase64 : activeConversation.peer?.publicKey ?? null;
@@ -390,11 +460,15 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
     if (!recipientPublicKey) {
       throw new Error(t("У пользователя старая версия Eclipse, ему необходимо перезайти в мессенджер"));
     }
+    if (!isSavedDialog && !activeChat.link.startsWith("secret-")) {
+      recipientPublicKey = await requireTrustedPeerKey(selfId ?? "", activeConversation.peer?.id ?? "", recipientPublicKey, activeChat.link, activeConversation.clientTrustedPeerFingerprint);
+    }
 
     const body = await encryptMessageForUsers({
       plainText: payloadText,
       senderPublicKeyBase64: ownKeys.publicKeyBase64,
       recipientPublicKeyBase64: recipientPublicKey,
+      v3: outgoingV3Metadata(selfId ?? "", activeConversation, activeChat.link, clientMessageId, targetReplyId, null, snapshot.createdAt),
       context: secretInfo?.version === 2 ? secretEncryptionContext(activeChat.link.substring("secret-".length)) : undefined,
     });
 
@@ -517,19 +591,25 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
       return updatedExisting;
     });
 
-    if (options?.resetComposer ?? true) {
-      setMessageText("");
-      setPendingImage(null);
-      setPendingVideo(null);
-      setPendingAudio(null);
-      setPendingFile(null);
-      setPendingMediaBatch(null);
-    }
-    setReplyToMessageId(null);
-    setStoryReplyTarget(null);
+    resetSubmittedComposer();
   } catch (error) {
+    if (wire && temporaryFailure(error) && currentUserIdRef.current === account && !isMessageMarkedDeleted(clientMessageId)) {
+      const queued = { ...snapshot, text: payloadText, pending: true, sendFailure: undefined };
+      await saveFailedMessage(account, sendTarget, queued, wire);
+      if (currentUserIdRef.current !== account || isMessageMarkedDeleted(clientMessageId)) {
+        await removeFailedMessage(clientMessageId);
+        return;
+      }
+      if (stillCurrentDialog()) resetSubmittedComposer();
+      window.dispatchEvent(new Event(queueEvent));
+      return;
+    }
     const limited = messageRateLimit(error);
     if (limited) {
+      if (currentUserIdRef.current !== account || isMessageMarkedDeleted(clientMessageId)) {
+        forgetOutgoingMessage(clientMessageId);
+        return;
+      }
       rememberMessageCooldown(account, sendTarget, limited);
       const failed: DecryptedMessage = { ...snapshot, text: payloadText, pending: false, sendFailure: { kind: "rate_limit", retryAt: limited.retryAt } };
       rememberOutgoingMessage(failed);
@@ -543,7 +623,7 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
           if (isMessageMarkedDeleted(clientMessageId) || currentUserIdRef.current !== account) void removeFailedMessage(clientMessageId);
         });
       }
-      if (stillCurrentDialog() && (options?.resetComposer ?? true)) {
+      if (stillCurrentDialog() && !options?.composerAlreadySubmitted && (options?.resetComposer ?? true)) {
         setMessageText(""); setReplyToMessageId(null); setStoryReplyTarget(null);
         setPendingImage(null); setPendingVideo(null); setPendingAudio(null); setPendingFile(null); setPendingMediaBatch(null);
       }
@@ -568,6 +648,7 @@ export async function sendPreparedMessageAction({ activeChat, activeConversation
 
 export interface SendMessageActionContext {
   sendingMessageInFlightRef: React.RefObject<boolean>;
+  ownsComposerDraft: () => boolean;
   sending: boolean;
   sendingMedia: boolean;
   forwardDraft: { link: string; chatType: "direct" | "group" | "channel" | "saved"; share?: boolean | undefined; messages: (ForwardedContent & { requestId: string; preparedContent?: string | undefined; })[]; } | null;
@@ -580,7 +661,7 @@ export interface SendMessageActionContext {
   t: (source: string, values?: TranslationValues | undefined) => string;
   uploadChatMediaFile: (file: Blob, kind: "image" | "video" | "voice" | "file" | "audio" | "video_note", durationMs?: number | undefined) => Promise<{ id: string; url: string; expiresAt?: string | null | undefined; }>;
   pushOptimisticMessage: (payloadText: string, options?: { replyToMessageId?: string | null | undefined; id?: string | undefined; } | undefined) => string | null;
-  sendPreparedMessage: (payloadText: string, options?: { resetComposer?: boolean | undefined; replyToMessageId?: string | null | undefined; optimisticMessageId?: string | null | undefined; throwOnError?: boolean | undefined; } | undefined) => Promise<void>;
+  sendPreparedMessage: (payloadText: string, options?: SendPreparedMessageOptions) => Promise<void>;
   setForwardDraft: React.Dispatch<React.SetStateAction<{ link: string; chatType: "direct" | "group" | "channel" | "saved"; share?: boolean | undefined; messages: (ForwardedContent & { requestId: string; preparedContent?: string | undefined; })[]; } | null>>;
   messageText: string;
   setErrorText: (message: string | null) => void;
@@ -615,7 +696,7 @@ export interface SendMessageActionContext {
   replyToMessageId: string | null;
 }
 
-export async function sendMessageAction({ sendingMessageInFlightRef, sending, sendingMedia, forwardDraft, forwardSending, selectedLink, activeChat, activeConversation, setForwardSending, selectedLinkRef, t, uploadChatMediaFile, pushOptimisticMessage, sendPreparedMessage, setForwardDraft, messageText, setErrorText, editTarget, saveEditedMessage, isManagedBotConversation, startActiveBot, setMessageText, isEclipseConversation, eclipseBots, pendingImage, pendingMediaBatch, pendingVideo, pendingAudio, pendingFile, beginMessageSend, setPendingImage, setPendingMediaBatch, setReplyToMessageId, setStoryReplyTarget, endMessageSend, setSendingMedia, setSendingRealtimeKind, pushSending, removeOptimisticMessage, setPendingAudio, setPendingFile, setPendingVideo, isDesktop, messageInputRef, storyReplyTarget, replyToMessageId }: SendMessageActionContext): Promise<void> {
+export async function sendMessageAction({ sendingMessageInFlightRef, ownsComposerDraft, sending, sendingMedia, forwardDraft, forwardSending, selectedLink, activeChat, activeConversation, setForwardSending, selectedLinkRef, t, uploadChatMediaFile, pushOptimisticMessage, sendPreparedMessage, setForwardDraft, messageText, setErrorText, editTarget, saveEditedMessage, isManagedBotConversation, startActiveBot, setMessageText, isEclipseConversation, eclipseBots, pendingImage, pendingMediaBatch, pendingVideo, pendingAudio, pendingFile, beginMessageSend, setPendingImage, setPendingMediaBatch, setReplyToMessageId, setStoryReplyTarget, endMessageSend, setSendingMedia, setSendingRealtimeKind, pushSending, removeOptimisticMessage, setPendingAudio, setPendingFile, setPendingVideo, isDesktop, messageInputRef, storyReplyTarget, replyToMessageId }: SendMessageActionContext): Promise<void> {
   if (sendingMessageInFlightRef.current || sending || sendingMedia) {
     return;
   }
@@ -672,8 +753,8 @@ export async function sendMessageAction({ sendingMessageInFlightRef, sending, se
       await sendPreparedMessage(text, { optimisticMessageId: id });
       return;
     }
-    if (hasAttachment && (eclipseBots.state?.step !== "avatar" || !avatarFile || pendingVideo || pendingAudio || pendingFile || (pendingMediaBatch?.length ?? 0) > 1)) {
-      setErrorText(t("Для создания бота прикрепите одно изображение на шаге аватара. Сейчас системный бот принимает текст, стикеры и аватар бота."));
+    if (hasAttachment && (!["avatar", "avatar_edit"].includes(eclipseBots.state?.step ?? "") || !avatarFile || pendingVideo || pendingAudio || pendingFile || (pendingMediaBatch?.length ?? 0) > 1)) {
+      setErrorText(t("Прикрепите одно изображение на шаге загрузки или смены аватара бота."));
       return;
     }
     sendingMessageInFlightRef.current = true;
@@ -923,7 +1004,10 @@ export async function sendMessageAction({ sendingMessageInFlightRef, sending, se
         setSendingMedia(false);
       }
     }
+    if (!ownsComposerDraft()) return;
     setMessageText("");
+    setReplyToMessageId(null);
+    setStoryReplyTarget(null);
     if (!isDesktop) {
       requestAnimationFrame(() => {
         try { messageInputRef.current?.focus({ preventScroll: true }); } catch { }
@@ -933,8 +1017,9 @@ export async function sendMessageAction({ sendingMessageInFlightRef, sending, se
       storyReplyTarget && !replyToMessageId && text.length > 0
         ? serializeStoryReplyContent(text, storyReplyTarget)
         : serializeMessageContent(text, null);
-    const optimisticMessageId = pushOptimisticMessage(payloadText);
-    await sendPreparedMessage(payloadText, { resetComposer: true, optimisticMessageId });
+    const optimisticMessageId = pushOptimisticMessage(payloadText, { replyToMessageId });
+    if (optimisticMessageId) flyFromComposer(optimisticMessageId);
+    await sendPreparedMessage(payloadText, { composerAlreadySubmitted: true, optimisticMessageId, replyToMessageId });
   } finally {
     sendingMessageInFlightRef.current = false;
   }

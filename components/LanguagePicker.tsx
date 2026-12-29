@@ -6,7 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useLanguage } from "./LocaleProvider";
 import { cn } from "@/lib/utils";
 
-export function LanguagePicker({ auth = false }: { auth?: boolean }) {
+export function LanguagePicker({ auth = false, inline = false }: { auth?: boolean; inline?: boolean }) {
   const { locale, setLocale } = useLanguage();
   const [open, setOpen] = useState(false);
   const reduceMotion = useReducedMotion();
@@ -19,7 +19,7 @@ export function LanguagePicker({ auth = false }: { auth?: boolean }) {
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
   }, [open]);
   const label = locale === "ru" ? "Язык" : "Language";
-  return <div ref={root} data-language-picker className={cn("relative", auth && "absolute right-4 top-[max(16px,env(safe-area-inset-top))] z-50 sm:right-6 sm:top-6")}>
+  return <div ref={root} data-language-picker className={cn("relative", auth && !inline && "absolute right-4 top-[max(16px,env(safe-area-inset-top))] z-50 sm:right-6 sm:top-6")}>
     <button type="button" aria-label={label} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(value => !value)}
       className={cn("flex cursor-pointer items-center justify-center gap-2 px-3.5 py-2.5 text-[13px] font-medium text-zinc-100 transition-colors", auth ? "rounded-[18px] border-0 bg-[#14151b] hover:bg-[#202127]" : "app-panel-surface rounded-full border border-white/10 hover:bg-white/10")}>
       <Globe size={16} className="text-zinc-400" /><span>{locale === "ru" ? "Русский" : "English"}</span><ChevronDown size={13} className={cn("text-zinc-400 transition-transform duration-150", open && "rotate-180")} />

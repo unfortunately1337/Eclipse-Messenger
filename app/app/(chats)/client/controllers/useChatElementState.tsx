@@ -7,12 +7,9 @@ import { useMediaRecorderState } from "../state/composer-state";
 
 import { type UIEvent, useCallback, useEffect, useMemo } from "react";
 
-import { readDeletedMessages, saveDeletedMessages, deletedMessageExpiry } from "@/lib/client/deleted-messages";
-
-import { warmReactionAnimations } from "@/lib/client/reaction-animation";
+import { readDeletedMessages, saveDeletedMessages, deletedMessageExpiry, MESSAGES_DELETED_EVENT } from "@/lib/client/deleted-messages";
 
 import { type DecryptedMessage } from "../../types";
-import { ALL_AVAILABLE_REACTIONS } from "../../constants";
 
 import { PRESENCE_STATUS_TICK_MS } from "../config";
 
@@ -87,7 +84,7 @@ export function useChatElementState(sources: ChatElementStateSources): ChatEleme
   const conversationElementStateModel = useConversationElementRefs();
   const {
     videoPreviewRef, videoInputDeviceIdsRef, activeVideoDeviceIdRef, videoCameraSwitchInProgressRef, skipMicTapRef,
-    pusherRef, realtimeSelfIdRef, decryptedPreviewFingerprintRef, peerPublicKeyByLinkRef, imageInputRef,
+    realtimeRef, realtimeSelfIdRef, decryptedPreviewFingerprintRef, peerPublicKeyByLinkRef, imageInputRef,
     groupAvatarInputRef, channelAvatarInputRef, chatListViewportRef, messageSwipeStartRef, messagesViewportRef,
     chatReadingPositionsRef, chatScrollRef, messagesEndRef, videoViewerRef, messageLongPressTimerRef,
     messageLongPressStartRef, messageLongPressTriggeredRef, draftBeforeEditRef, editPrefillTargetIdRef, groupModalCacheRef,
@@ -113,15 +110,10 @@ export function useChatElementState(sources: ChatElementStateSources): ChatEleme
     footerRef, footerHeight, setFooterHeight, reactionInFlightRef, reactionPulseTimersRef
   } = messageDeliveryStateModel;
 
-  useEffect(() => {
-    const handle = window.setTimeout(() => warmReactionAnimations(ALL_AVAILABLE_REACTIONS), 250);
-    return () => window.clearTimeout(handle);
-  }, []);
-
   const conversationRequestStateModel = useConversationRequestRefs();
   const {
     reactionPulseVersions, setReactionPulseVersions, conversationRequestSeqRef, listCacheHydratedRef, inflightHydrationRef,
-    inflightChatListRequestKeyRef, loadingMoreChatsRef, openConversationInFlightRef, lastHandledSelectedLinkRef, openConversationRef,
+    inflightChatListRequestsRef, loadingMoreChatsRef, openConversationInFlightRef, lastHandledSelectedLinkRef, openConversationRef,
     loadOlderMessagesRef, preservingHistoryScrollRef, prependScrollSnapshotRef, chatListScrollRafRef, messagesScrollRafRef,
     lastChatListScrollTopRef, lastCommittedChatListScrollTopRef, pendingChatListScrollTopRef, pendingMobileHeaderOffsetRef, mobileHeaderOffsetRef,
     chatListTouchStartRef, chatListScrollTop, setChatListScrollTop, mobileChatViewportHeight, setMobileChatViewportHeight
@@ -171,8 +163,10 @@ export function useChatElementState(sources: ChatElementStateSources): ChatEleme
   const markMessageDeletedTombstone = useCallback((messageId: string | string[]) => {
     pruneDeletedMessageTombstones();
     const expiry = deletedMessageExpiry();
-    for (const id of Array.isArray(messageId) ? messageId : [messageId]) deletedMessageTombstonesRef.current.set(id, expiry);
+    const ids = new Set(Array.isArray(messageId) ? messageId : [messageId]);
+    for (const id of ids) deletedMessageTombstonesRef.current.set(id, expiry);
     saveDeletedMessages(selfId, deletedMessageTombstonesRef.current);
+    window.dispatchEvent(new CustomEvent(MESSAGES_DELETED_EVENT, { detail: ids }));
   }, [pruneDeletedMessageTombstones, selfId]);
 
   const clearMessageDeletedTombstone = useCallback((messageId: string) => {
@@ -218,6 +212,7 @@ export function useChatElementState(sources: ChatElementStateSources): ChatEleme
   const sanitizeMessages = useCallback((items: DecryptedMessage[]) => {
     if (items.length === 0) return items;
     pruneDeletedMessageTombstones();
+    if (deletedMessageTombstonesRef.current.size === 0 && locallyHiddenMessageIds.size === 0) return items;
     return items.filter((message) => (!isMessageMarkedDeleted(message.id) || isMessageDissolving(message.id)) && !locallyHiddenMessageIds.has(message.id));
   }, [isMessageMarkedDeleted, locallyHiddenMessageIds, pruneDeletedMessageTombstones]);
 

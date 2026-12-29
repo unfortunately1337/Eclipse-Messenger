@@ -8,3 +8,6 @@ it("preserves solid themes and the default white message", () => {
   expect(getMessageTailColor({ backgroundColor: "#ef5a78" })).toBe("#ef5a78");
   expect(getMessageTailColor()).toBe("#ffffff");
 });
+it("keeps the standard bubble tail in sync when appearance changes", () => {
+  expect(getMessageTailColor({ backgroundImage: "var(--default-message-gradient, linear-gradient(#a78bfa,#7c4edc))" })).toBe("var(--default-message-tail, #7c4edc)");
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { type ChangeEvent } from "react";
+import { withArtworkCrop, type ArtworkSelection } from "@/lib/artwork-crop";
 
 import { apiRequest } from "@/lib/client/http";
 
@@ -12,8 +12,6 @@ import { splitContactAliasParts } from "../../helpers";
 
 import { CONTACTS_FOR_ADD_CACHE_TTL_MS } from "../config";
 
-import { HEIC_IMAGE_TYPES } from "../media-files";
-import { convertHeicToJpeg } from "../media-recording";
 
 import { openProfileModalAction, openGroupModalAction, openAddMembersModalAction, toggleCreateChatContactAction, submitCreateChatAction } from "../profile-actions";
 
@@ -25,15 +23,16 @@ import type { ChatElementStateModel } from "../controllers/useChatElementState";
 import type { ChatBootstrapModel } from "../controllers/useChatBootstrap";
 import type { MessageEncryptionModel } from "../controllers/useMessageEncryption";
 import type { ChatPageCallbacks } from "../controllers/chat-page-callbacks";
+import { isOwnProfileLink } from "../controllers/useOwnProfileSurface";
 
 export interface ProfileCallbackSources {
-  readonly page: Pick<ChatPageStateModel, "setProfileModalOpen" | "detailsTargetRef" | "setProfileData" | "t" | "setProfileError" | "setChatListMenuOpen" | "setErrorText" | "router" | "profileData"> & {
-    groupDetails: Pick<ChatPageStateModel["groupDetails"], "setInviteModalKind" | "setInviteModalLink" | "setInviteModalOpen" | "setGroupModalOpen" | "groupMembersReturnViewRef" | "setGroupNameEditing" | "setGroupModalError" | "setGroupSubView" | "setGroupModalData" | "setGroupNameDraft" | "setGroupDescriptionDraft" | "setGroupAvatarDraft" | "setGroupIsPublicDraft" | "setGroupLinkDraft" | "setGroupModalLoading" | "groupSubView" | "groupModalData">;
-    panels: Pick<ChatPageStateModel["panels"], "setInspectedDetailsEntity" | "setDesktopDetailsPanelOpen">;
-    mediaAndChannel: Pick<ChatPageStateModel["mediaAndChannel"], "setChannelModalOpen" | "groupAddMembersReturnViewRef" | "channelSubView" | "channelAddMembersReturnViewRef" | "setChannelSubView" | "setAddMembersContactQuery" | "setAddMembersTargetKind" | "setSelectedContactIds" | "setContactsForAdd" | "setAddMembersContactsLoading" | "addingMembers" | "setAddMembersModalOpen" | "contactsForAdd" | "channelModalData">;
+  readonly page: Pick<ChatPageStateModel, "ownProfileSurface" | "profileModalOpen" | "setProfileModalOpen" | "detailsTargetRef" | "setProfileData" | "t" | "setProfileError" | "setChatListMenuOpen" | "setErrorText" | "router" | "profileData"> & {
+    groupDetails: Pick<ChatPageStateModel["groupDetails"], "setInviteModalKind" | "setInviteModalLink" | "setInviteModalOpen" | "groupModalOpen" | "setGroupModalOpen" | "groupMembersReturnViewRef" | "setGroupNameEditing" | "setGroupModalError" | "setGroupSubView" | "setGroupModalData" | "setGroupNameDraft" | "setGroupDescriptionDraft" | "setGroupAvatarDraft" | "setGroupIsPublicDraft" | "setGroupLinkDraft" | "setGroupModalLoading" | "groupSubView" | "groupModalData">;
+    panels: Pick<ChatPageStateModel["panels"], "setInspectedDetailsEntity" | "setDesktopDetailsPanelOpen" | "desktopDetailsPanelOpen">;
+    mediaAndChannel: Pick<ChatPageStateModel["mediaAndChannel"], "channelModalOpen" | "setChannelModalOpen" | "groupAddMembersReturnViewRef" | "channelSubView" | "channelAddMembersReturnViewRef" | "setChannelSubView" | "setAddMembersContactQuery" | "setAddMembersTargetKind" | "setSelectedContactIds" | "setContactsForAdd" | "setAddMembersContactsLoading" | "addingMembers" | "setAddMembersModalOpen" | "contactsForAdd" | "channelModalData">;
     conversation: Pick<ChatPageStateModel["conversation"], "activeConversation" | "chats" | "setChats" | "setActiveConversation" | "setMessages">;
     profileNavigation: Pick<ChatPageStateModel["profileNavigation"], "setProfileOpenedExternally" | "setProfileSubView" | "setProfileMoreOpen">;
-    contactEditor: Pick<ChatPageStateModel["contactEditor"], "setContactEditorOpen" | "setContactEditorTarget" | "setContactExists" | "setContactFirstName" | "setContactLastName" | "setContactEditorInitial" | "setContactMessage" | "contactEditorTarget" | "contactSaving" | "contactFirstName" | "contactLastName" | "setContactSaving">;
+    contactEditor: Pick<ChatPageStateModel["contactEditor"], "setContactEditorOpen" | "setContactEditorTarget" | "setContactExists" | "setContactDetailsReady" | "setContactFirstName" | "setContactLastName" | "setContactEditorInitial" | "setContactMessage" | "contactEditorTarget" | "contactSaving" | "contactFirstName" | "contactLastName" | "setContactSaving">;
     userDetails: Pick<ChatPageStateModel["userDetails"], "setProfileActiveTab" | "setProfileLoading">;
     account: Pick<ChatPageStateModel["account"], "selfId" | "selfProfile">;
     settingsControls: Pick<ChatPageStateModel["settingsControls"], "setCreateChatContactsLoading" | "setCreateChatKind" | "setCreateChatStep" | "setCreateChatDraft" | "setCreateChatSelectedIds" | "setCreateChatContactQuery" | "createChatCreating" | "createChatKind" | "createChatDraft" | "createChatSelectedIds" | "setCreateChatCreating">;
@@ -46,13 +45,14 @@ export interface ProfileCallbackSources {
     conversationRequest: Pick<ChatElementStateModel["conversationRequest"], "openConversationRef">;
 
   };
-  readonly bootstrap: Pick<ChatBootstrapModel, "activeGroupModalSeed">;
+  readonly bootstrap: Pick<ChatBootstrapModel, "activeGroupModalSeed" | "accountNavigation">;
   readonly callbacks: Pick<ChatPageCallbacks, "uploadMediaFile">;
   readonly encryption: Pick<MessageEncryptionModel, "rotateSharedKey">;
 }
 
 /** Creates render-snapshot callbacks without reading models during construction. */
 export function createProfileCallbacks(sources: ProfileCallbackSources): Pick<ChatPageCallbacks, "openInviteModal" | "showDetailsPanel" | "openProfileModal" | "openGroupModal" | "openAddMembersModal" | "closeAddMembersView" | "ensureCreateChatContacts" | "openCreateChat" | "closeCreateChat" | "pickCreateChatPhoto" | "toggleCreateChatContact" | "continueCreateChatDetails" | "submitCreateChat" | "openCommunityProfile" | "openContactEditorForMember" | "saveContact" | "removeContact"> {
+  const hasOpenDetails = () => sources.page.profileModalOpen || sources.page.panels.desktopDetailsPanelOpen || sources.page.groupDetails.groupModalOpen || sources.page.mediaAndChannel.channelModalOpen;
   function openInviteModal(kind: "group" | "channel", link: string): ReturnType<ChatPageCallbacks["openInviteModal"]> {
     const { setInviteModalKind, setInviteModalLink, setInviteModalOpen } = sources.page.groupDetails;
 
@@ -77,16 +77,22 @@ export function createProfileCallbacks(sources: ProfileCallbackSources): Pick<Ch
   }
 
   async function openProfileModal(link: string, external = true): ReturnType<ChatPageCallbacks["openProfileModal"]> {
+    if (isOwnProfileLink(sources.page.account.selfProfile, link)) {
+      sources.page.ownProfileSurface.openSurface();
+      return;
+    }
     const { detailsTargetRef, setProfileData, t, setProfileError, setProfileModalOpen } = sources.page;
     const { activeConversation, chats, setChats } = sources.page.conversation;
     const { setProfileOpenedExternally, setProfileSubView, setProfileMoreOpen } = sources.page.profileNavigation;
-    const { setContactEditorOpen, setContactEditorTarget, setContactExists, setContactFirstName, setContactLastName, setContactEditorInitial, setContactMessage } = sources.page.contactEditor;
+    const { setContactEditorOpen, setContactEditorTarget, setContactExists, setContactDetailsReady, setContactFirstName, setContactLastName, setContactEditorInitial, setContactMessage } = sources.page.contactEditor;
     const { setProfileActiveTab, setProfileLoading } = sources.page.userDetails;
     const { selfId } = sources.page.account;
     const { setInspectedDetailsEntity, setDesktopDetailsPanelOpen } = sources.page.panels;
     const { activeChat } = sources.active;
 
-    return openProfileModalAction({ activeConversation, activeChat, detailsTargetRef, setProfileOpenedExternally, showDetailsPanel, setContactEditorOpen, setContactEditorTarget, setProfileSubView, setProfileActiveTab, setContactExists, setContactFirstName, setContactLastName, setContactEditorInitial, setProfileData, t, setProfileLoading, setProfileError, setProfileMoreOpen, selfId, chats, setContactMessage, setInspectedDetailsEntity, setChats, setDesktopDetailsPanelOpen, setProfileModalOpen }, link, external);
+    const { currentUserIdRef } = sources.bootstrap.accountNavigation;
+    const isCurrentAccount = () => currentUserIdRef.current === selfId;
+    return openProfileModalAction({ activeConversation, activeChat, detailsTargetRef, isCurrentAccount, preserveOpenDetails: hasOpenDetails(), setContactDetailsReady, setProfileOpenedExternally, showDetailsPanel, setContactEditorOpen, setContactEditorTarget, setProfileSubView, setProfileActiveTab, setContactExists, setContactFirstName, setContactLastName, setContactEditorInitial, setProfileData, t, setProfileLoading, setProfileError, setProfileMoreOpen, selfId, chats, setContactMessage, setInspectedDetailsEntity, setChats, setDesktopDetailsPanelOpen, setProfileModalOpen }, link, external);
   }
 
   async function openGroupModal(link: string, options?: { forceRefresh?: boolean }): ReturnType<ChatPageCallbacks["openGroupModal"]> {
@@ -98,7 +104,12 @@ export function createProfileCallbacks(sources: ProfileCallbackSources): Pick<Ch
     const { groupModalCacheRef, groupDetailsInFlightRef } = sources.elements.conversationElement;
     const { activeGroupModalSeed } = sources.bootstrap;
 
-    return openGroupModalAction({ detailsTargetRef, groupMembersReturnViewRef, showDetailsPanel, setGroupNameEditing, setContactEditorOpen, setGroupModalError, setContactMessage, setGroupSubView, setProfileActiveTab, groupModalCacheRef, activeGroupModalSeed, chats, setGroupModalData, setGroupNameDraft, setGroupDescriptionDraft, setGroupAvatarDraft, setGroupIsPublicDraft, setGroupLinkDraft, setGroupModalLoading, groupDetailsInFlightRef, t }, link, options);
+    const { setDesktopDetailsPanelOpen, setInspectedDetailsEntity } = sources.page.panels;
+    const { setGroupModalOpen } = sources.page.groupDetails;
+    const { selfId } = sources.page.account;
+    const isCurrentAccount = () => sources.bootstrap.accountNavigation.currentUserIdRef.current === selfId;
+    const closeFailedDetails = () => { setGroupModalOpen(false); setDesktopDetailsPanelOpen(false); setInspectedDetailsEntity(null); };
+    return openGroupModalAction({ detailsTargetRef, isCurrentAccount, preserveOpenDetails: hasOpenDetails(), closeFailedDetails, groupMembersReturnViewRef, showDetailsPanel, setGroupNameEditing, setContactEditorOpen, setGroupModalError, setContactMessage, setGroupSubView, setProfileActiveTab, groupModalCacheRef, activeGroupModalSeed, chats, setGroupModalData, setGroupNameDraft, setGroupDescriptionDraft, setGroupAvatarDraft, setGroupIsPublicDraft, setGroupLinkDraft, setGroupModalLoading, groupDetailsInFlightRef, t }, link, options);
   }
 
   async function openAddMembersModal(kind: "group" | "channel" = "group"): ReturnType<ChatPageCallbacks["openAddMembersModal"]> {
@@ -188,27 +199,18 @@ export function createProfileCallbacks(sources: ProfileCallbackSources): Pick<Ch
     setCreateChatContactQuery("");
   }
 
-  async function pickCreateChatPhoto(event: ChangeEvent<HTMLInputElement>): ReturnType<ChatPageCallbacks["pickCreateChatPhoto"]> {
+  async function pickCreateChatPhoto({ file, crop }: ArtworkSelection): ReturnType<ChatPageCallbacks["pickCreateChatPhoto"]> {
     const { setErrorText, t } = sources.page;
     const { setCreateChatDraft } = sources.page.settingsControls;
     const { uploadMediaFile } = sources.callbacks;
 
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
     if (!file.type.startsWith("image/")) {
       setErrorText(t("Выберите изображение для аватара."));
       return;
     }
     try {
-      let uploadFile = file;
-      if (HEIC_IMAGE_TYPES.has(uploadFile.type)) {
-        uploadFile = await convertHeicToJpeg(uploadFile);
-      }
-      const localPreview = URL.createObjectURL(uploadFile);
-      setCreateChatDraft((prev) => ({ ...prev, photoDataUrl: localPreview }));
-      const uploaded = await uploadMediaFile(uploadFile, "image");
-      setCreateChatDraft((prev) => ({ ...prev, photoDataUrl: uploaded.url }));
+      const uploaded = await uploadMediaFile(file, "image");
+      setCreateChatDraft(prev => ({ ...prev, photoDataUrl: withArtworkCrop(uploaded.url, crop) }));
     } catch (error) {
       setErrorText(error instanceof Error ? error.message : t("Не удалось загрузить фото."));
     }

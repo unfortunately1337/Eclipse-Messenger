@@ -1,3 +1,5 @@
+import { STORY_MAX_CAPTION_LENGTH } from "./story-limits";
+
 const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
 const emojiPattern = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3)/u;
 
@@ -8,6 +10,24 @@ export function storyEmojiGraphemes(text: string): string[] {
 export function singleStoryEmoji(text: string): string | null {
   const parts = storyEmojiGraphemes(text);
   return parts.length === 1 && emojiPattern.test(parts[0]) ? parts[0] : null;
+}
+
+// Match the existing server UTF-16 limit without ever cutting an emoji or
+// neighboring grapheme in half, even with a programmatic range inside one.
+export function insertStoryCaptionEmoji(value: string, candidate: string, anchor: number, focus: number) {
+  const emoji = singleStoryEmoji(candidate);
+  if (!emoji) return null;
+  let start = Math.max(0, Math.min(value.length, Math.min(anchor, focus)));
+  let end = Math.max(start, Math.min(value.length, Math.max(anchor, focus)));
+  const collapsed = start === end;
+  for (const { index, segment } of segmenter.segment(value)) {
+    const after = index + segment.length;
+    if (index >= end) break;
+    if (index < start && start < after) start = collapsed ? after : index;
+    if (index < end && end < after) end = after;
+  }
+  if (value.length - (end - start) + emoji.length > STORY_MAX_CAPTION_LENGTH) return null;
+  return { value: value.slice(0, start) + emoji + value.slice(end), start, end, emoji, caret: start + emoji.length };
 }
 
 export function storyColorToHsv(hex: string) {

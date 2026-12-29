@@ -1,8 +1,10 @@
+import { publicSessionId } from "./session-identifiers";
 import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/server/prisma";
 import { HttpError } from "@/lib/server/http";
 import { getSessionFromCookies, getSessionFromRequest } from "@/lib/server/session";
+import { assertAccountSecurityAccess } from "./account-security";
 
 const userCache = new Map<string, { data: any; expiry: number }>();
 const CACHE_TTL_MS = 15_000;
@@ -47,7 +49,7 @@ async function findUserWithRetry<TSelect extends Prisma.UserSelect>(
       const isRecoverable =
         error instanceof Prisma.PrismaClientKnownRequestError &&
         (error.code === "P1017" || error.code === "P1001" || error.code === "P2024");
-
+      
       if (isRecoverable && attempts < 3) {
         await new Promise((resolve) => setTimeout(resolve, attempts * 250));
         continue;
@@ -131,10 +133,18 @@ export async function requireUserFromRequest(req: NextRequest) {
     throw new HttpError(403, "Подтвердите email, чтобы продолжить");
   }
 
-  return { user, sessionId: session.sessionId, sessionData: session.data };
+  const protectedMutation = !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+    (pathname.startsWith("/api/settings/") || pathname === "/api/auth/qr/approve" || pathname === "/api/eclipse/actions");
+  const restriction = protectedMutation ? await assertAccountSecurityAccess(user.id, session.sessionId) : null;
+  const sessionData = restriction?.ownerSessionId === session.sessionId ? { ...session.data, securityRestrictedUntil: null } : session.data;
+  return { user, sessionId: session.sessionId, sessionData };
 }
 
 export async function getCurrentUser() {
+  return (await getCurrentUserWithDevice())?.user ?? null;
+}
+
+export async function getCurrentUserWithDevice() {
   const session = await getSessionFromCookies();
   if (!session) {
     return null;
@@ -161,7 +171,7 @@ export async function getCurrentUser() {
     return null;
   }
 
-  return user;
+  return { user, deviceId: publicSessionId(session.sessionId) };
 }
 
 export async function getUserFromRequest(req: NextRequest) {

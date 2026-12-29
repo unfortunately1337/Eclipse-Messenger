@@ -23,7 +23,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params;
     const { user, story } = await getStoryForLike(req, id);
 
-    await prisma.storyLike.upsert({
+    await prisma.$transaction([prisma.storyLike.upsert({
       where: {
         storyId_userId: {
           storyId: story.id,
@@ -35,7 +35,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         storyId: story.id,
         userId: user.id,
       },
-    });
+    }), prisma.storyView.upsert({
+      where: { storyId_viewerId: { storyId: story.id, viewerId: user.id } },
+      update: {},
+      create: { storyId: story.id, viewerId: user.id },
+    })]);
 
     const likesCount = await prisma.storyLike.count({
       where: { storyId: story.id },

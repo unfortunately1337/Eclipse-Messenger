@@ -11,6 +11,7 @@ import { apiRequest } from "@/lib/client/http";
 import { type ConversationResponse } from "../../types";
 
 import { encryptSharedKeyForUser } from "@/lib/client/e2e";
+import { trustedSharedKeyRecipients } from "@/lib/client/trusted-recipients";
 
 import { parseMessageContentCached } from "../message-content";
 
@@ -174,16 +175,18 @@ export function useMessageEncryption(sources: MessageEncryptionSources, deferred
       }>(endpoint + "?includeMembers=1", { method: "GET" });
       if (!data.keyVersion) { await rotateSharedKey(chatType, link, chatId); return null; }
       const chatKeyId = buildSharedChatKeyId(chatType, chatId);
+      const own = await ensureOwnE2EReady();
+      const trustedMembers = await trustedSharedKeyRecipients(selfId ?? "", own.publicKeyBase64, data.members ?? []);
       const result = await shareMissingHistoryKeys({
         history: data.keyHistory ?? [{ version: data.keyVersion, keyHolders: data.keyHolders ?? [] }],
-        members: data.members ?? [], targetUserIds,
+        members: trustedMembers, targetUserIds,
         resolveKey: async version => (loadSharedKeyByVersion(chatKeyId, version) ?? await ensureSharedKeyFromServer(chatType, link, chatId, version))?.keyBase64 ?? null,
         wrapKey: (sharedKeyBase64, recipientPublicKeyBase64) => encryptSharedKeyForUser({ sharedKeyBase64, recipientPublicKeyBase64 }),
         save: async (version, keys) => { await apiRequest(endpoint, { method: "POST", body: JSON.stringify({ version, keys }) }); },
       });
       return { version: data.keyVersion, added: result.added, failedVersions: result.failedVersions };
     },
-    [buildSharedChatKeyId, ensureSharedKeyFromServer, loadSharedKeyByVersion, rotateSharedKey],
+    [buildSharedChatKeyId, ensureSharedKeyFromServer, loadSharedKeyByVersion, rotateSharedKey, ensureOwnE2EReady, selfId],
   );
 
   const sharedKeyReconcileAtRef = useRef<Record<string, number>>({});

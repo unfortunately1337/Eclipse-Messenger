@@ -9,5 +9,5 @@ import { useTranslation } from "./LocaleProvider";
 export function ProfileQrCanvas({ url, onReady }: { url: string; onReady: (canvas: HTMLCanvasElement, url: string) => void }) {
   const t = useTranslation();
   const onError = useCallback(() => showAppToast({ title: t("Не удалось создать QR-код"), type: "error" }), [t]);
-  return <StyledQrCode value={url} label={t("QR-код профиля")} onReady={onReady} onError={onError} />;
+  return <StyledQrCode value={url} label={t("QR-код профиля")} immediate onReady={onReady} onError={onError} />;
 }

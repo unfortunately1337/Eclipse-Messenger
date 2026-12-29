@@ -35,7 +35,8 @@ export async function toggleReactionAction({ messagesRef, reactionPolicy, active
   if (!messageId || !emoji) return;
   const removing = messagesRef.current.find(message => message.id === messageId)?.reactions?.some(reaction => reaction.reacted && reaction.emoji.replace(/\uFE0F/g, "") === emoji.replace(/\uFE0F/g, ""));
   if (!removing && !isReactionAllowed(reactionPolicy, emoji)) return;
-  if (messageId.startsWith("optimistic:") || messageId.startsWith("msg:")) {
+  const target = messagesRef.current.find(message => message.id === messageId);
+  if (target?.pending || target?.sendFailure) {
     return;
   }
   if (
@@ -259,7 +260,9 @@ export function renderInlineReactionsView({ liveBackgroundPreset, activeCustomTh
   );
 
   const isOverlay = Boolean(options?.overlay);
-  const isWhiteBubble = isMine && liveBackgroundPreset === "none" && !isOverlay;
+  // Stock outgoing bubbles are coloured, including the standard purple theme.
+  // Custom themes supply their own foreground through reactionPillStyle.
+  const isWhiteBubble = false;
 
   const reactionPillStyle = (reacted: boolean): CSSProperties => {
     if (activeCustomTheme) {
@@ -267,24 +270,18 @@ export function renderInlineReactionsView({ liveBackgroundPreset, activeCustomTh
     }
     if (isOverlay) {
       return {
-        backgroundColor: reacted ? "rgba(24, 24, 24, 0.78)" : "rgba(24, 24, 24, 0.65)",
+        backgroundColor: reacted ? "rgba(24, 24, 24, 0.92)" : "rgba(24, 24, 24, 0.85)",
         border: "1px solid rgba(255, 255, 255, 0.08)",
         boxShadow: "0 6px 18px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.055)",
-        backdropFilter: "blur(16px) saturate(1.05)",
-        WebkitBackdropFilter: "blur(16px) saturate(1.05)",
       };
     }
     if (isWhiteBubble) {
       return {
         backgroundColor: reacted ? "rgba(24, 24, 24, 0.16)" : "rgba(24, 24, 24, 0.08)",
-        backdropFilter: "blur(12px)",
-        WebkitBackdropFilter: "blur(12px)",
       };
     }
     return {
       backgroundColor: reacted ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.12)",
-      backdropFilter: "blur(12px)",
-      WebkitBackdropFilter: "blur(12px)",
     };
   };
 
@@ -301,6 +298,7 @@ export function renderInlineReactionsView({ liveBackgroundPreset, activeCustomTh
               messageId={messageId}
               reaction={reaction}
               isWhiteBubble={isWhiteBubble}
+              overlay={isOverlay}
               isPulsing={isPulsing}
               pulseVersion={pulseVersion}
               pillStyle={reactionPillStyle(reaction.reacted)}

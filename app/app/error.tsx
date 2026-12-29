@@ -1,73 +1,60 @@
 "use client";
-import { translate as t } from "@/lib/i18n/translate";
+
+import { useEffect } from "react";
+import { LazyMotion, domMin, m, useReducedMotion } from "framer-motion";
 import { useTranslation } from "@/components/LocaleProvider";
-
-
-import { useEffect, useRef } from "react";
-import type { AnimationItem } from "lottie-web";
-import { loadLottiePlayer } from "@/lib/client/lottie-player";
 import { Button } from "@/components/ui/button";
-import animationData from "@/app/app/assets/puga_crying.json";
-import { isChunkLoadError } from "@/lib/client/chunk-load-error";
 
-export default function AppError({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+function CloudMoonRainIcon() {
+  const reduced = useReducedMotion();
+  return (
+    <LazyMotion features={domMin} strict>
+      <svg aria-hidden="true" width="92" height="92" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+        className="mx-auto text-[var(--ui-accent-solid,#8054dc)]">
+        <m.path
+          d="M18.376 14.512a6 6 0 0 0 3.461-4.127c.148-.625-.659-.97-1.248-.714a4 4 0 0 1-5.259-5.26c.255-.589-.09-1.395-.716-1.248a6 6 0 0 0-4.594 5.36"
+          style={{ transformBox: "view-box", originX: "16px", originY: "9px" }}
+          animate={reduced ? { rotate: 0 } : { rotate: [0, -12, 10, -4, 0] }}
+          transition={reduced ? { duration: 0 } : { duration: 0.8, ease: "easeInOut", repeat: Infinity, repeatDelay: 1 }}
+        />
+        <path d="M3 20a5 5 0 1 1 8.9-4H13a3 3 0 0 1 2 5.24" />
+        {["M7 19v2", "M11 20v2"].map((d, index) => (
+          <m.path key={d} d={d} strokeDasharray="3"
+            animate={reduced ? { strokeDashoffset: 0, opacity: 1 } : {
+              strokeDashoffset: [3, 0, 0, 0], opacity: [0, 1, 1, 0],
+            }}
+            transition={reduced ? { duration: 0 } : {
+              delay: index * 0.1, duration: 1.8, times: [0, 0.22, 0.82, 1], ease: "easeOut", repeat: Infinity,
+            }}
+          />
+        ))}
+      </svg>
+    </LazyMotion>
+  );
+}
+
+export default function AppError({ error }: { error: Error & { digest?: string } }) {
   const t = useTranslation();
-  const animationRef = useRef<HTMLDivElement | null>(null);
-  const staleChunk = isChunkLoadError(error);
-
   useEffect(() => {
-    // eslint-disable-next-line no-console
     console.error("App error boundary:", error);
   }, [error]);
 
-  useEffect(() => {
-    if (!animationRef.current) return;
-    let cancelled = false;
-    let instance: AnimationItem | undefined;
-    void loadLottiePlayer().then(lottie => {
-      if (cancelled || !lottie || !animationRef.current) return;
-      instance = lottie.loadAnimation({
-        container: animationRef.current, animationData, renderer: "svg", loop: true, autoplay: true,
-      });
-    }).catch(() => { /* The error screen must work without its animation. */ });
-    return () => {
-      cancelled = true;
-      instance?.destroy();
-    };
-  }, []);
-
   return (
-    <div className="min-h-[70vh] flex items-center justify-center px-4 text-center">
-      <div className="w-full max-w-md">
-        <div className="flex items-center justify-center">
-          <div ref={animationRef} className="h-44 w-44" aria-hidden />
+    <main className="grid min-h-dvh grid-rows-[3fr_auto_5fr] justify-items-center px-5 py-8 text-center">
+      <div className="row-start-2 w-full max-w-sm">
+        <CloudMoonRainIcon />
+        <div role="alert">
+          <h2 className="mt-6 text-balance text-xl font-semibold leading-tight">
+            {t("Кажется, что-то произошло на нашей стороне...")}
+          </h2>
+          <p className="mt-2 text-balance text-sm opacity-65">{t("Попробуйте ещё раз и обновите страницу.")}</p>
         </div>
-        <h2 className="mt-4 text-lg font-semibold">{staleChunk ? t("Приложение обновилось") : t("Не удалось загрузить мессенджер")}</h2>
-        <p className="mt-2 text-sm text-zinc-500">
-          {staleChunk ? t("Обновите страницу, чтобы загрузить текущую версию приложения.") : t("Попробуйте ещё раз или обновите страницу.")}
-        </p>
-        <div className="mt-4 flex flex-col gap-2">
-          <Button type="button" onClick={staleChunk ? () => window.location.reload() : reset} className="h-9 px-4">
-            {staleChunk ? t("Обновить страницу") : t("Повторить")}
-          </Button>
-          {!staleChunk && <Button
-            type="button"
-            variant="outline"
-            className="h-9 px-4"
-            onClick={() => window.location.reload()}
-          >
-            {t("Обновить страницу")}</Button>}
-        </div>
-        {error?.message ? (
-          <p className="mt-3 text-xs text-zinc-400 break-words">{error.message}</p>
-        ) : null}
+        <Button type="button" onClick={() => window.location.reload()}
+          className="mt-6 w-full max-w-60 shadow-none active:scale-[0.98]">
+          {t("Повторить")}
+        </Button>
       </div>
-    </div>
+    </main>
   );
 }

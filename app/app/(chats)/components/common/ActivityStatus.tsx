@@ -1,7 +1,7 @@
-import React, { CSSProperties } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import type { ActivityIndicatorKind } from "../../types";
+import styles from "./ActivityStatus.module.css";
 
 export function ActivityStatusIndicator({
   kind,
@@ -14,39 +14,52 @@ export function ActivityStatusIndicator({
 }) {
   if (kind === "typing") {
     return (
-      <span className={cn("inline-flex h-[1em] items-center gap-0.5 align-middle text-current", className)} aria-hidden="true">
+      <span
+        data-typing-indicator
+        className={cn("inline-flex h-3 shrink-0 items-center gap-0.5 text-current", className)}
+        aria-hidden="true"
+      >
         {[0, 1, 2].map((index) => (
           <span
             key={index}
-            className="block size-1 rounded-full bg-current/85 animate-pulse"
-            style={{
-              animationDelay: `${index * 0.18}s`,
-              animationDuration: "0.95s",
-              transform: "translateY(0px)",
-            } satisfies CSSProperties}
+            className={cn(styles.typingDot, "block size-1 shrink-0 rounded-full bg-current")}
           />
         ))}
       </span>
     );
   }
 
-  if (isEcli) {
+  if (kind === "recording") {
     return (
-      <span
-        className={cn(
-          "inline-block size-1.5 align-middle rounded-full bg-white/70 animate-pulse",
-          className,
-        )}
-        style={{ animationDuration: "1.4s" } satisfies CSSProperties}
+      <svg
+        data-recording-indicator
+        className={cn("block size-3.5 shrink-0", className)}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
         aria-hidden="true"
-      />
+      >
+        <path d="M2 10v3" />
+        <path className={styles.recordingBar} d="M6 6v11" />
+        <path className={styles.recordingBar} d="M10 3v18" />
+        <path className={styles.recordingBar} d="M14 8v7" />
+        <path className={styles.recordingBar} d="M18 5v13" />
+        <path d="M22 10v3" />
+      </svg>
     );
   }
 
   return (
     <span
-      className={cn("inline-block size-1 align-middle rounded-full bg-current/85 animate-pulse", className)}
-      style={{ animationDuration: "1.05s" } satisfies CSSProperties}
+      data-sending-indicator
+      className={cn(
+        styles.sendingDot,
+        "block size-1.5 shrink-0 rounded-full bg-current",
+        isEcli && "bg-white",
+        className,
+      )}
       aria-hidden="true"
     />
   );
@@ -65,7 +78,7 @@ export function ActivityStatusLabel({
   isEcli?: boolean;
 }) {
   return (
-    <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 truncate text-[14px] font-medium leading-5 text-zinc-500 dark:text-zinc-400", className)}>
+    <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 text-left text-[14px] font-medium leading-5 text-zinc-500 dark:text-zinc-400", className)}>
       <ActivityStatusIndicator kind={kind} className="shrink-0" isEcli={isEcli} />
       <span className="truncate">{text}</span>
     </span>
@@ -92,9 +105,9 @@ export function SmoothStatusLine({
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={`${kind ?? "status"}:${text}`}
-          initial={{ opacity: 0, y: 2 }}
+          initial={{ opacity: 0, y: kind ? 0 : 2 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -2 }}
+          exit={{ opacity: 0, y: kind ? 0 : -2 }}
           transition={{ duration: 0.14, ease: "easeOut" }}
           className={cn(
             "inline-flex min-w-0 max-w-full items-center",

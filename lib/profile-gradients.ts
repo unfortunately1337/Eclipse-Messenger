@@ -230,3 +230,4 @@ export function getEffectiveProfileAccentColor(
   }
   return "#a1a1aa";
 }
+

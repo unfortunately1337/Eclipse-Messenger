@@ -4,7 +4,7 @@ import { type PointerEvent as ReactPointerEvent, useCallback, useEffect } from "
 
 import { replaceRecordingCamera, type RecordingCameraRequest } from "@/lib/client/recording-camera";
 
-import { apiRequest } from "@/lib/client/http";
+import { realtimeApiRequest as apiRequest } from "@/lib/client/realtime/requests";
 
 import { showAppToast } from "@/lib/client/app-toast";
 import { isCallPlaybackActive, subscribeCallPlayback } from "@/lib/client/call-playback";
@@ -16,7 +16,7 @@ import { VOICE_MAX_DURATION_MS, VIDEO_MAX_DURATION_MS } from "../config";
 import { flushRecorderThenStop } from "../media-recording";
 
 import { decryptSharedChatPreviews, pushOptimisticMessageAction } from "../message-crypto";
-import { sendPreparedMessageAction } from "../send-message";
+import { sendPreparedMessageAction, type SendPreparedMessageOptions } from "../send-message";
 import { warmFailedMessages, forgetOutgoingMessage } from "@/lib/client/failed-message-store";
 import {
   stopVoiceStreamAction,
@@ -88,13 +88,7 @@ export interface ComposerCaptureModel {
 
   } | undefined) => string | null;
   removeOptimisticMessage: (optimisticMessageId: string | null | undefined) => void;
-  sendPreparedMessage: (payloadText: string, options?: {
-    resetComposer?: boolean | undefined;
-    replyToMessageId?: string | null | undefined;
-    optimisticMessageId?: string | null | undefined;
-    throwOnError?: boolean | undefined;
-
-  } | undefined) => Promise<void>;
+  sendPreparedMessage: (payloadText: string, options?: SendPreparedMessageOptions) => Promise<void>;
   pushRecording: (mode: "voice" | "video", isRecording: boolean) => Promise<void>;
   pushSending: (kind: "image" | "voice" | "video" | "file" | "music" | "video_note", isSending: boolean) => Promise<void>;
   cancelVoiceRecording: () => void;
@@ -158,13 +152,7 @@ export function useComposerCapture(sources: ComposerCaptureSources): ComposerCap
     setMessages((prev) => prev.filter((message) => message.id !== optimisticMessageId));
   }, []);
 
-  const sendPreparedMessage = useCallback(async (payloadText: string, options?: {
-    resetComposer?: boolean;
-    replyToMessageId?: string | null;
-    optimisticMessageId?: string | null;
-    throwOnError?: boolean
-
-  }) => {
+  const sendPreparedMessage = useCallback(async (payloadText: string, options?: SendPreparedMessageOptions) => {
     return sendPreparedMessageAction({ activeChat, activeConversation, t, selectedLinkRef, currentUserIdRef, selfId, removeOptimisticMessage, beginMessageSend, eclipseBots, setMessageText, setReplyToMessageId, setStoryReplyTarget, endMessageSend, replyToMessageId, setErrorText, setMessages, sanitizeMessages, setPendingImage, setPendingVideo, setPendingAudio, setPendingFile, setPendingMediaBatch, openConversationRef, buildSharedChatKeyId, ensureSharedKeyFromServer, rotateSharedKey, animatedMessageIdsRef, isMessageMarkedDeleted, markMessageDeletedTombstone, pendingDeleteRef, setChats, ensureOwnE2EReady, peerPublicKeyByLinkRef, setActiveConversation, handleSecretChatExpired, activeTitle }, payloadText, options);
   }, [activeChat, activeConversation, beginMessageSend, endMessageSend, ensureOwnE2EReady, replyToMessageId, sanitizeMessages, selfId, eclipseBots.act, t]);
 

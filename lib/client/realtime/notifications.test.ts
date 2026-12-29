@@ -22,6 +22,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 const message = { messageId: "one", chatId: "alice", senderId: "sender", senderName: "Alice", senderAvatar: "", text: "hello", createdAt: new Date().toISOString() };
+it("shows only the gift label for a gift receipt", async () => {
+  await handleIncomingMessage({ ...message, messageId: "gift:123" }, { currentUserId: "reader", getActiveChatId: () => "bob" });
+  expect(show).toHaveBeenCalledWith("Alice", expect.objectContaining({ body: "Подарок" }));
+});
 it("suppresses the visible current chat, including differently cased links", async () => {
   await handleIncomingMessage(message, { currentUserId: "reader", getActiveChatId: () => "Alice" });
   expect(show).not.toHaveBeenCalled();

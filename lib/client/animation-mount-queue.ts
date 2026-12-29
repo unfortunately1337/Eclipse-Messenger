@@ -1,29 +1,56 @@
-type Job = { run: () => void; cancelled: boolean };
-const jobs: Job[] = [];
+const jobs: Array<{ run: () => void }> = [];
 let frame: number | null = null;
+let wake: ReturnType<typeof setTimeout> | null = null;
 let deferredUntil = 0;
+
+function cancelFlush() {
+  if (frame !== null) cancelAnimationFrame(frame);
+  if (wake !== null) clearTimeout(wake);
+  frame = null;
+  wake = null;
+}
+
+function scheduleFlush() {
+  if (!jobs.length || frame !== null || wake !== null) return;
+  const delay = deferredUntil - performance.now();
+  if (delay > 0) {
+    wake = setTimeout(() => {
+      wake = null;
+      scheduleFlush();
+    }, Math.ceil(delay));
+  } else {
+    frame = requestAnimationFrame(flush);
+  }
+}
+
 /** Existing emoji keep playing; expensive new renderers wait for navigation. */
 export function deferAnimationMounts(durationMs: number) {
-  deferredUntil = Math.max(deferredUntil, performance.now() + durationMs);
+  const deadline = performance.now() + durationMs;
+  if (deadline <= deferredUntil) return;
+  deferredUntil = deadline;
+  cancelFlush();
+  scheduleFlush();
 }
+
 function flush() {
   frame = null;
-  if (performance.now() < deferredUntil) { frame = requestAnimationFrame(flush); return; }
   const started = performance.now();
-  while (jobs.length) {
-    const job = jobs.shift()!;
-    if (!job.cancelled) job.run();
-    if (performance.now() - started >= 4) break;
+  let now = started;
+  while (jobs.length && now >= deferredUntil && now - started < 4) {
+    jobs.shift()!.run();
+    now = performance.now();
   }
-  if (jobs.length) frame = requestAnimationFrame(flush);
+  scheduleFlush();
 }
+
 /** Keep vector renderer construction out of a single long Promise microtask burst. */
 export function scheduleAnimationMount(run: () => void) {
-  const job: Job = { run, cancelled: false }; jobs.push(job);
-  if (frame === null) frame = requestAnimationFrame(flush);
+  const job = { run };
+  jobs.push(job);
+  scheduleFlush();
   return () => {
-    job.cancelled = true;
-    const index = jobs.indexOf(job); if (index !== -1) jobs.splice(index, 1);
-    if (!jobs.length && frame !== null) { cancelAnimationFrame(frame); frame = null; }
+    const index = jobs.indexOf(job);
+    if (index !== -1) jobs.splice(index, 1);
+    if (!jobs.length) cancelFlush();
   };
 }

@@ -6,7 +6,7 @@ const escapeXml = (text: string) => text.replace(/[&<>"']/g, character => ({ "&"
 
 /** Original, font-based fallbacks; no third-party artwork or remote downloads. */
 export function artworkFallback(path: string): { body: string | Uint8Array; contentType: string } | null {
-  if (path.length > 180 || !/^\/(gifs|emoji-picker|custom-emoji|tgs|stickers)\/[A-Za-z0-9_./-]+$/.test(path) || path.includes("..")) return null;
+  if (path.length > 180 || !/^\/(telemoji|gifts|gifs|emoji-picker|custom-emoji|tgs|stickers)\/[A-Za-z0-9_./-]+$/.test(path) || path.includes("..")) return null;
   if (!Object.hasOwn(artwork, path)) return null;
   const emoji = artwork[path];
   if (/\.(tgs|json)$/.test(path)) {

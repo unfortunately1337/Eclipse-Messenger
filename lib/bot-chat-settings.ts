@@ -22,8 +22,9 @@ export const botChatSettingsSchema = z.object({
   empty_text: safeText(2048).optional(),
   input_placeholder: safeText(128).refine(text => !/[\r\n]/.test(text)).optional(),
   menu: botMenuSchema.optional(),
+  commands_menu: z.boolean().optional(),
 }).strict();
-export type BotChatSettings = { empty_text: string; input_placeholder: string; menu: z.infer<typeof botMenuSchema> };
+export type BotChatSettings = { empty_text: string; input_placeholder: string; menu: z.infer<typeof botMenuSchema>; commands_menu?: boolean };
 export type BotChatSettingsPatch = z.infer<typeof botChatSettingsSchema>;
 export type BotMenuButton = z.infer<typeof botMenuButtonSchema>;
 export const DEFAULT_BOT_CHAT_SETTINGS: BotChatSettings = {
@@ -33,4 +34,8 @@ export function resolveBotChatSettings(global: unknown, override?: unknown): Bot
   const base = botChatSettingsSchema.safeParse(global);
   const chat = botChatSettingsSchema.safeParse(override);
   return { ...DEFAULT_BOT_CHAT_SETTINGS, ...(base.success ? base.data : {}), ...(chat.success ? chat.data : {}) };
+}
+
+export function hasBotCommandsMenu(settings: BotChatSettings, commandCount: number) {
+  return commandCount > 0 && (settings.commands_menu ?? settings.menu.type === "commands");
 }

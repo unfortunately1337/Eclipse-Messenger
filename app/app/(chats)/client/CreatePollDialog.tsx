@@ -1,14 +1,19 @@
 "use client";
 
-import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
+import type { TranslationValues } from "@/lib/i18n/translate";
+import { LiquidSwitch } from "@/components/ui/liquid-switch";
 import { PollOptionsEditor } from "@/components/PollOptionsEditor";
-import { memo } from "react";
+import { PollField } from "@/components/PollField";
+import type { PollFile } from "@/lib/poll";
+import { memo, useState, useRef, useEffect } from "react";
 import { Link as LinkIcon, X } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ConfirmationSheet } from "@/components/ui/confirmation-sheet";
 import { Button } from "@/components/ui/button";
 import { appToast as toast } from "@/lib/client/app-toast";
 import { sanitizeExternalUrl } from "@/lib/client/safe-content";
+import { PANEL_EASE, PANEL_TRANSITION, prioritizePanelTransition } from "@/lib/client/panel-motion";
+import styles from "./CreatePollDialog.module.css";
 
 export interface CreatePollDialogProps {
   pollDialogOpen: boolean;
@@ -19,47 +24,57 @@ export interface CreatePollDialogProps {
   pollOptions: string[];
   setPollOptions: React.Dispatch<React.SetStateAction<string[]>>;
   pollQuizMode: boolean;
-  pollCorrectOptionIndex: number | null;
-  setPollCorrectOptionIndex: React.Dispatch<React.SetStateAction<number | null>>;
+  pollCorrectIndices: number[];
+  setPollCorrectIndices: React.Dispatch<React.SetStateAction<number[]>>;
   setPollQuizMode: React.Dispatch<React.SetStateAction<boolean>>;
   pollExpiresInHours: number | null;
   setPollExpiresInHours: React.Dispatch<React.SetStateAction<number | null>>;
-  sendPollMessage: (question: string, options: string[], quizMode: boolean, correctOptionIndex: number | null, expiresInHours: number | null) => Promise<void>;
+  sendPollMessage: (question: string, options: string[], quizMode: boolean, draft: import("@/lib/poll").PollDraft, expiresInHours: number | null) => Promise<void>;
   externalLinkPrompt: { url: string; host: string; } | null;
   setExternalLinkPrompt: React.Dispatch<React.SetStateAction<{ url: string; host: string; } | null>>;
 }
 
-export const CreatePollDialog = memo(function CreatePollDialog({ pollDialogOpen, setPollDialogOpen, t, pollQuestion, setPollQuestion, pollOptions, setPollOptions, pollQuizMode, pollCorrectOptionIndex, setPollCorrectOptionIndex, setPollQuizMode, pollExpiresInHours, setPollExpiresInHours, sendPollMessage, externalLinkPrompt, setExternalLinkPrompt }: CreatePollDialogProps) {
+export const CreatePollDialog = memo(function CreatePollDialog({ pollDialogOpen, setPollDialogOpen, t, pollQuestion, setPollQuestion, pollOptions, setPollOptions, pollQuizMode, pollCorrectIndices, setPollCorrectIndices, setPollQuizMode, pollExpiresInHours, setPollExpiresInHours, sendPollMessage, externalLinkPrompt, setExternalLinkPrompt }: CreatePollDialogProps) {
+  const reduced = useReducedMotion();
+  const [files, setFiles] = useState<(PollFile | undefined)[]>([]);
+  const [multiple, setMultiple] = useState(false);
+  const [allowChange, setAllowChange] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  useEffect(() => {
+    if (!pollDialogOpen) {
+      setFiles([]);
+      setMultiple(false);
+      setAllowChange(true);
+    }
+  }, [pollDialogOpen]);
   return (
     <AnimatePresence>
       {pollDialogOpen ? (
         <motion.div
           className="fixed inset-0 z-[96] flex items-center justify-center p-4"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: "easeOut" }}
         >
           <motion.button
             type="button"
             className="absolute inset-0 bg-black/80"
-            onClick={() => setPollDialogOpen(false)}
+            disabled={busy} onClick={() => setPollDialogOpen(false)}
             aria-label={t("Закрыть")}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
+            transition={{ duration: reduced ? 0 : 0.15, ease: PANEL_EASE }}
           />
           <motion.div
-            className="app-panel-surface relative max-h-[calc(100dvh-32px)] w-full max-w-[420px] overflow-y-auto no-scrollbar rounded-[28px] bg-[#181818]/96 p-6 text-white shadow-[0_32px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 backdrop-blur-2xl flex flex-col gap-4.5"
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: 8 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
+            data-liquid-glass className="app-panel-surface relative max-h-[calc(100dvh-32px)] w-full max-w-[420px] overflow-y-auto no-scrollbar rounded-[28px] bg-[#181818]/96 p-6 text-white shadow-[0_32px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 backdrop-blur-2xl flex flex-col gap-4.5"
+            initial={{ opacity: 0, transform: reduced ? "none" : "translateY(12px) scale(.96)" }}
+            animate={{ opacity: 1, transform: reduced ? "none" : "translateY(0px) scale(1)" }}
+            exit={{ opacity: 0, transform: reduced ? "none" : "translateY(8px) scale(.98)" }}
+            transition={reduced ? { duration: 0 } : PANEL_TRANSITION}
+            onAnimationStart={reduced ? undefined : () => prioritizePanelTransition(PANEL_TRANSITION.duration * 1000)}
           >
             <button
               type="button"
-              onClick={() => setPollDialogOpen(false)}
+              disabled={busy} onClick={() => setPollDialogOpen(false)}
               className="absolute right-4 top-4 z-10 grid h-8 w-8 place-items-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
             >
               <X size={16} />
@@ -69,43 +84,48 @@ export const CreatePollDialog = memo(function CreatePollDialog({ pollDialogOpen,
               <h3 className="text-lg font-bold text-zinc-100">{t("Создать опрос")}</h3>
             </div>
 
-            {/* Question Input */}
+            <fieldset disabled={busy} inert={busy} className="flex min-w-0 shrink-0 flex-col gap-4">
             <div className="flex flex-col gap-1.5">
               <label className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">{t("Вопрос")}</label>
-              <input
-                type="text"
-                placeholder={t("Задайте вопрос")}
-                value={pollQuestion}
-                onChange={(e) => setPollQuestion(e.target.value)}
-                maxLength={255}
-                className="w-full rounded-2xl bg-white/[0.04] border border-white/[0.06] hover:border-white/10 focus:border-[var(--ui-accent-solid,#38bdf8)] px-4 py-3 text-[13.5px] text-white placeholder-zinc-500 focus:bg-[#202020] focus:outline-none transition-all duration-200"
-              />
+              <PollField label={t("Задайте вопрос")} value={pollQuestion} onChange={setPollQuestion} limit={255} />
             </div>
 
-            <PollOptionsEditor options={pollOptions} onChange={setPollOptions} quizMode={pollQuizMode} correctIndex={pollCorrectOptionIndex} onCorrectIndexChange={setPollCorrectOptionIndex} />
+            <PollOptionsEditor options={pollOptions} onChange={setPollOptions} quizMode={pollQuizMode} correctIndices={pollCorrectIndices} onCorrectChange={setPollCorrectIndices} files={files} setFiles={setFiles} />
 
-            {/* Quiz Mode Switch */}
-            <div className="flex items-center justify-between border-t border-white/[0.06] pt-3.5">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[13px] font-semibold text-zinc-100">{t("Режим викторины")}</span>
-                <span className="text-[11px] text-zinc-400">{t("Один правильный вариант ответа")}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPollQuizMode(!pollQuizMode);
-                  setPollCorrectOptionIndex(null);
-                }}
-                className={`relative h-5 w-9 rounded-full transition-all duration-200 ${pollQuizMode ? "bg-[var(--ui-accent-solid,#38bdf8)]" : "bg-white/10"
-                  }`}
-              >
-                <div
-                  className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full transition-transform duration-200 ${pollQuizMode ? "translate-x-4 bg-zinc-950" : "bg-white"
-                    }`}
-                />
-              </button>
-            </div>
-
+            <section className="grid gap-3 border-t border-current/10 pt-3">
+              <h4 className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">{t("Настройки")}</h4>
+              {[
+                {
+                  label: t("Правильный ответ"),
+                  hint: t("Режим викторины: отметьте один или несколько верных вариантов."),
+                  checked: pollQuizMode,
+                  change: (next: boolean) => {
+                    setPollQuizMode(next);
+                    setPollCorrectIndices([]);
+                  },
+                },
+                {
+                  label: t("Несколько ответов"),
+                  hint: t("Участники смогут выбрать сразу несколько вариантов."),
+                  checked: multiple,
+                  change: setMultiple,
+                },
+                {
+                  label: t("Изменение ответа"),
+                  hint: t("Разрешить переголосовать или снять свой голос."),
+                  checked: allowChange,
+                  change: setAllowChange,
+                },
+              ].map(({ label, hint, checked, change }) => (
+                <div key={label} className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium leading-tight">{label}</div>
+                    <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-400">{hint}</p>
+                  </div>
+                  <LiquidSwitch checked={checked} ariaLabel={label} onChange={change} />
+                </div>
+              ))}
+            </section>
             {/* Expiry Selector */}
             <div className="flex items-center justify-between border-t border-white/[0.06] pt-3.5">
               <span className="text-[13px] font-semibold text-zinc-100">{t("Время жизни опроса")}</span>
@@ -123,27 +143,35 @@ export const CreatePollDialog = memo(function CreatePollDialog({ pollDialogOpen,
               </select>
             </div>
 
-            {/* Submit Button */}
+            </fieldset>
             <Button
               type="button"
+              variant="ghost"
               disabled={
-                !pollQuestion.trim() ||
+                busy || !pollQuestion.trim() || pollQuestion.length > 255 ||
+                pollOptions.some((o, i) => o.length > 100 || (!o.trim() && (files[i] || pollCorrectIndices.includes(i)))) ||
                 pollOptions.filter((o) => o.trim()).length < 2 ||
-                (pollQuizMode && pollCorrectOptionIndex === null)
+                (pollQuizMode && !pollCorrectIndices.length)
               }
               onClick={async () => {
-                setPollDialogOpen(false);
-                await sendPollMessage(
-                  pollQuestion,
-                  pollOptions,
-                  pollQuizMode,
-                  pollCorrectOptionIndex,
-                  pollExpiresInHours,
-                );
+                if (sending.current) return;
+                sending.current = true;
+                setBusy(true);
+                try {
+                  await sendPollMessage(pollQuestion, pollOptions, pollQuizMode, {
+                    files, multiple, allowChange, correctIndices: pollCorrectIndices,
+                  }, pollExpiresInHours);
+                  setPollDialogOpen(false);
+                } catch {
+                  toast.error(t("Не удалось отправить опрос"));
+                } finally {
+                  sending.current = false;
+                  setBusy(false);
+                }
               }}
-              className="mt-2 h-11 w-full rounded-full bg-white px-5 py-2 text-sm font-semibold text-zinc-950 hover:bg-zinc-200 active:scale-[0.995] disabled:opacity-20 disabled:hover:bg-white disabled:active:scale-100"
+              className={`mt-2 w-full ${styles.submit}`}
             >
-              {t("Отправить опрос")}</Button>
+              {busy ? t("Отправка…") : t("Отправить опрос")}</Button>
           </motion.div>
         </motion.div>
       ) : null}

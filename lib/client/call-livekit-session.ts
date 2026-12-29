@@ -4,10 +4,16 @@ import { CallMediaEvents, type CallMediaSession, type CallMediaTrack, type CallC
 
 /** SDK-specific objects stay behind this adapter while P2P is being verified. */
 export async function createLiveKitSession(): Promise<CallMediaSession> {
-  const { Room: LiveRoom, RoomEvent } = await import("livekit-client");
+  const { Room: LiveRoom, RoomEvent, VideoPresets } = await import("livekit-client");
   const room = new LiveRoom({ adaptiveStream: true, dynacast: true,
     audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    videoCaptureDefaults: { facingMode: "user", resolution: { width: 1280, height: 720, frameRate: 30 } },
+    videoCaptureDefaults: { facingMode: "user", resolution: { width: 1920, height: 1080, frameRate: 30 } },
+    publishDefaults: {
+      videoCodec: "vp8", simulcast: true,
+      videoEncoding: { maxBitrate: 4_500_000, maxFramerate: 30 },
+      videoSimulcastLayers: [VideoPresets.h360, VideoPresets.h720],
+      degradationPreference: "maintain-resolution",
+    },
   });
   const tracks = new WeakMap<Track, CallMediaTrack>();
   const participants = new WeakMap<Participant, CallParticipant>();
@@ -50,9 +56,26 @@ export async function createLiveKitSession(): Promise<CallMediaSession> {
       this.localParticipant = Object.create(person, {
         setMicrophoneEnabled: { value: (enabled: boolean) => room.localParticipant.setMicrophoneEnabled(enabled) },
         setCameraEnabled: { value: (enabled: boolean, options?: { facingMode?: CameraRestartOptions["facingMode"] }) => room.localParticipant.setCameraEnabled(enabled, options) },
-        setScreenShareEnabled: { value: (enabled: boolean, options?: ScreenShareCaptureOptions) => room.localParticipant.setScreenShareEnabled(enabled, {
-          ...options, resolution: { width: 1920, height: 1080, frameRate: 45 },
-        }, { screenShareEncoding: { maxBitrate: 6_000_000, maxFramerate: 45 } }) },
+        setScreenShareEnabled: { value: async (enabled: boolean, options?: ScreenShareCaptureOptions) => {
+          if (!enabled) return room.localParticipant.setScreenShareEnabled(false);
+          // Capture separately so cancelling the browser picker never leaves an
+          // SDK pending-publication entry holding subsequent media operations.
+          const captured = await room.localParticipant.createScreenTracks({
+            ...options, resolution: { width: 1920, height: 1080, frameRate: 30 },
+          });
+          try {
+            if (room.state !== "connected") throw new Error("Call disconnected");
+            for (const track of captured) await room.localParticipant.publishTrack(track, {
+              screenShareEncoding: { maxBitrate: 6_000_000, maxFramerate: 30 },
+            });
+          } catch (error) {
+            await Promise.allSettled(captured.map(async track => {
+              track.stop();
+              await room.localParticipant.unpublishTrack(track);
+            }));
+            throw error;
+          }
+        } },
       });
       for (const event of [RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.TrackSubscribed,
         RoomEvent.TrackUnsubscribed, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished, RoomEvent.TrackMuted,

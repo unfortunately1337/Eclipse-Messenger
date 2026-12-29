@@ -4,6 +4,7 @@ import { type MobileChannelProfile } from "../MobileChannelProfile";
 
 import type { ChatPageStateModel } from "../controllers/useChatPageState";
 import type { ActiveConversationModel } from "../controllers/useActiveConversation";
+import type { ProfileMediaModel } from "../controllers/useProfileMedia";
 import type { ProfileDetailsModel } from "../controllers/useProfileDetails";
 import type { ChatBootstrapModel } from "../controllers/useChatBootstrap";
 import type { ChatPageCallbacks } from "../controllers/chat-page-callbacks";
@@ -15,6 +16,7 @@ export interface MobileChannelProfileSources {
     account: Pick<ChatPageStateModel["account"], "selfId">;
 
   };
+  readonly profileMedia: Pick<ProfileMediaModel, "profileMediaSummary">;
   readonly active: Pick<ActiveConversationModel, "desktopDetailsPanelThemeStyle">;
   readonly callbacks: Pick<ChatPageCallbacks, "renderCommunityReactions" | "renderCommunityType" | "saveChannelSettings" | "renderCommunitySettings" | "openAddMembersModal" | "memberLongPress" | "openCommunityProfile" | "closeAddMembersView" | "submitAddCommunityMembers">;
   readonly details: Pick<ProfileDetailsModel, "isChannelDirty" | "renderCommunityProfileActions" | "renderCommunitySharedTabs">;
@@ -38,6 +40,7 @@ export function bindMobileChannelProfile(sources: MobileChannelProfileSources): 
     "t": t,
     "desktopDetailsPanelThemeStyle": desktopDetailsPanelThemeStyle,
     "detailsPanelMotion": detailsPanelMotion,
+    "profileMediaSummary": sources.profileMedia.profileMediaSummary,
     "channelModalLoading": channelModalLoading,
     "channelModalError": channelModalError,
     "channelModalData": channelModalData,

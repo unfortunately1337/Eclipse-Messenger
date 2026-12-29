@@ -1,0 +1,1 @@
+{"name":"eclipse-local-asr","private":true,"type":"module","dependencies":{"@huggingface/transformers":"3.8.1"}}

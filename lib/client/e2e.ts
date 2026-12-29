@@ -11,12 +11,13 @@ const LEGACY_BACKUP_WRAPPER_PREFIX = "zkv1:";
 const PASSWORD_BACKUP_WRAPPER_PREFIX = "pwv1:";
 const PASSWORD_MASTER_KEY_STORAGE = "eclipse:e2e:pwd-master:v1";
 const PASSWORD_PENDING_STORAGE = "eclipse:e2e:pwd-pending:v1";
+const LOGIN_PASSWORD_HANDOFF = "eclipse:auth:password-handoff:v2";
 const E2E_OWNER_USER_ID_STORAGE = "eclipse:e2e:owner-user-id";
 const E2E_SYNC_MARKER_SESSION_KEY = "e2e-sync-public-key";
 const PASSWORD_DERIVATION_ITERATIONS = 150_000;
 
 // Legacy keys accidentally used in previous builds. Keep migration support.
-const LEGACY_PRIVATE_KEY_STORAGE = "MC4CAQAwBQYDK2VuBCIEIG8J4GdS5Tz8hVq6k1x0wZxWm4c7j7vZ1z2KqP9mYp8R"; // gitleaks:allow -- Legacy localStorage property name, not encryption key material.
+const LEGACY_PRIVATE_KEY_STORAGE = "MC4CAQAwBQYDK2VuBCIEIG8J4GdS5Tz8hVq6k1x0wZxWm4c7j7vZ1z2KqP9mYp8R";
 const LEGACY_PUBLIC_KEY_STORAGE = "MCowBQYDK2VuAyEA5yZkF2wV8x1yJq3nQ0k9lVvP3z6YkW4pT2nQh6YpV7I=";
 
 let memoryPrivateKeyBase64: string | null = null;
@@ -145,7 +146,6 @@ function hydrateKeyringIfNeeded() {
   try {
     memoryKeyring = normalizeKeyring(JSON.parse(raw));
     safeSetStorage(KEYRING_STORAGE_V2, JSON.stringify(memoryKeyring));
-    saveKeyringToIndexedDB(memoryKeyring);
   } catch {
     memoryKeyring = { activePublicKeyBase64: null, keys: [] };
   }
@@ -190,6 +190,7 @@ export function loadStoredE2EKeyPairs() {
 }
 
 let activeUserId: string | null = null;
+export function getActiveE2EUserId() { return activeUserId; }
 
 export function setActiveE2EUserId(userId: string | null) {
   if (activeUserId !== userId) {
@@ -428,22 +429,22 @@ function toBase64(bytes: Uint8Array) {
 function fromBase64(value: string) {
   if (typeof value !== "string" || !value) return new Uint8Array(0);
   if (value === "null" || value === "undefined") return new Uint8Array(0);
-
+  
   // Remove whitespace and newlines
   let cleaned = value.replace(/\s+/g, "");
-
+  
   // Convert URL-safe base64 to standard base64
   cleaned = cleaned.replace(/-/g, "+").replace(/_/g, "/");
-
+  
   // Clean invalid base64 characters
   cleaned = cleaned.replace(/[^A-Za-z0-9+/=]/g, "");
-
+  
   // Add missing padding if needed
   const padLength = (4 - (cleaned.length % 4)) % 4;
   if (padLength > 0 && padLength < 4) {
     cleaned += "=".repeat(padLength);
   }
-
+  
   try {
     const binary = atob(cleaned);
     const bytes = new Uint8Array(binary.length);
@@ -563,17 +564,70 @@ export function clearPasswordMasterKey() {
 
 export function storePendingPassword(password: string) {
   if (!password) return false;
-  return safeSetSessionStorage(PASSWORD_PENDING_STORAGE, password);
+  // This belongs to the login attempt, not the account that was active before it.
+  try { sessionStorage.setItem(LOGIN_PASSWORD_HANDOFF, JSON.stringify({ password, createdAt: Date.now() })); return true; }
+  catch { return safeSetSessionStorage(PASSWORD_PENDING_STORAGE, password); }
 }
 
 export function consumePendingPassword() {
+  try {
+    const raw = sessionStorage.getItem(LOGIN_PASSWORD_HANDOFF);
+    sessionStorage.removeItem(LOGIN_PASSWORD_HANDOFF);
+    if (raw) {
+      const pending = JSON.parse(raw);
+      if (typeof pending.password === "string" && typeof pending.createdAt === "number" && Date.now() >= pending.createdAt && Date.now() - pending.createdAt < 15 * 60_000) {
+        safeRemoveSessionStorage(PASSWORD_PENDING_STORAGE);
+        return pending.password as string;
+      }
+    }
+  } catch { /* Old clients used an account-scoped entry. */ }
   const value = safeGetSessionStorage(PASSWORD_PENDING_STORAGE);
   safeRemoveSessionStorage(PASSWORD_PENDING_STORAGE);
   return value;
 }
 
 export function clearPendingPassword() {
+  try { sessionStorage.removeItem(LOGIN_PASSWORD_HANDOFF); } catch {}
   safeRemoveSessionStorage(PASSWORD_PENDING_STORAGE);
+}
+
+/** Recover the account-scoped durable copy if localStorage was cleared or failed. */
+export async function restoreLocalE2EKeyring(expectedPublicKey: string | null) {
+  const generation = importedKeyGeneration;
+  const stored = loadStoredE2EKeyPairs().find(pair => pair.publicKeyBase64 === expectedPublicKey);
+  const alreadyValid = stored && await validateE2EKeyPairBase64(stored);
+  if (generation !== importedKeyGeneration) throw new Error("Account changed during local key recovery");
+  if (alreadyValid) return;
+  if (typeof window === "undefined" || !("indexedDB" in window)) return;
+  const key = getScopedKey("eclipse:e2e:keyringData");
+  if (key === "eclipse:e2e:keyringData") return;
+  const raw = await new Promise<unknown>(resolve => {
+    try {
+      const request = indexedDB.open("EclipseE2EKeys", 1);
+      request.onerror = () => resolve(null);
+      request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains("keyring")) request.result.createObjectStore("keyring"); };
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          const transaction = db.transaction("keyring", "readonly"), read = transaction.objectStore("keyring").get(key);
+          read.onsuccess = () => resolve(read.result ?? null);
+          read.onerror = () => resolve(null);
+          transaction.oncomplete = () => db.close();
+          transaction.onabort = () => { db.close(); resolve(null); };
+        } catch { db.close(); resolve(null); }
+      };
+    } catch { resolve(null); }
+  });
+  if (generation !== importedKeyGeneration) throw new Error("Account changed during local key recovery");
+  let keyring: E2EKeyring;
+  try { keyring = normalizeKeyring(typeof raw === "string" ? JSON.parse(raw) : raw); } catch { return; }
+  const restored: E2EKeyring["keys"] = [];
+  for (const pair of keyring.keys) {
+    const valid = await validateE2EKeyPairBase64(pair);
+    if (generation !== importedKeyGeneration) throw new Error("Account changed during local key recovery");
+    if (valid) restored.push(pair);
+  }
+  for (const pair of restored) upsertKeyringPair({ ...pair, makeActive: pair.publicKeyBase64 === expectedPublicKey });
 }
 
 async function importPasswordMasterKey(masterKeyBase64: string) {
@@ -813,9 +867,11 @@ type EncryptInput = {
   senderPublicKeyBase64: string;
   recipientPublicKeyBase64: string;
   context?: string;
+  v3?: import("./e2ee-v3-crypto").V3MessageMetadata;
 };
 
 export async function encryptMessageForUsers(input: EncryptInput) {
+  if (input.v3) return (await import("./e2ee-v3-runtime")).encryptV3Message({ plainText: input.plainText, metadata: input.v3, rsaPublicKey: input.senderPublicKeyBase64, recipientPublicKey: input.recipientPublicKeyBase64 });
   const senderPublicKey = await importPublicKey(input.senderPublicKeyBase64);
   const recipientPublicKey = await importPublicKey(input.recipientPublicKeyBase64);
   const contentKey = await crypto.subtle.generateKey(
@@ -858,7 +914,13 @@ export async function decryptMessageWithPrivateKey(params: {
   iv: string;
   encryptedKey: string;
   context?: string;
+  expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext;
 }) {
+  if ((await import("@/lib/e2ee-v3-envelope")).isV3CipherText(params.cipherText)) {
+    if (!params.expected) throw new (await import("@/lib/e2ee-v3-envelope")).V3AuthenticationError("context", "Для проверки v3 необходим контекст сообщения");
+    return (await import("./e2ee-v3-runtime")).decryptV3Message({ ...params, expected: params.expected });
+  }
+  if (params.expected) await (await import("./e2ee-v3-store")).requireV3ForNewMessage(getActiveE2EUserId() ?? "", params.expected, false);
   const contextBytes = params.context ? new TextEncoder().encode(params.context) : undefined;
   const rawContentKey = await crypto.subtle.decrypt(
     { name: "RSA-OAEP", ...(contextBytes ? { label: contextBytes } : {}) },
@@ -886,6 +948,7 @@ export async function decryptMessageWithPrivateKeyBase64(params: {
   cipherText: string;
   iv: string;
   encryptedKey: string;
+  expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext;
 }) {
   const privateKey = await importPrivateKey(params.privateKeyBase64);
   return decryptMessageWithPrivateKey({
@@ -893,6 +956,7 @@ export async function decryptMessageWithPrivateKeyBase64(params: {
     cipherText: params.cipherText,
     iv: params.iv,
     encryptedKey: params.encryptedKey,
+    expected: params.expected,
   });
 }
 
@@ -1058,7 +1122,11 @@ async function importSharedKey(keyBase64: string) {
   return imported;
 }
 
-export async function encryptWithSharedKey(params: { plainText: string; keyBase64: string }) {
+export async function encryptWithSharedKey(params: { plainText: string; keyBase64: string; v3?: import("./e2ee-v3-crypto").V3MessageMetadata }) {
+  if (params.v3) {
+    const own = await (await import("./e2ee-v3-runtime")).localV3Identity(params.v3.editorId ?? params.v3.senderId, "account");
+    return (await import("./e2ee-v3-runtime")).encryptV3Message({ plainText: params.plainText, sharedKey: params.keyBase64, metadata: params.v3, rsaPublicKey: own.publicKeyBase64 });
+  }
   const key = await importSharedKey(params.keyBase64);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plainBytes = new TextEncoder().encode(params.plainText);
@@ -1069,7 +1137,12 @@ export async function encryptWithSharedKey(params: { plainText: string; keyBase6
   };
 }
 
-export async function decryptWithSharedKey(params: { cipherText: string; iv: string; keyBase64: string }) {
+export async function decryptWithSharedKey(params: { cipherText: string; iv: string; keyBase64: string; expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext }) {
+  if ((await import("@/lib/e2ee-v3-envelope")).isV3CipherText(params.cipherText)) {
+    if (!params.expected) throw new Error("Для проверки v3 необходим контекст сообщения");
+    return (await import("./e2ee-v3-runtime")).decryptV3Message({ ...params, sharedKey: params.keyBase64, expected: params.expected });
+  }
+  if (params.expected) await (await import("./e2ee-v3-store")).requireV3ForNewMessage(getActiveE2EUserId() ?? "", params.expected, false);
   const key = await importSharedKey(params.keyBase64);
   const iv = fromBase64(params.iv);
   const cipherBytes = fromBase64(params.cipherText);

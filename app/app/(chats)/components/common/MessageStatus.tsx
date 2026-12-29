@@ -94,13 +94,13 @@ export function MessageStatusTicks({ read }: { read: boolean }) {
 
 export const MESSAGE_META_TEXT_CLASS = "font-sans text-[11px] font-medium leading-4 tabular-nums";
 
-export function MessageMeta({ timeText, showChannelViews = false, channelViewsText, showDeliveryStatus = false, isRead = false, className }: {
-  timeText?: string; showChannelViews?: boolean; channelViewsText?: string; showDeliveryStatus?: boolean; isRead?: boolean; className?: string;
+export function MessageMeta({ prefix, timeText, showChannelViews = false, channelViewsText, showDeliveryStatus = false, isRead = false, className }: {
+  prefix?: React.ReactNode; timeText?: string; showChannelViews?: boolean; channelViewsText?: string; showDeliveryStatus?: boolean; isRead?: boolean; className?: string;
 }) {
   const pending = useContext(PendingMessageContext);
-  return <span data-message-meta className={cn(className, "inline-flex min-h-4 shrink-0 items-center gap-1 whitespace-nowrap select-none", MESSAGE_META_TEXT_CLASS)}>
+  return <span data-message-meta data-liquid-glass={className?.includes("bg-black") || undefined} className={cn(className, "inline-flex min-h-4 shrink-0 items-center gap-1 whitespace-nowrap select-none", MESSAGE_META_TEXT_CLASS)}>
     {showChannelViews && !pending && <span className="inline-flex items-center gap-0.5"><IoMdEye size={12} /><span>{channelViewsText}</span></span>}
-    <span>{timeText}</span>
+    <span className={prefix ? "inline-flex items-center" : undefined}>{prefix}{timeText}</span>
     {(showDeliveryStatus || pending) && <MessageStatusTicks read={isRead} />}
   </span>;
 }

@@ -10,7 +10,7 @@ import { ECLIPSE_DIALOG_LINK, ECLIPSE_DIALOG_TITLE, SAVED_DIALOG_LINK, SAVED_DIA
 import { matchesEclipseDialogQuery } from "@/lib/server/eclipse-dialog-search";
 import { matchesSavedDialogQuery } from "@/lib/server/saved-dialog-search";
 import { generateDefaultAvatarDataUrl } from "@/lib/server/default-avatar";
-import { getPrivacyDisplayName, getPrivacySettingsBatch, type PrivacySettings } from "@/lib/server/privacy-settings";
+import { getPrivacyDisplayName, getPrivacySettingsBatch, shouldHideUsername, type PrivacySettings } from "@/lib/server/privacy-settings";
 
 const schema = z.object({
   q: z.string().trim().min(1).max(32),
@@ -22,7 +22,7 @@ const SEARCH_PRIVACY_TIMEOUT_MS = 220;
 
 
 function searchResultCacheKey(userId: string, query: string) {
-  return `search:users:v11:${userId}:${query}`;
+  return `search:users:v12:${userId}:${query}`;
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T) {
@@ -155,7 +155,9 @@ export async function GET(req: NextRequest) {
       emptyRes.headers.set("Cache-Control", "private, no-store");
       return applyCors(req, emptyRes);
     }
-    const cacheKey = searchResultCacheKey(user.id, query);
+    const usernameOnly = rawQuery.startsWith("@");
+    // Keep an explicit username lookup separate from an ordinary display-name search.
+    const cacheKey = searchResultCacheKey(user.id, rawQuery.toLowerCase());
     try {
       const raw = await withTimeout(redis.get(cacheKey), SEARCH_CACHE_TIMEOUT_MS, null);
       if (raw) {
@@ -172,7 +174,12 @@ export async function GET(req: NextRequest) {
           parsed.users = cachedUsers.filter(candidate => {
             const privacy = privacyById.get(candidate.id);
             const usernameMatched = [candidate.link, ...(candidate.secondaryLinks ?? [])].some(link => linkPassesQueryThreshold(link, query));
-            return privacy?.showInGlobalSearch && (!usernameMatched || privacy.allowUsernameSearch || titlePassesQuery(candidate.displayName, rawQuery, tokens));
+            if (!privacy?.showInGlobalSearch) return false;
+            if (usernameOnly) return privacy.allowUsernameSearch && (usernameMatched || (candidate.id === "system:importbot" && matchesImporterQuery(rawQuery)));
+            return !usernameMatched || privacy.allowUsernameSearch || titlePassesQuery(candidate.displayName, rawQuery, tokens);
+          }).map(candidate => {
+            const privacy = privacyById.get(candidate.id);
+            return privacy && shouldHideUsername(user.id, candidate.id, privacy) ? { ...candidate, secondaryLinks: [] } : candidate;
           });
           const cachedGroups = parsed.groups.filter((candidate): candidate is { id: string } => Boolean(candidate && typeof candidate === "object" && "id" in candidate && typeof candidate.id === "string"));
           if (cachedGroups.length) {
@@ -194,9 +201,9 @@ export async function GET(req: NextRequest) {
           if (cachedChannels.length) {
             const current = await prisma.channel.findMany({
               where: { id: { in: cachedChannels.map(channel => channel.id) }, OR: [{ isPublic: true }, { ownerId: user.id }, { subscribers: { some: { userId: user.id } } }] },
-              select: { id: true, _count: { select: { subscribers: true } } },
+              select: { id: true, subscriberCountOffset: true, _count: { select: { subscribers: true } } },
             });
-            const counts = new Map(current.map(channel => [channel.id, String(channel._count.subscribers)]));
+            const counts = new Map(current.map(channel => [channel.id, String(channel._count.subscribers + channel.subscriberCountOffset)]));
             parsed.channels = cachedChannels.filter(channel => counts.has(channel.id)).map(channel => ({ ...channel, subscribersCount: counts.get(channel.id)! }));
           }
           const cachedRes = jsonOk(parsed);
@@ -274,6 +281,7 @@ export async function GET(req: NextRequest) {
           link: true,
           name: true,
           avatarUrl: true,
+          subscriberCountOffset: true,
           _count: {
             select: {
               subscribers: true,
@@ -362,7 +370,7 @@ export async function GET(req: NextRequest) {
         .slice(0, isShortQuery ? 12 : 20);
     }
 
-    const rankedUsers = rankBySearch(rawUsers);
+    const rankedUsers = rankBySearch(rawUsers, { titleSearchEnabled: !usernameOnly });
     const privacyById = await getSearchPrivacySettings(rankedUsers.map(candidate => candidate.id));
     const users = (
       rankedUsers.map((candidate) => {
@@ -370,11 +378,14 @@ export async function GET(req: NextRequest) {
           if (!privacy) return null;
           const candidateLinks = getCandidateLinks(candidate);
           const usernameMatched = candidateLinks.some((l) => linkPassesQueryThreshold(l, query));
-          const nameMatched = titlePassesQuery(candidate.displayName, rawQuery, tokens);
-          if (!privacy.showInGlobalSearch || (usernameMatched && !privacy.allowUsernameSearch && !nameMatched)) return null;
-          const secondaryLinks = [candidate.link2, candidate.link3, candidate.link4, candidate.link5].filter(
-            (l): l is string => typeof l === "string" && l.trim().length > 0,
-          );
+          const nameMatched = !usernameOnly && titlePassesQuery(candidate.displayName, rawQuery, tokens);
+          if (!privacy.showInGlobalSearch || (!nameMatched && !(usernameMatched && privacy.allowUsernameSearch))) return null;
+          const hideHandle = shouldHideUsername(user.id, candidate.id, privacy);
+          const secondaryLinks = hideHandle
+            ? []
+            : [candidate.link2, candidate.link3, candidate.link4, candidate.link5].filter(
+                (l): l is string => typeof l === "string" && l.trim().length > 0,
+              );
           return {
             id: candidate.id,
             isBot: candidate.isBot,
@@ -398,7 +409,7 @@ export async function GET(req: NextRequest) {
       link: channel.link,
       name: channel.name,
       avatarUrl: channel.avatarUrl ?? generateDefaultAvatarDataUrl(channel.name, channel.link),
-      subscribersCount: String(channel._count.subscribers),
+      subscribersCount: String(channel._count.subscribers + channel.subscriberCountOffset),
     }));
     const saved = matchesSavedDialogQuery(rawQuery)
       ? [{ id: `saved:${user.id}`, link: SAVED_DIALOG_LINK, title: SAVED_DIALOG_TITLE, avatarUrl: null }]

@@ -1,5 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export class EclipseApiError extends Error {
@@ -26,12 +26,13 @@ export class EclipseBot {
   }
   async call(method, parameters = {}, { signal } = {}) {
     const canRetry = safeRetries.has(method) || Boolean(parameters.request_id);
+    const body = JSON.stringify(parameters);
     for (let attempt = 0; ; attempt++) {
       let response, payload;
       try {
         response = await this.fetch(`${this.baseUrl}/${method}`, {
           method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify(parameters), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000), redirect: 'error',
+          body, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000), redirect: 'error',
         });
         payload = await response.json();
       } catch (error) {
@@ -58,6 +59,10 @@ export class EclipseBot {
   getMyChatSettings() { return this.call('getMyChatSettings'); }
   setChatSettings(chatId, settings) { return this.call('setChatSettings', { chat_id: chatId, settings }); }
   getChatSettings(chatId) { return this.call('getChatSettings', { chat_id: chatId }); }
+  setKeyboard(keyboard, { chatId, buttonText, openByDefault, showCommands } = {}) {
+    const settings = { menu: { type: 'keyboard', keyboard, button_text: buttonText, open_by_default: openByDefault }, commands_menu: showCommands };
+    return chatId === undefined ? this.setMyChatSettings(settings) : this.setChatSettings(chatId, settings);
+  }
   async uploadFile(chatId, file, { kind = 'file', name = 'document', durationMs = 0, signal } = {}) {
     const form = new FormData(); form.set('chat_id', chatId); form.set('kind', kind); form.set('duration_ms', String(durationMs));
     form.set('file', file instanceof Blob ? file : new Blob([file]), name);
@@ -86,29 +91,45 @@ export class EclipseBot {
     const context = { update, message, requestId, chatId, reply: (text, options) => this.sendMessage(chatId, text, options) };
     for (const { filter, handler } of this.handlers) if (await filter(update)) await handler(context);
   }
-  async start({ signal, onError = error => console.error(error instanceof EclipseApiError ? `Bot API error ${error.status}` : 'Bot handler failed; update will be retried') } = {}) {
+  async start({ signal, batchSize = 32, onError = error => console.error(error instanceof EclipseApiError ? `Bot API error ${error.status}` : 'Bot handler failed; update will be retried') } = {}) {
     if (this.running) throw new Error('Polling already started');
+    if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100) throw new RangeError('batchSize must be between 1 and 100');
     this.running = true;
     let offset = 0;
     try {
       if (this.offsetFile) {
         try { offset = Number(await readFile(this.offsetFile, 'utf8')); if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid offset checkpoint'); }
         catch (error) { if (error.code !== 'ENOENT') throw error; }
+        await mkdir(dirname(this.offsetFile), { recursive: true });
       }
       while (!signal?.aborted) {
         try {
-          const updates = await this.call('getUpdates', { offset, timeout: 25, limit: 100 }, { signal });
-          for (const update of updates) {
-            if (signal?.aborted) break;
-            await this.handleUpdate(update);
-            const next = update.update_id + 1;
-            if (this.offsetFile) {
-              await mkdir(dirname(this.offsetFile), { recursive: true });
-              const temporary = `${this.offsetFile}.${randomUUID()}.tmp`;
-              await writeFile(temporary, String(next), { mode: 0o600 }); await rename(temporary, this.offsetFile);
+          const startedAt = performance.now();
+          const updates = await this.call('getUpdates', { offset, timeout: 25, limit: batchSize }, { signal });
+          let processedOffset = offset;
+          try {
+            for (const update of updates) {
+              if (signal?.aborted) break;
+              await this.handleUpdate(update);
+              processedOffset = update.update_id + 1;
             }
-            offset = next; // Acknowledge only after successful handler and durable checkpoint.
+          } finally {
+            if (processedOffset !== offset) {
+              if (this.offsetFile) {
+                const temporary = `${this.offsetFile}.${randomUUID()}.tmp`;
+                try {
+                  await writeFile(temporary, String(processedOffset), { mode: 0o600 });
+                  await rename(temporary, this.offsetFile);
+                } catch (error) {
+                  await rm(temporary, { force: true }).catch(() => {});
+                  throw error;
+                }
+              }
+              offset = processedOffset;
+            }
           }
+          const remaining = 750 - (performance.now() - startedAt);
+          if (!updates.length && remaining > 0) await delay(remaining, signal);
         } catch (error) {
           if (signal?.aborted) break;
           if (error instanceof EclipseApiError && [401, 403, 409].includes(error.status)) throw error;

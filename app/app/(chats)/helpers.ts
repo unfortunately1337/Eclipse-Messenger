@@ -1,5 +1,6 @@
 
 import { dateLocale, plural, translate as t } from "@/lib/i18n/translate";
+import { parseSessionDevice } from "@/lib/session-device";
 import type { CSSProperties } from "react";
 import { deriveMusicLabel } from "./chat-message-transport";
 import type {
@@ -8,7 +9,6 @@ import type {
   StoryMediaTransform,
   StoryOverlay,
   StoryOverlayTextLayer,
-  PusherFactory,
   Window
 } from "./types";
 import {
@@ -153,87 +153,20 @@ export function formatSettingsSessionTime(value?: string | null) {
 }
 
 export function deriveSettingsDeviceName(userAgent?: string | null) {
-  const ua = (userAgent ?? "").toLowerCase();
-  if (!ua) return t("Неизвестное устройство");
-  if (ua.includes("iphone")) return "Apple iPhone";
-  if (ua.includes("ipad")) return "Apple iPad";
-  if (ua.includes("android")) {
-    if (ua.includes("samsung") || ua.includes("sm-")) return "Samsung Galaxy";
-    if (ua.includes("pixel")) return "Google Pixel";
-    if (ua.includes("xiaomi") || ua.includes("redmi")) return "Xiaomi";
-    if (ua.includes("huawei") || ua.includes("honor")) return "Huawei";
-    return "Android Phone";
-  }
-  if (ua.includes("windows")) return "Windows PC";
-  if (ua.includes("mac os") || ua.includes("macintosh")) return "Apple Mac";
-  if (ua.includes("linux")) return "Linux PC";
-  return t("Устройство");
+  return parseSessionDevice(userAgent).deviceName ?? t("Неизвестное устройство");
 }
 
 export function deriveSettingsOS(userAgent?: string | null): string {
-  const ua = (userAgent ?? "").toLowerCase();
-  if (!ua) return t("Неизвестная ОС");
-  if (ua.includes("iphone")) {
-    const match = ua.match(/iphone os ([0-9_]+)/);
-    return match ? `iOS ${match[1].replace(/_/g, ".")}` : "iOS";
-  }
-  if (ua.includes("ipad")) {
-    const match = ua.match(/os ([0-9_]+)/);
-    return match ? `iPadOS ${match[1].replace(/_/g, ".")}` : "iPadOS";
-  }
-  if (ua.includes("android")) {
-    const match = ua.match(/android ([0-9.]+)/);
-    return match ? `Android ${match[1]}` : "Android";
-  }
-  if (ua.includes("windows nt 10.0")) return "Windows 11 / 10";
-  if (ua.includes("windows nt 6.3")) return "Windows 8.1";
-  if (ua.includes("windows nt 6.2")) return "Windows 8";
-  if (ua.includes("windows nt 6.1")) return "Windows 7";
-  if (ua.includes("windows")) return "Windows";
-  if (ua.includes("mac os x") || ua.includes("macintosh")) {
-    const match = ua.match(/mac os x ([0-9_]+)/);
-    return match ? `macOS ${match[1].replace(/_/g, ".")}` : "macOS";
-  }
-  if (ua.includes("ubuntu")) return "Ubuntu Linux";
-  if (ua.includes("fedora")) return "Fedora Linux";
-  if (ua.includes("arch")) return "Arch Linux";
-  if (ua.includes("debian")) return "Debian Linux";
-  if (ua.includes("linux")) return "Linux";
-  return t("Другая ОС");
+  const { osFamily, osVersion } = parseSessionDevice(userAgent);
+  if (!osFamily) return t("Неизвестная ОС");
+  return osVersion ? `${osFamily} ${osVersion}` : osFamily;
 }
 
 export function deriveSettingsBrowser(userAgent?: string | null): string {
-  const ua = (userAgent ?? "").toLowerCase();
-  if (!ua) return t("Браузер");
-  if (ua.includes("edg/")) return "Microsoft Edge";
-  if (ua.includes("opr/") || ua.includes("opera/")) return "Opera";
-  if (ua.includes("yabrowser/")) return t("Яндекс Браузер");
-  if (ua.includes("chrome/") && !ua.includes("edg/") && !ua.includes("opr/")) return "Google Chrome";
-  if (ua.includes("firefox/")) return "Mozilla Firefox";
-  if (ua.includes("safari/") && !ua.includes("chrome/")) return "Apple Safari";
-  return t("Веб-браузер");
-}
-
-export async function ensurePusherScript() {
-  const existing = (window as Window & { Pusher?: PusherFactory }).Pusher;
-  if (existing) {
-    return existing;
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://js.pusher.com/8.4.0/pusher.min.js";
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error(t("Не удалось загрузить realtime SDK")));
-    document.head.appendChild(script);
-  });
-
-  const loaded = (window as Window & { Pusher?: PusherFactory }).Pusher;
-  if (!loaded) {
-    throw new Error(t("Realtime SDK не инициализирован"));
-  }
-  return loaded;
+  const { browser, browserVersion } = parseSessionDevice(userAgent);
+  if (!browser) return t("Браузер");
+  const name = browser === "Яндекс Браузер" ? t("Яндекс Браузер") : browser;
+  return browserVersion ? `${name} ${browserVersion}` : name;
 }
 
 export function isImagePayload(value: string) {
@@ -303,20 +236,47 @@ export async function getAudioDurationMs(file: Blob): Promise<number> {
 
 const MESSAGE_TIME_LABEL_CACHE_MAX = 6000;
 const messageTimeLabelCache = new Map<string, string>();
+const helperTime24Formatters = new Map<string, Intl.DateTimeFormat>();
+const helperShortDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getHelperTime24Formatter(locale: string) {
+  let formatter = helperTime24Formatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      hourCycle: "h23",
+    });
+    helperTime24Formatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+function getHelperShortDateTimeFormatter(locale: string) {
+  let formatter = helperShortDateTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      hourCycle: "h23",
+    });
+    helperShortDateTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
 
 export function formatMessageTimeLabel(iso: string) {
   const key = iso || "";
   const cached = messageTimeLabelCache.get(key);
-  if (cached) return cached;
+  if (cached !== undefined) return cached;
   const target = new Date(iso || "");
   const label = Number.isNaN(target.getTime())
     ? ""
-    : target.toLocaleTimeString(dateLocale(), {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-        hourCycle: "h23",
-      });
+    : getHelperTime24Formatter(dateLocale()).format(target);
   if (messageTimeLabelCache.size > MESSAGE_TIME_LABEL_CACHE_MAX) {
     messageTimeLabelCache.clear();
   }
@@ -353,21 +313,12 @@ export function formatStoryPublishedAt(iso: string) {
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startOfTargetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
   const dayDiff = Math.round((startOfToday.getTime() - startOfTargetDay.getTime()) / 86_400_000);
-  const timeText = target.toLocaleTimeString(dateLocale(), {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    hourCycle: "h23",
-  });
+  const locale = dateLocale();
+  const timeText = getHelperTime24Formatter(locale).format(target);
   if (dayDiff === 1) {
     return t("Вчера в {0}", { 0: timeText });
   }
-  return target.toLocaleString(dateLocale(), {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    hourCycle: "h23",
-  }).replace(",", dateLocale() === "ru-RU" ? " в" : " at");
+  return getHelperShortDateTimeFormatter(locale).format(target).replace(",", locale === "ru-RU" ? " в" : " at");
 }
+
+

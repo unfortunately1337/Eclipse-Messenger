@@ -16,6 +16,7 @@ import { SavedMessagesAvatar } from "../components/common/Avatars";
 import { SmoothStatusLine } from "../components/common/ActivityStatus";
 import { StoryAvatarRing } from "../components/story/StoryAvatarRing";
 import { isGeneratedDefaultAvatarUrl } from "./profile-primitives";
+import { useProfileSurfaceIntent } from "./controllers/useProfileSurfaceIntent";
 
 export interface ConversationHeaderProps {
   isDesktop: boolean;
@@ -53,6 +54,9 @@ export interface ConversationHeaderProps {
 }
 
 export const ConversationHeader = memo(function ConversationHeader({ isDesktop, messageSearch, composerInputThemeStyle, chatHeaderThemeStyle, t, suppressRequestedChatSyncRef, setSelectedLink, setActiveConversation, setMessages, otherUnreadNotifications, unreadBadgeThemeStyle, openActiveDetails, isEclipseConversation, activeTitle, isSecretChat, activeChat, isManagedBotConversation, activeStatusIndicatorKind, activeStatusText, activeStatusClass, activeChatStoryEntry, openStoryViewer, selfProfile }: ConversationHeaderProps) {
+  const kind = !isSecretChat && (activeChat.chatType === "channel" || activeChat.chatType === "group") ? activeChat.chatType : "direct";
+  const titleIntent = useProfileSurfaceIntent(kind, isDesktop, !messageSearch.open, activeChat.link);
+  const avatarIntent = useProfileSurfaceIntent(kind, isDesktop, !messageSearch.open && !activeChatStoryEntry, activeChat.link);
   return (
     <header data-conversation-header
       className={`${isDesktop ? "px-5 pt-2.5" : "px-2.5 pt-[max(env(safe-area-inset-top),8px)]"} pointer-events-none absolute inset-x-0 top-0 z-30`}
@@ -70,7 +74,7 @@ export const ConversationHeader = memo(function ConversationHeader({ isDesktop, 
             <button
               type="button"
               className="group flex h-10 shrink-0 items-center gap-1.5 rounded-full border-0 bg-transparent px-2 text-zinc-100 transition-colors hover:text-white focus-visible:ring-white/[0.14] md:h-9"
-              style={chatHeaderThemeStyle}
+              data-chat-glass style={chatHeaderThemeStyle}
               aria-label={t("Назад")}
               onClick={() => {
                 suppressRequestedChatSyncRef.current = true;
@@ -105,9 +109,10 @@ export const ConversationHeader = memo(function ConversationHeader({ isDesktop, 
             <button
               type="button"
 
+              {...titleIntent}
               onClick={openActiveDetails}
               className="mx-auto flex h-10 min-w-0 max-w-[min(58vw,280px)] flex-none flex-col items-center justify-center rounded-full px-6 text-center text-zinc-100 transition-colors md:h-9 md:max-w-[320px] md:px-7 hover:text-white"
-              style={chatHeaderThemeStyle}
+              data-chat-glass style={chatHeaderThemeStyle}
             >
               <div className="flex items-center justify-center gap-1.5 min-w-0 max-w-full">
                 {isEclipseConversation ? (
@@ -118,7 +123,7 @@ export const ConversationHeader = memo(function ConversationHeader({ isDesktop, 
                     <p className="max-w-full truncate text-[14px] font-semibold leading-[1.05] text-green-500 md:text-[15px]">{activeTitle}</p>
                   </>
                 ) : (
-                  <p className="max-w-full truncate text-[14px] font-semibold leading-[1.05] text-white md:text-[15px]"><VerifiedTitle emojiStatusInteractive={false} kind={activeChat?.chatType === "group" ? "group" : activeChat?.chatType === "channel" ? "channel" : "user"} link={activeChat?.link ?? ""} isBot={isManagedBotConversation}>{activeTitle}</VerifiedTitle></p>
+                  <div className="max-w-full truncate text-[14px] font-semibold leading-[1.05] text-white md:text-[15px]"><VerifiedTitle emojiStatusInteractive={false} kind={activeChat?.chatType === "group" ? "group" : activeChat?.chatType === "channel" ? "channel" : "user"} link={activeChat?.link ?? ""} isBot={isManagedBotConversation}>{activeTitle}</VerifiedTitle></div>
                 )}
               </div>
               {!isEclipseConversation && <SmoothStatusLine
@@ -132,6 +137,7 @@ export const ConversationHeader = memo(function ConversationHeader({ isDesktop, 
             <button
               type="button"
 
+              {...avatarIntent}
               onClick={
                 activeChatStoryEntry
                   ? (event) => openStoryViewer(activeChatStoryEntry.index, 0, event.currentTarget)
@@ -143,7 +149,7 @@ export const ConversationHeader = memo(function ConversationHeader({ isDesktop, 
                   ? "bg-transparent p-0 overflow-visible"
                   : "bg-transparent p-0 overflow-hidden hover:bg-white/8",
               )}
-              style={chatHeaderThemeStyle}
+              data-chat-glass style={chatHeaderThemeStyle}
               aria-label={activeChatStoryEntry ? t("Открыть историю {0}", { 0: activeTitle }) : t("Открыть профиль {0}", { 0: activeTitle })}
             >
               {activeChat.chatType === "saved" ? (

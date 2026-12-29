@@ -1,10 +1,16 @@
 "use client";
+import { VirtualGrid } from "../components/common/VirtualGrid";
+import type { ProfileTab } from "../types";
+import { MediaDownloadLink } from "@/components/MediaDownloadLink";
+import { ProfileVoicePlayButton } from "./ProfileVoicePlayButton";
+import { VerifiedTitle } from "../components/common/VerifiedTitle";
 import type { GroupMember } from "../types";
 
 /* eslint-disable @next/next/no-img-element */
 import { type ConversationChatType, type GroupModalData, type ConversationResponse, type ChatSummary, type ProfileBatchItem, type ChatImageGalleryItem, type ProfilePreview } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
-import { Check, ClockFading, Download, Music2, Pause, Play, Plus, Search, X } from "lucide-react";
+import { Check, ClockFading, Download, Music2, Plus, Search, X } from "lucide-react";
+import { FaPlay, FaPause } from "react-icons/fa";
 import { MdDelete } from "react-icons/md";
 import { MediaAvatar } from "@/components/ui/media";
 import { Spinner } from "@/components/ui/spinner";
@@ -12,7 +18,7 @@ import { getPresenceStatusText } from "@/lib/client/presence-status";
 import { cn } from "@/lib/utils";
 import { type LiveBackgroundNeatPreset } from "@/lib/client/live-background";
 import { THEME_SOLID_COLOR_MAP } from "../components/common/TelegramDoodleWallpaper";
-import { ScrollableTabsBar } from "./profile-primitives";
+import { ProfileMediaEmptyEmoji, ProfileMediaTab, ScrollableTabsBar } from "./profile-primitives";
 import { formatSharedFileSize } from "./media-thumbnails";
 import { ProfileMediaThumb } from "./ProfileMediaThumb";
 import { formatDurationFromSeconds } from "./media-recording";
@@ -24,8 +30,8 @@ export interface RenderCommunitySharedTabsViewContext {
   activeConversation: ConversationResponse | null;
   activeChat: ChatSummary | null;
   t: (source: string, values?: TranslationValues | undefined) => string;
-  setProfileActiveTab: React.Dispatch<React.SetStateAction<"voice" | "music" | "members" | "media" | "files" | "links">>;
-  profileActiveTab: "voice" | "music" | "members" | "media" | "files" | "links";
+  setProfileActiveTab: React.Dispatch<React.SetStateAction<ProfileTab>>;
+  profileActiveTab: ProfileTab;
   profileMediaVisible: boolean;
   memberSearchQuery: string;
   setMemberSearchQuery: React.Dispatch<React.SetStateAction<string>>;
@@ -51,7 +57,7 @@ export interface RenderCommunitySharedTabsViewContext {
   setImageViewer: React.Dispatch<React.SetStateAction<ChatImageGalleryItem | null>>;
 }
 
-export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModalData, groupModalOpen, activeConversation, activeChat, t, setProfileActiveTab, profileActiveTab, profileMediaVisible, memberSearchQuery, setMemberSearchQuery, canManageGroup, openAddMembersModal, groupModalLoading, readProfileFromCache, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, memberLongPress, openCommunityProfile, chatSharedFilesList, chatSharedVoiceList, profilePlayingAudioUrl, setProfilePlayingAudioUrl, chatSharedLinksList, openExternalLinkPrompt, chatSharedMusicList, chatSharedMediaList, setVideoViewer, setImageViewer }: RenderCommunitySharedTabsViewContext, includeVoice = true): React.JSX.Element {
+export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModalData, groupModalOpen, activeConversation, activeChat, t, setProfileActiveTab, profileActiveTab, profileMediaVisible, memberSearchQuery, setMemberSearchQuery, canManageGroup, openAddMembersModal, groupModalLoading, readProfileFromCache, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, memberLongPress, openCommunityProfile, chatSharedFilesList, chatSharedVoiceList, profilePlayingAudioUrl, setProfilePlayingAudioUrl, chatSharedLinksList, openExternalLinkPrompt, chatSharedMusicList, chatSharedMediaList, setVideoViewer, setImageViewer }: RenderCommunitySharedTabsViewContext, includeVoice = true, includeMembers = false): React.JSX.Element {
   const isGroup = Boolean(
     (activeDetailsChatType === "group" && groupModalData?.group) ||
     (groupModalOpen && groupModalData?.group) ||
@@ -60,7 +66,7 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
   );
 
   const tabs = [
-    ...(isGroup ? [{ id: "members", label: t("Участники") }] : []),
+    ...(isGroup && includeMembers ? [{ id: "members", label: t("Участники") }] : []),
     { id: "media", label: t("Медиа") },
     { id: "files", label: t("Файлы") },
     ...(includeVoice ? [{ id: "voice", label: t("Голосовые") }] : []),
@@ -73,24 +79,18 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
       <div className="py-2 w-full">
         <ScrollableTabsBar>
           {tabs.map((tab) => (
-            <button
+            <ProfileMediaTab
               key={tab.id}
-              type="button"
+              selected={profileActiveTab === tab.id}
               onClick={() => setProfileActiveTab(tab.id as any)}
-              className={cn(
-                "shrink-0 rounded-[16px] px-4 py-2 text-center text-[14px] font-semibold transition-all duration-200 cursor-pointer min-h-[38px] flex items-center justify-center",
-                profileActiveTab === tab.id
-                  ? "bg-white/[0.10] text-white shadow-sm"
-                  : "bg-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
-              )}
             >
               {tab.label}
-            </button>
+            </ProfileMediaTab>
           ))}
         </ScrollableTabsBar>
       </div>
 
-      {!profileMediaVisible ? null : profileActiveTab === "members" && isGroup ? (
+      {!profileMediaVisible ? null : profileActiveTab === "members" && isGroup && includeMembers ? (
         <div className="flex flex-col w-full pt-1 pb-16">
           {(groupModalData?.members?.length ?? 0) > 4 && (
             <div className="pb-2.5 px-0.5 shrink-0 w-full">
@@ -185,7 +185,7 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
                       />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[14.5px] font-semibold text-zinc-100 leading-snug">
-                          {member.displayName}
+                          <VerifiedTitle kind="user" link={member.link ?? ""}>{member.displayName}</VerifiedTitle>
                         </p>
                         <p className={cn("mt-0.5 truncate text-[12px] font-normal leading-normal", isOnline ? "text-[var(--ui-accent-solid,#38bdf8)]" : "text-zinc-400")}>
                           {statusText}
@@ -214,18 +214,14 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
         <div>
           {chatSharedFilesList.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-              <img
-                src="/gifs/thinking.gif"
-                alt=""
-                className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-              />
+              <ProfileMediaEmptyEmoji />
               <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет файлов")}</h4>
               <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
                 {t("Документы и файлы из этого чата будут отображаться здесь")}</p>
             </div>
           ) : (
-            <div className="space-y-1 px-2 pb-16 pt-1">
-              {chatSharedFilesList.map((file) => {
+            <VirtualGrid items={chatSharedFilesList} className="grid grid-cols-1 gap-1 px-2 pb-16 pt-1"
+              render={(file, index) => {
                 const ext = file.extension.toLowerCase();
                 const isPdf = ext === "pdf";
                 const isApk = ext === "apk";
@@ -242,10 +238,9 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
                         : "bg-indigo-500/90 text-white";
 
                 return (
-                  <a
-                    key={file.id}
-                    href={file.src || undefined} aria-disabled={!file.src}
-                    download={file.name}
+                  <MediaDownloadLink data-grid-index={index}
+                    src={file.src}
+                    filename={file.name}
                     className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04] active:scale-[0.99] cursor-pointer group"
                   >
                     <div className={cn("relative grid h-11 w-11 shrink-0 place-items-center rounded-[12px] text-[12px] font-bold uppercase shadow-sm tracking-wider overflow-hidden", badgeColor)}>
@@ -262,50 +257,29 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
                         {formatSharedFileSize(file.size)} • {file.dateText}
                       </p>
                     </div>
-                  </a>
+                  </MediaDownloadLink>
                 );
-              })}
-            </div>
+              }} />
           )}
         </div>
       ) : profileActiveTab === "voice" ? (
         <div>
           {chatSharedVoiceList.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-              <img
-                src="/gifs/thinking.gif"
-                alt=""
-                className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-              />
+              <ProfileMediaEmptyEmoji />
               <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет голосовых сообщений")}</h4>
               <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
                 {t("Голосовые записи из этого чата будут отображаться здесь")}</p>
             </div>
           ) : (
-            <div className="space-y-1 px-2 pb-16 pt-1">
-              {chatSharedVoiceList.map((voice) => {
-                const isPlaying = profilePlayingAudioUrl === voice.src;
+            <VirtualGrid items={chatSharedVoiceList} className="grid grid-cols-1 gap-1 px-2 pb-16 pt-1"
+              render={(voice, index) => {
                 return (
                   <div
-                    key={voice.id}
+                    data-grid-index={index}
                     className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04]"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isPlaying) {
-                          setProfilePlayingAudioUrl(null);
-                        } else {
-                          setProfilePlayingAudioUrl(voice.src);
-                          const audio = new Audio(voice.src);
-                          audio.play().catch(() => undefined);
-                          audio.onended = () => setProfilePlayingAudioUrl(null);
-                        }
-                      }}
-                      disabled={!voice.src} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--ui-accent-solid,#38bdf8)] text-[color:var(--ui-accent-contrast,#ffffff)] hover:opacity-90 transition-opacity shadow-sm cursor-pointer"
-                    >
-                      {isPlaying ? <Pause size={18} fill="currentColor" strokeWidth={0} /> : <Play size={18} fill="currentColor" strokeWidth={0} className="translate-x-0.5" />}
-                    </button>
+                    <ProfileVoicePlayButton voice={voice} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--ui-accent-solid,#38bdf8)] text-[color:var(--ui-accent-contrast,#ffffff)] hover:opacity-90 transition-opacity shadow-sm cursor-pointer" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[14.5px] font-semibold text-white">
                         {voice.authorName}
@@ -317,19 +291,14 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
                     <span className="text-[12px] text-zinc-500 shrink-0 pr-1">{voice.timeText}</span>
                   </div>
                 );
-              })}
-            </div>
+              }} />
           )}
         </div>
       ) : profileActiveTab === "links" ? (
         <div>
           {chatSharedLinksList.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-              <img
-                src="/gifs/thinking.gif"
-                alt=""
-                className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-              />
+              <ProfileMediaEmptyEmoji />
               <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет ссылок")}</h4>
               <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
                 {t("Отправленные ссылки из этого чата будут отображаться здесь")}</p>
@@ -371,22 +340,18 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
         <div>
           {chatSharedMusicList.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-              <img
-                src="/gifs/thinking.gif"
-                alt=""
-                className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-              />
+              <ProfileMediaEmptyEmoji />
               <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет музыки")}</h4>
               <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
                 {t("Аудиозаписи и треки из этого чата будут отображаться здесь")}</p>
             </div>
           ) : (
-            <div className="space-y-1 px-2 pb-16 pt-1">
-              {chatSharedMusicList.map((track) => {
+            <VirtualGrid items={chatSharedMusicList} className="grid grid-cols-1 gap-1 px-2 pb-16 pt-1"
+              render={(track, index) => {
                 const isPlaying = profilePlayingAudioUrl === track.url;
                 return (
                   <div
-                    key={track.id}
+                    data-grid-index={index}
                     className="flex items-center gap-3.5 rounded-[18px] p-2 transition-colors hover:bg-white/[0.04]"
                   >
                     <button
@@ -409,7 +374,7 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
                         <Music2 size={20} className="text-zinc-400" />
                       )}
                       <div className="absolute inset-0 bg-black/40 grid place-items-center">
-                        {isPlaying ? <Pause size={16} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" strokeWidth={0} className="translate-x-0.5" />}
+                        {isPlaying ? <FaPause size={16} /> : <FaPlay size={16} className="translate-x-0.5" />}
                       </div>
                     </button>
                     <div className="min-w-0 flex-1">
@@ -422,28 +387,23 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
                     </div>
                   </div>
                 );
-              })}
-            </div>
+              }} />
           )}
         </div>
       ) : (
         <div>
           {chatSharedMediaList.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-              <img
-                src="/gifs/thinking.gif"
-                alt=""
-                className="h-20 w-20 object-contain mb-3 select-none pointer-events-none drop-shadow-md"
-              />
+              <ProfileMediaEmptyEmoji />
               <h4 className="text-[15.5px] font-semibold text-zinc-100">{t("Нет медиафайлов")}</h4>
               <p className="mt-1 max-w-[260px] text-[13px] text-zinc-400 leading-relaxed">
                 {t("Фотографии и видео из этого чата будут отображаться здесь")}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-0.5 p-1 pb-16">
-              {chatSharedMediaList.map((item) => (
+            <VirtualGrid items={chatSharedMediaList} columns={3} overscan={2} className="grid grid-cols-3 gap-0.5 p-1 pb-16"
+              render={(item, index) => (
                 <button
-                  key={item.id}
+                  data-grid-index={index}
                   type="button"
                   onClick={() => {
                     if (item.kind === "video") {
@@ -480,8 +440,8 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
                     <>
                       <ProfileMediaThumb src={item.src} preview={item.preview} video className="object-cover transition-transform duration-200 group-hover:scale-105" />
                       <div className="absolute inset-0 bg-black/15 transition-opacity group-hover:bg-black/0" />
-                      <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-[6px] bg-black/60 px-1.5 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm">
-                        <Play size={10} className="fill-white" />
+                      <div data-on-color data-media-duration className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-[6px] bg-black/70 px-1.5 py-0.5 text-[10.5px] font-medium text-white">
+                        <FaPlay size={10} className="fill-white" />
                         <span>{formatDurationFromSeconds(Math.round((item.durationMs ?? 0) / 1000))}</span>
                       </div>
                     </>
@@ -492,8 +452,7 @@ export function renderCommunitySharedTabsView({ activeDetailsChatType, groupModa
                     </>
                   )}
                 </button>
-              ))}
-            </div>
+              )} />
           )}
         </div>
       )}

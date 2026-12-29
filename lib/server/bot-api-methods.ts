@@ -133,8 +133,9 @@ export async function runBotApi(bot: AuthenticatedBot, method: string, req: Next
   }
   if (method === "setMyCommands") {
     const { commands } = z.object({ commands: botCommandsSchema }).strict().parse(input);
-    await prisma.managedBot.update({ where: { id: bot.id }, data: { commands } });
-    await notifyBotSettings(bot.profileId); return true;
+    const { count } = await prisma.managedBot.updateMany({ where: { id: bot.id, NOT: { commands: { equals: commands } } }, data: { commands } });
+    if (count) await notifyBotSettings(bot.profileId);
+    return true;
   }
   if (method === "getMyCommands") return bot.commands;
   if (method === "setWebhook") {

@@ -1,4 +1,5 @@
 "use client";
+import { subscribeQrStatus } from "@/lib/client/realtime/qr";
 import { translate as t } from "@/lib/i18n/translate";
 import { useTranslation } from "@/components/LocaleProvider";
 
@@ -15,13 +16,14 @@ import {
   clearPendingPassword,
   consumePendingPassword,
   derivePasswordMasterKeyBase64,
-  restoreE2EIdentityFromBackup,
+  getE2EScopeGeneration,
   setActiveE2EUserId,
   storePasswordMasterKey,
   storePendingPassword,
 } from "@/lib/client/e2e";
 import type { QrKeyTransfer } from "@/lib/qr-key-transfer";
 import { invalidateE2EServerStateCache } from "@/lib/client/e2e-server-sync";
+import { resolveE2EIdentity } from "@/lib/client/e2e-identity";
 import {
   AuthAddAccountBanner,
   AuthCard,
@@ -113,6 +115,7 @@ export default function LoginForm({ isAddingAccount = false, initialStep = "emai
     let currentToken: string | null = null;
     let currentSecret: string | null = null;
     let completing = false;
+    let qrRealtime: ReturnType<typeof subscribeQrStatus> | null = null;
 
     const drawToken = async (token: string): Promise<boolean> => {
       const canvas = qrCanvasRef.current;
@@ -178,7 +181,7 @@ export default function LoginForm({ isAddingAccount = false, initialStep = "emai
       }
 
       if (active && currentToken === token) {
-        pollTimer = setTimeout(() => pollStatus(token), 1500);
+        pollTimer = setTimeout(() => pollStatus(token), qrRealtime?.isConnected() ? 30000 : 1500);
       }
     };
 
@@ -199,6 +202,11 @@ export default function LoginForm({ isAddingAccount = false, initialStep = "emai
 
         if (completing) return;
         currentToken = data.qrToken;
+        qrRealtime?.close();
+        qrRealtime = subscribeQrStatus(data.qrToken, () => {
+          if (pollTimer) clearTimeout(pollTimer);
+          void pollStatus(data.qrToken);
+        });
         // Creating the fragment secret does not require loading the key
         // transfer/validation bundle before somebody approves the QR code.
         currentSecret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
@@ -226,6 +234,7 @@ export default function LoginForm({ isAddingAccount = false, initialStep = "emai
 
     return () => {
       active = false;
+      qrRealtime?.close();
       if (pollTimer) clearTimeout(pollTimer);
       if (refreshTimer) clearTimeout(refreshTimer);
       if (retryFrameId) cancelAnimationFrame(retryFrameId);
@@ -245,10 +254,12 @@ export default function LoginForm({ isAddingAccount = false, initialStep = "emai
         window.localStorage.setItem("eclipse:cache:self-profile:last:v2", me.id);
         document.cookie = `eclipse.active_user_id=${encodeURIComponent(me.id)}; path=/; max-age=2592000; SameSite=Lax`;
       }
+      const generation = getE2EScopeGeneration();
       const master = await derivePasswordMasterKeyBase64(secret, me.id);
+      if (generation !== getE2EScopeGeneration()) throw new Error("Account changed during login key recovery");
       storePasswordMasterKey(master);
       clearPendingPassword();
-      await restoreE2EIdentityFromBackup(master);
+      await resolveE2EIdentity({ force: true });
     } catch (e) {
       console.error("Local key restore failed:", e);
     }

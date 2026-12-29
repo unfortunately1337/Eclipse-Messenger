@@ -1,9 +1,16 @@
 "use client";
 
+import { useTranscript } from "./Transcript";
+import { reportPlayback, useUnplayed } from "@/lib/client/media-playback";
 import { translate as t } from "@/lib/i18n/translate";
 import { useTranslation } from "@/components/LocaleProvider";
-import React, { useState, useRef, useCallback, useEffect, useId, CSSProperties } from "react";
-import { Play, Pause, Volume2, VolumeX, Music, Bot } from "lucide-react";
+import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useId, CSSProperties } from "react";
+import { observeMessageBox } from "@/lib/client/message-size-observer";
+import { watchGlassMessageTails } from "@/lib/client/message-tail-glass";
+import { Volume2, VolumeX, Music, Bot } from "lucide-react";
+import { FaPlay, FaPause } from "react-icons/fa";
+import { useReducedMotion } from "framer-motion";
+import { CallAvatarVoiceHalo } from "./CallAvatarVoiceHalo";
 import { IoMdEye } from "react-icons/io";
 import { RiMicFill } from "react-icons/ri";
 import { cn } from "@/lib/utils";
@@ -14,7 +21,13 @@ import { VoiceWaveformBars } from "../../VoiceWaveformBars";
 import { getCachedMediaUrl, getDecodedMediaPreview, invalidateCachedMediaUrl } from "@/lib/client/media-cache";
 import { MediaLoadingPreview } from "@/components/MediaLoadingPreview";
 import { rememberDecodedMediaPreview } from "@/lib/client/media-preview";
+import { requestVoicePlayback, useVoicePlayback } from "@/lib/client/voice-playback";
 import { recoverMusicMessageMetadata } from "@/lib/client/music-message-metadata";
+
+// Plain custom/wallpaper gradients keep the small, shared masks. Hoist their
+// two URL strings instead of allocating them every time a recycled row mounts.
+const PLAIN_TAIL_MASKS = ["M2 0 C2 7 5.5 14 11 20 H0 V0 Z", "M9 0 C9 7 5.5 14 0 20 H11 V0 Z"].map(d =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 20' preserveAspectRatio='none'><path fill='white' d='${d}'/></svg>`)}")`);
 
 export function MessageBubbleTail({
   isMine,
@@ -35,8 +48,36 @@ export function MessageBubbleTail({
   className?: string;
   compact?: boolean;
 }) {
-  const t = useTranslation();
   const gradientId = `message-tail-${useId().replace(/:/g, "")}`;
+  const materialTail = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const tail = materialTail.current;
+    const bubble = tail?.parentElement;
+    if (!hasTail || !tail || !bubble?.matches(".message-bubble-target,[data-system-message-bubble],[data-media-bubble],[data-voice-bubble],[data-music-bubble],[data-poll-bubble]")) return;
+    bubble.dataset.materialTailSide = isMine ? "right" : "left";
+
+    // Incoming bubbles have a solid fill, independent of the host size.
+    if (!isMine) return () => { delete bubble.dataset.materialTailSide; };
+
+    // Only the ordinary, custom-gradient tail samples the host dimensions.
+    // Glass paints the final tint + the static silhouette without layout reads.
+    let subscription: ReturnType<typeof observeMessageBox> | undefined;
+    let height = 0, width = 0;
+    const stopWatching = watchGlassMessageTails(glass => {
+      if (glass) {
+        subscription?.disconnect();
+        subscription = undefined;
+      } else {
+        subscription ??= observeMessageBox(bubble, (nextHeight, nextWidth) => {
+          if (width === nextWidth && height === nextHeight) return;
+          width = nextWidth; height = nextHeight;
+          tail.style.setProperty("--message-surface-height", `${height}px`);
+          tail.style.setProperty("--message-surface-width", `${width}px`);
+        });
+      }
+    });
+    return () => { stopWatching(); subscription?.disconnect(); delete bubble.dataset.materialTailSide; };
+  }, [hasTail, isMine]);
   if (!hasTail) return null;
 
   const tailFill = gradientColors && surfaceHeight
@@ -45,16 +86,28 @@ export function MessageBubbleTail({
     ? getMessageTailColor(mineGradientStyle)
     : "var(--incoming-message-background, #212121)");
 
-  return (
+  const curve = isMine ? "M0 0 C0 7 3.5 14 9 20" : "M9 0 C9 7 5.5 14 0 20";
+  return <>
+    <span ref={materialTail} data-message-material-tail data-tail-mine={isMine} aria-hidden
+      style={{ width: compact ? 7.7 : 11, height: compact ? 14 : 20, [isMine ? "right" : "left"]: compact ? -6.3 : -9,
+        maskImage: PLAIN_TAIL_MASKS[isMine ? 0 : 1], WebkitMaskImage: PLAIN_TAIL_MASKS[isMine ? 0 : 1] }}>
+      <span data-message-glass-body />
+      <svg data-message-glass-fill-tail data-tail-mine={isMine} viewBox="0 0 9 20"
+        width={compact ? "6.3" : "9"} height={compact ? "14" : "20"} focusable="false">
+        <path d={`${curve} H${isMine ? -.75 : 9.75} V0 Z`} />
+      </svg>
+    </span>
     <svg
       data-message-tail
+      data-tail-mine={isMine}
+      data-tail-compact={compact || undefined}
       viewBox="0 0 9 20"
       width={compact ? "6.3" : "9"}
       height={compact ? "14" : "20"}
       aria-hidden="true"
       className={cn(
         "pointer-events-none absolute bottom-0 z-0",
-        isMine ? (compact ? "-right-[6px]" : "-right-[8.5px]") : (compact ? "-left-[6px]" : "-left-[8.5px]"),
+        isMine ? (compact ? "-right-[5px]" : "-right-[8px]") : (compact ? "-left-[5px]" : "-left-[8px]"),
         isMine
           ? (mineGradientStyle ? "" : "fill-white text-white")
           : "fill-[#212121] text-[#212121]",
@@ -70,13 +123,10 @@ export function MessageBubbleTail({
           </linearGradient>
         </defs>
       ) : null}
-      {isMine ? (
-        <path d="M0 0 C0 7 3.5 14 9 20 L0 20 Z" />
-      ) : (
-        <path d="M9 0 C9 7 5.5 14 0 20 L9 20 Z" />
-      )}
+      <path d={`${curve} H${isMine ? 0 : 9} V0 Z`} />
+      <path data-message-glass-tail-edge d={`${curve} H${isMine ? 0 : 9}`} vectorEffect="non-scaling-stroke" />
     </svg>
-  );
+  </>;
 }
 
 // Reuse the displayed media frame for the tail instead of loading a second image or video.
@@ -86,20 +136,28 @@ export function MediaMessageTail({ isMine, hasTail }: { isMine: boolean; hasTail
   useEffect(() => {
     const canvas = canvasRef.current;
     const host = canvas?.parentElement;
-    const bounds = host?.getBoundingClientRect();
-    const media = host && bounds ? Array.from(host.querySelectorAll<HTMLImageElement | HTMLVideoElement>(`button[aria-label="${t("Открыть изображение")}"] img, button[aria-label="${t("Открыть видео")}"] video, [data-album-media] img, [data-album-media] video`)).sort((a, b) => {
-      const distance = (element: Element) => {
-        const rect = element.getBoundingClientRect();
-        return Math.abs(bounds.bottom - rect.bottom) + Math.abs(isMine ? bounds.right - rect.right : bounds.left - rect.left);
-      };
-      return distance(a) - distance(b);
-    })[0] : undefined;
-    if (!canvas || !media || !hasTail) return;
+    if (!canvas || !host || !hasTail) return;
+    const candidates = host.querySelectorAll<HTMLImageElement | HTMLVideoElement>(`button[aria-label="${t("Открыть изображение")}"] img, button[aria-label="${t("Открыть видео")}"] video, [data-album-media] img, [data-album-media] video`);
+    if (!candidates.length) return;
+    let media = candidates[0];
+    if (candidates.length > 1) {
+      const bounds = host.getBoundingClientRect();
+      let nearest = Infinity;
+      for (const candidate of candidates) {
+        const rect = candidate.getBoundingClientRect();
+        const distance = Math.abs(bounds.bottom - rect.bottom) + Math.abs(isMine ? bounds.right - rect.right : bounds.left - rect.left);
+        if (distance < nearest) {
+          nearest = distance;
+          media = candidate;
+        }
+      }
+    }
     const context = canvas.getContext("2d");
     if (!context) return;
     const video = media instanceof HTMLVideoElement ? media : null;
     let frame: number | undefined;
     let disposed = false;
+    const clip = new Path2D(isMine ? "M0 0 C0 7 3.5 14 9 20 L0 20 Z" : "M9 0 C9 7 5.5 14 0 20 L9 20 Z");
     const draw = () => {
       const naturalWidth = video ? video.videoWidth : (media as HTMLImageElement).naturalWidth;
       const naturalHeight = video ? video.videoHeight : (media as HTMLImageElement).naturalHeight;
@@ -111,7 +169,7 @@ export function MediaMessageTail({ isMine, hasTail }: { isMine: boolean; hasTail
       const offsetY = (height - naturalHeight * scale) / 2;
       context.clearRect(0, 0, 9, 20);
       context.save();
-      context.clip(new Path2D(isMine ? "M0 0 C0 7 3.5 14 9 20 L0 20 Z" : "M9 0 C9 7 5.5 14 0 20 L9 20 Z"));
+      context.clip(clip);
       context.fillStyle = "#000";
       context.fillRect(0, 0, 9, 20);
       try {
@@ -139,11 +197,14 @@ export function MediaMessageTail({ isMine, hasTail }: { isMine: boolean; hasTail
       if (video && frame !== undefined) video.cancelVideoFrameCallback(frame);
     };
   }, [isMine, hasTail, t]);
-  return hasTail ? <canvas data-media-tail ref={canvasRef} width={9} height={20} aria-hidden="true" className={cn("pointer-events-none absolute bottom-0 h-5 w-[9px]", isMine ? "-right-[8.5px]" : "-left-[8.5px]")} /> : null;
+  return hasTail ? <canvas data-media-tail ref={canvasRef} width={9} height={20} aria-hidden="true" className={cn("pointer-events-none absolute bottom-0 h-5 w-[9px]", isMine ? "-right-[8px]" : "-left-[8px]")} /> : null;
 }
 
 export function VoiceMessageBubble({
+  messageId,
+  viewerId = "", speechSrc, localPlaybackCounts,
   src,
+  authorName,
   durationMs,
   waveform,
   timeText,
@@ -158,6 +219,8 @@ export function VoiceMessageBubble({
   headerSlot,
   hasTail,
 }: {
+  messageId: string;
+  viewerId?: string; speechSrc?: string; localPlaybackCounts?: boolean;
   src: string;
   authorName?: string;
   durationMs: number;
@@ -175,98 +238,24 @@ export function VoiceMessageBubble({
   hasTail?: boolean;
 }) {
   const t = useTranslation();
-  const resolvedSrc = getCachedMediaUrl(src) || src;
-  const [currentSrc, setCurrentSrc] = useState(resolvedSrc);
-  const [playing, setPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  useEffect(() => {
-    const next = getCachedMediaUrl(src) || src;
-    setCurrentSrc(next);
-  }, [src]);
-
-  const handleAudioError = () => {
-    if (currentSrc !== src && src) {
-      invalidateCachedMediaUrl(src);
-      setCurrentSrc(src);
-      const audio = audioRef.current;
-      if (audio) {
-        try {
-          audio.load();
-        } catch {}
-      }
-    }
+  const unplayed = useUnplayed(viewerId, messageId, localPlaybackCounts ?? !isMine);
+  const transcript = useTranscript(viewerId ? speechSrc || src : "", durationMs);
+  const playback = useVoicePlayback(messageId);
+  const reducedMotion = useReducedMotion();
+  const playing = playback.playing;
+  const currentTime = playback.positionMs;
+  const effectiveDurMs = playback.durationMs || durationMs;
+  const togglePlay = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    requestVoicePlayback({ id: messageId, src, author: authorName, durationMs });
   };
-
-  const togglePlay = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (playing) {
-      audio.pause();
-    } else {
-      audio.play().catch(() => {});
-    }
+  const handleSeek = (event: React.MouseEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    if (!effectiveDurMs) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    requestVoicePlayback({ id: messageId, src, author: authorName, durationMs, seekMs: ratio * effectiveDurMs });
   };
-
-  const effectiveDurMs = (Number.isFinite(audioRef.current?.duration) && (audioRef.current?.duration ?? 0) > 0)
-    ? Math.round((audioRef.current?.duration ?? 0) * 1000)
-    : (durationMs || 0);
-
-  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    const audio = audioRef.current;
-    const dur = (Number.isFinite(audio?.duration) && (audio?.duration ?? 0) > 0)
-      ? (audio?.duration ?? 0) * 1000
-      : durationMs;
-    if (!audio || !dur) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const ratio = Math.max(0, Math.min(1, clickX / rect.width));
-    const newTimeSec = (ratio * dur) / 1000;
-    audio.currentTime = newTimeSec;
-    setCurrentTime(newTimeSec * 1000);
-    if (!playing) {
-      audio.play().catch(() => {});
-    }
-  };
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-
-    const onPlay = () => setPlaying(true);
-    const onPause = () => setPlaying(false);
-    const onEnded = () => {
-      setPlaying(false);
-      setCurrentTime(0);
-    };
-    const onTimeUpdate = () => {
-      const curMs = audio.currentTime * 1000;
-      setCurrentTime(curMs);
-      const durSec = (Number.isFinite(audio.duration) && audio.duration > 0)
-        ? audio.duration
-        : (durationMs > 0 ? durationMs / 1000 : 0);
-      if (durSec > 0.5 && audio.currentTime >= durSec - 0.06) {
-        onEnded();
-        audio.pause();
-        audio.currentTime = 0;
-      }
-    };
-
-    audio.addEventListener("play", onPlay);
-    audio.addEventListener("pause", onPause);
-    audio.addEventListener("timeupdate", onTimeUpdate);
-    audio.addEventListener("ended", onEnded);
-
-    return () => {
-      audio.removeEventListener("play", onPlay);
-      audio.removeEventListener("pause", onPause);
-      audio.removeEventListener("timeupdate", onTimeUpdate);
-      audio.removeEventListener("ended", onEnded);
-    };
-  }, [durationMs]);
 
   const formatTime = (ms: number) => {
     const totalSec = Math.floor(ms / 1000);
@@ -277,11 +266,18 @@ export function VoiceMessageBubble({
 
   const progress = effectiveDurMs > 0 ? Math.min(1, currentTime / effectiveDurMs) : 0;
   const isLightBubble = Boolean(isMine && !mineGradientStyle);
+  const readVoiceLevels = useCallback(() => {
+    const index = Math.min((waveform?.length ?? 1) - 1, Math.floor(progress * (waveform?.length ?? 1)));
+    const sample = waveform?.[index] ?? .3;
+    return { local: 0, remote: playing && Number.isFinite(sample) ? Math.max(0, Math.min(1, sample)) * .22 : 0 };
+  }, [playing, progress, waveform]);
 
   return (
     <div
+      data-voice-bubble
+      data-voice-message-id={messageId}
       className={cn(
-        "relative flex flex-col rounded-[16px] px-3.5 py-2.5 max-w-[270px] sm:max-w-[310px] w-full select-none transition-all duration-200 ease-out border-0",
+        "relative flex w-[280px] max-w-full flex-col rounded-[16px] px-3 py-2.5 select-none border-0",
         isLightBubble
           ? "bg-white text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.18)]"
           : isMine
@@ -293,16 +289,18 @@ export function VoiceMessageBubble({
     >
       {headerSlot ? <div className="relative z-[2]">{headerSlot}</div> : null}
       <MessageBubbleTail isMine={isMine} hasTail={Boolean(hasTail)} mineGradientStyle={mineGradientStyle} />
-      <audio ref={audioRef} src={currentSrc || undefined} preload="metadata" onError={handleAudioError} />
+
 
       {/* Top: Play button + Waveform & Duration */}
-      <div className="relative z-[2] flex items-center gap-3 w-full">
+      <div className="relative z-[2] flex min-h-11 w-full items-center gap-3">
         {/* Circular Play/Pause Button */}
+        <div data-voice-play-control className="relative h-10 w-10 shrink-0">
+          {playing && !reducedMotion ? <CallAvatarVoiceHalo readLevels={readVoiceLevels} color="color-mix(in srgb,var(--voice-control-accent,var(--ui-accent-solid,#8052d9)) 70%,var(--message-glass-ink,var(--ui-ink,#ffffff)))" maxFps={40} proportional variant="voice" /> : null}
         <button
           type="button"
           onClick={togglePlay}
           className={cn(
-            "relative z-[2] flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 cursor-pointer shadow-md",
+            "relative z-[2] flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 cursor-pointer",
             isLightBubble
               ? "bg-zinc-950 text-white hover:bg-zinc-800"
               : isMine
@@ -312,52 +310,46 @@ export function VoiceMessageBubble({
           aria-label={playing ? t("Пауза") : t("Воспроизвести")}
         >
           {playing ? (
-            <Pause size={18} fill="currentColor" />
+            <FaPause size={18} />
           ) : (
-            <Play size={18} fill="currentColor" className="translate-x-[1px]" />
+            <FaPlay size={18} className="translate-x-[1px]" />
           )}
         </button>
+        </div>
 
         {/* Waveform and metadata container */}
         <div className="relative z-[2] flex-1 min-w-0 flex flex-col justify-center gap-1">
-          {/* Waveform Bars */}
+          <div className="flex items-center gap-2 min-w-0">
           <div
+            data-voice-waveform
             onClick={handleSeek}
-            className="cursor-pointer py-1 w-full flex items-center"
+            className="flex h-6 min-w-0 flex-1 cursor-pointer items-center"
+            style={{ color: "var(--message-glass-ink,currentColor)" }}
             title={t("Перемотать")}
           >
             <VoiceWaveformBars
               progress={progress * 100}
-              playing={playing}
               recordedLevels={waveform}
-              activeBarClass={
-                isLightBubble
-                  ? "bg-zinc-950"
-                  : isMine
-                    ? "bg-white opacity-95"
-                    : "bg-[var(--ui-accent-solid,#38bdf8)]"
-              }
-              inactiveBarClass={
-                isLightBubble
-                  ? "bg-zinc-300 dark:bg-zinc-300/80"
-                  : isMine
-                    ? "bg-white/30"
-                    : "bg-white/20"
-              }
-              displayBarCount={30}
+              activeBarClass="voice-waveform-played"
+              inactiveBarClass="voice-waveform-unplayed"
+              displayBarCount={transcript.toggle ? 26 : 30}
               barWidthClass="w-[2.5px]"
               gapClass="gap-[2px]"
+              className="h-6 justify-between"
               maxBarHeight={20}
             />
           </div>
 
+          {transcript.toggle}
+          </div>
           {/* Duration on left; time and delivery status on right only when NO reactions */}
           <div className={cn(
             "flex items-center justify-between gap-2 text-[11px] font-medium leading-4 select-none",
             isLightBubble ? "text-zinc-500" : "text-white/80"
           )}>
             <span data-voice-duration className={cn(MESSAGE_META_TEXT_CLASS, isLightBubble ? "text-zinc-600" : "text-white/90")}>
-              {formatTime(playing ? currentTime : (effectiveDurMs || durationMs))}
+              {formatTime(currentTime > 0 ? currentTime : (effectiveDurMs || durationMs))}
+              <span className="media-play-dot" data-active={unplayed} aria-hidden="true" />
             </span>
             {!reactionsSlot ? (
               <MessageMeta timeText={timeText} showChannelViews={showChannelViews} channelViewsText={channelViewsText} showDeliveryStatus={showDeliveryStatus} isRead={isRead} className="inline-flex items-center gap-1 shrink-0 leading-none" />
@@ -366,6 +358,7 @@ export function VoiceMessageBubble({
         </div>
       </div>
 
+      {transcript.panel}
       {/* When reactions exist: reactions on left, time indicator on right opposite to reaction */}
       {reactionsSlot ? (
         <div
@@ -386,6 +379,8 @@ export function VoiceMessageBubble({
 }
 
 export function VideoCircleBubble({
+  mineGradientStyle,
+  messageId = "", viewerId = "", speechSrc, localPlaybackCounts,
   src,
   preview,
   durationMs,
@@ -397,6 +392,8 @@ export function VideoCircleBubble({
   reactionsSlot,
   isMine,
 }: {
+  messageId?: string; viewerId?: string; speechSrc?: string; localPlaybackCounts?: boolean;
+  mineGradientStyle?: CSSProperties;
   src: string;
   preview?: string;
   durationMs: number;
@@ -409,6 +406,9 @@ export function VideoCircleBubble({
   isMine?: boolean;
 }) {
   const t = useTranslation();
+  const unplayed = useUnplayed(viewerId, messageId, localPlaybackCounts ?? !isMine);
+  const transcript = useTranscript(viewerId ? speechSrc || src : "", durationMs, true, isMine, mineGradientStyle);
+  const reported = useRef("");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -446,59 +446,25 @@ export function VideoCircleBubble({
     return () => observer.disconnect();
   }, []);
 
-  // When currentSrc updates or enters view, ensure it loads and starts silent preview loop
+  // React sets src when the visible video mounts. Calling load() again
+  // would abort the user's play request on expansion.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !currentSrc) return;
-    try {
-      video.load();
-    } catch {}
-    if (isVisible && !expanded) {
-      video.muted = true;
-      video.defaultMuted = true;
-      video.loop = true;
-      video.play().catch(() => {});
-    }
-  }, [currentSrc, isVisible, expanded]);
-
-  // When visible but not expanded: play silent preview loop (never autoplay sound!)
-  // When scrolled away: pause
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    if (!isVisible) {
-      video.pause();
-      return;
-    }
-
+    if (!video || !currentSrc || !isVisible) return;
     if (!expanded) {
       video.muted = true;
-      video.defaultMuted = true;
       video.loop = true;
-      video.play().catch(() => {});
-    } else if (isPlaying) {
-      video.muted = false;
-      video.play().catch(() => {});
     }
-  }, [isVisible, expanded, isPlaying]);
+    if ((!expanded || isPlaying) && video.paused) video.play().catch(() => {});
+    return () => {
+      if (!video.isConnected) video.pause();
+    };
+  }, [currentSrc, isVisible, expanded, isPlaying]);
 
   const handleVideoError = () => {
     if (currentSrc !== src && src) {
       invalidateCachedMediaUrl(src);
       setCurrentSrc(src);
-      const video = videoRef.current;
-      if (video) {
-        try {
-          video.load();
-          if (!expanded) {
-            video.muted = true;
-            video.defaultMuted = true;
-            video.loop = true;
-            video.play().catch(() => {});
-          }
-        } catch {}
-      }
       return;
     }
     setHasError(true);
@@ -519,9 +485,16 @@ export function VideoCircleBubble({
   // Video playback events & circular progress tracking
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !expanded) return;
 
+    const onPlaying = () => {
+      if (viewerId && expanded && !video.paused && !video.muted && reported.current !== messageId) {
+        reported.current = messageId;
+        reportPlayback(messageId);
+      }
+    };
     const onTimeUpdate = () => {
+      if (video.currentTime > 0) onPlaying();
       const dur = (Number.isFinite(video.duration) && video.duration > 0)
         ? video.duration
         : (durationMs > 0 ? durationMs / 1000 : 0);
@@ -536,7 +509,6 @@ export function VideoCircleBubble({
     const onEnded = () => {
       if (expanded) {
         // Finished playback: show complete circle, then return to compact silent preview
-        setProgress(1);
         setExpanded(false);
         setIsPlaying(false);
         setProgress(0);
@@ -555,18 +527,20 @@ export function VideoCircleBubble({
       if (expanded) setIsPlaying(false);
     };
 
+    video.addEventListener("playing", onPlaying);
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("ended", onEnded);
     video.addEventListener("play", onPlay);
     video.addEventListener("pause", onPause);
 
     return () => {
+      video.removeEventListener("playing", onPlaying);
       video.removeEventListener("timeupdate", onTimeUpdate);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("play", onPlay);
       video.removeEventListener("pause", onPause);
     };
-  }, [durationMs, expanded]);
+  }, [durationMs, expanded, messageId, viewerId, isVisible, currentSrc]);
 
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -577,6 +551,7 @@ export function VideoCircleBubble({
       setHasError(false);
       video.load();
       if (!expanded) {
+        window.dispatchEvent(new CustomEvent("eclipse:music-pause"));
         setExpanded(true);
         setIsPlaying(true);
         video.muted = false;
@@ -584,6 +559,7 @@ export function VideoCircleBubble({
         video.currentTime = 0;
         video.play().catch(() => {});
       } else {
+        window.dispatchEvent(new CustomEvent("eclipse:music-pause"));
         video.play().catch(() => {});
         setIsPlaying(true);
       }
@@ -592,6 +568,7 @@ export function VideoCircleBubble({
 
     if (!expanded) {
       // User tapped unexpanded preview: expand smoothly, unmute, restart from beginning with sound
+      window.dispatchEvent(new CustomEvent("eclipse:music-pause"));
       setExpanded(true);
       setIsPlaying(true);
       video.muted = false;
@@ -604,6 +581,7 @@ export function VideoCircleBubble({
         video.pause();
         setIsPlaying(false);
       } else {
+        window.dispatchEvent(new CustomEvent("eclipse:music-pause"));
         video.play().catch(() => {});
         setIsPlaying(true);
       }
@@ -617,6 +595,7 @@ export function VideoCircleBubble({
 
   return (
     <div ref={containerRef} className="relative inline-block max-w-full select-none my-1 p-0.5 overflow-visible">
+      <div className="relative">
       <div
         onClick={handleToggle}
         style={{ maxWidth: "100%", height: "auto", aspectRatio: "1 / 1" }}
@@ -651,7 +630,7 @@ export function VideoCircleBubble({
 
         {hasError && (
           <div className="absolute inset-0 z-[3] flex flex-col items-center justify-center bg-black/60 rounded-full text-white/90">
-            <Play size={28} className="translate-x-0.5 opacity-80" />
+            <FaPlay size={28} className="translate-x-0.5 opacity-80" />
           </div>
         )}
 
@@ -687,13 +666,15 @@ export function VideoCircleBubble({
         )}
       </div>
 
-      {/* Timestamp badge floating on circle */}
-      <MessageMeta timeText={timeText} showChannelViews={showChannelViews} channelViewsText={channelViewsText} showDeliveryStatus={showDeliveryStatus} isRead={isRead} className={cn(
-        "absolute h-5 px-1.5 py-0 rounded-full bg-black/60 backdrop-blur-md text-[11px] font-medium text-white flex items-center gap-1 shadow-sm pointer-events-none transition-all duration-300",
-        isMine
-          ? (expanded ? "bottom-2 right-3" : "bottom-1.5 right-2.5")
-          : (expanded ? "bottom-2 left-3" : "bottom-1.5 left-2.5")
-      )} />
+      <div className={cn("absolute flex items-center gap-1.5 bottom-1.5 left-2 right-2", isMine && "justify-between")}>
+        {transcript.toggle}
+        <MessageMeta timeText={timeText} showChannelViews={showChannelViews} channelViewsText={channelViewsText}
+          showDeliveryStatus={showDeliveryStatus} isRead={isRead}
+          prefix={<span className="media-play-dot" data-active={unplayed} aria-hidden="true" />}
+          className={cn("h-5 px-1.5 py-0 rounded-full bg-black/60 text-[11px] font-medium text-white flex items-center gap-1 shadow-sm pointer-events-none", isMine && "ml-auto")} />
+      </div>
+      </div>
+      {transcript.panel}
 
       {reactionsSlot ? (
         <div
@@ -713,6 +694,7 @@ export function VideoCircleBubble({
 }
 
 export function MusicMessageBubble({
+  messageId,
   url,
   title,
   author,
@@ -731,6 +713,7 @@ export function MusicMessageBubble({
   headerSlot,
   hasTail,
 }: {
+  messageId: string;
   url: string;
   title: string;
   author?: string;
@@ -772,7 +755,7 @@ export function MusicMessageBubble({
   useEffect(() => {
     const handleMusicState = (e: CustomEvent) => {
       const detail = e.detail;
-      if (detail && detail.url === url) {
+      if (detail && detail.url === url && detail.messageId === messageId) {
         setIsPlaying(Boolean(detail.playing));
         if (detail.durationMs) setTrackDuration(detail.durationMs);
         if (typeof detail.positionMs === "number" && Number.isFinite(detail.positionMs)) setTrackPosition(Math.max(0, detail.positionMs));
@@ -785,7 +768,7 @@ export function MusicMessageBubble({
     return () => {
       window.removeEventListener("eclipse:music-state", handleMusicState as EventListener);
     };
-  }, [url]);
+  }, [messageId, url]);
 
   const togglePlay = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -795,6 +778,7 @@ export function MusicMessageBubble({
       window.dispatchEvent(
         new CustomEvent("eclipse:music-play", {
           detail: {
+            messageId,
             url,
             label: title,
             title,
@@ -875,9 +859,9 @@ export function MusicMessageBubble({
             </span>
           ) : null}
           {isPlaying ? (
-            <Pause size={18} fill="currentColor" className="relative" />
+            <FaPause size={18} className="relative" />
           ) : (
-            <Play size={18} fill="currentColor" className="relative translate-x-[1px]" />
+            <FaPlay size={18} className="relative translate-x-[1px]" />
           )}
         </button>
 

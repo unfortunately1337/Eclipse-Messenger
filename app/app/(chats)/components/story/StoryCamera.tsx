@@ -318,7 +318,7 @@ export function StoryCamera({
             <motion.div
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="flex items-center gap-2 rounded-full bg-red-600/80 backdrop-blur-md px-3.5 py-1 text-white font-mono text-[13px] font-bold shadow-lg animate-pulse"
+              className="flex items-center gap-2 rounded-full bg-red-600/80 px-3.5 py-1 text-white font-mono text-[13px] font-bold shadow-lg animate-pulse"
             >
               <span className="h-2.5 w-2.5 rounded-full bg-white" />
               <span>{formatTime(recordingSeconds)}</span>
@@ -335,7 +335,7 @@ export function StoryCamera({
               onClose();
             }}
             aria-label={t("Закрыть")}
-            className="grid h-10 w-10 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/72 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px] hover:bg-[#222224]/80 active:scale-95 transition-all cursor-pointer"
+            data-liquid-glass className="grid h-10 w-10 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/85 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] hover:bg-[#222224]/80 active:scale-95 transition-all cursor-pointer"
           >
             <X size={20} />
           </button>
@@ -382,13 +382,13 @@ export function StoryCamera({
               type="button"
               onClick={() => galleryInputRef.current?.click()}
               aria-label={t("Выбрать из медиа")}
-              className="grid h-12 w-12 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/72 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px] hover:bg-[#222224]/80 active:scale-95 transition-all cursor-pointer"
+              data-liquid-glass className="grid h-12 w-12 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/85 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] hover:bg-[#222224]/80 active:scale-95 transition-all cursor-pointer"
             >
               <Paperclip size={22} />
             </button>
 
             {/* Mode Switcher Capsule (ВИДЕО | ФОТО) matching reference with smooth spring pill transition */}
-            <div className="relative flex items-center rounded-full border border-white/[0.08] bg-[#181818]/72 backdrop-blur-[16px] p-1 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)]">
+            <div data-liquid-glass className="relative flex items-center rounded-full border border-white/[0.08] bg-[#181818]/85 p-1 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)]">
               <button
                 type="button"
                 disabled={isRecording}
@@ -435,7 +435,7 @@ export function StoryCamera({
               onClick={flipCamera}
               aria-label={t("Перевернуть камеру")}
               disabled={isRecording}
-              className="grid h-12 w-12 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/72 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px] hover:bg-[#222224]/80 active:scale-95 transition-all cursor-pointer disabled:opacity-40"
+              data-liquid-glass className="grid h-12 w-12 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/85 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] hover:bg-[#222224]/80 active:scale-95 transition-all cursor-pointer disabled:opacity-40"
             >
               <motion.div
                 animate={{ rotate: flipRotation }}

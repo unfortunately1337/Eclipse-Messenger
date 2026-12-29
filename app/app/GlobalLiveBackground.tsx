@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   DEFAULT_LIVE_BACKGROUND_SETTINGS,
   LIVE_BACKGROUND_UPDATED_EVENT,
@@ -30,24 +30,15 @@ export function LiveBackgroundLayer({
   settings: LiveBackgroundSettings;
   className?: string;
 }) {
-  const enabled = settings.neatPreset !== "none";
-
-  const staticGradient = useMemo(() => {
-    if (settings.neatPreset === "none") return null;
-    return staticPresetGradients[settings.neatPreset];
-  }, [settings.neatPreset]);
-
-  if (!enabled) return null;
+  if (settings.neatPreset === "none") return null;
 
   return (
     <div
-      className={`live-background-hide-neat pointer-events-none overflow-hidden ${className ?? ""}`}
-      style={{ opacity: 0.7 }} // Always set to 70% brightness
+      className={`pointer-events-none overflow-hidden ${className ?? ""}`}
+      style={{ opacity: 0.7 }}
       aria-hidden
     >
-      {staticGradient ? (
-        <div className="absolute inset-0" style={{ backgroundImage: staticGradient }} />
-      ) : null}
+      <div className="absolute inset-0" style={{ backgroundImage: staticPresetGradients[settings.neatPreset] }} />
     </div>
   );
 }
@@ -60,8 +51,9 @@ export default function GlobalLiveBackground() {
   // Only the persistent layout owns this attribute; individual layers may unmount.
   useEffect(() => {
     document.documentElement.dataset.appTransparentVisual = String(settings.transparentVisual);
-    return () => { delete document.documentElement.dataset.appTransparentVisual; };
-  }, [settings.transparentVisual]);
+    document.documentElement.dataset.appGlassMessages = String(settings.glassMessages === true);
+    return () => { delete document.documentElement.dataset.appTransparentVisual; delete document.documentElement.dataset.appGlassMessages; };
+  }, [settings.transparentVisual, settings.glassMessages]);
 
   useEffect(() => {
     setSettings(loadLiveBackgroundSettings());

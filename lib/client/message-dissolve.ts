@@ -95,6 +95,7 @@ function draw(now: number) {
 function removeListeners() { document.removeEventListener("scroll", finishVisibleDissolves, true); window.removeEventListener("resize", finishVisibleDissolves); }
 function finishVisibleDissolves() {
   for (const [id, clip] of clips) { clip.animation.finish(); releaseScene(id); }
+  clips.clear();
   cancelAnimationFrame(frame); frame = 0; engine?.canvas.remove(); removeListeners();
 }
 
@@ -111,7 +112,7 @@ export function isMessageDissolving(id: string) {
 }
 export function finishMessageDissolve(id: string) {
   const clip = clips.get(id);
-  if (clip) { clip.holding = false; clip.animation.finish(); }
+  if (clip) { clip.holding = false; clip.animation.finish(); clips.delete(id); }
   releaseScene(id);
 }
 
@@ -129,7 +130,16 @@ export function startMessageDissolve(id: string) {
   };
   if (reduced || document.hidden || scenes.size >= MAX_SCENES) return simple();
   engine ??= createRenderer();
-  if (!engine) return simple();
+  if (!engine) {
+    // Animate the original content with a soft, fragmented edge on WebGL-less devices.
+    const animation = source.animate([0, .35, .7, 1].map(progress => {
+      const edge = Array.from({length: 32}, (_, i) =>
+        (progress * 124 - (i * 13 % 23)) + "% " + (100 * i / 31) + "%").join(",");
+      return { clipPath: "polygon(100% 0, " + edge + ", 100% 100%)", opacity: 1 - progress ** 3 };
+    }), { duration: MESSAGE_DISSOLVE_MS, fill: "forwards" });
+    clips.set(id, { source, holding: true, animation });
+    return MESSAGE_DISSOLVE_MS;
+  }
   let snapshot: ReturnType<typeof paintMessageSnapshot>;
   try { snapshot = paintMessageSnapshot(source); } catch { return simple(); }
   if (!snapshot) return simple();

@@ -148,7 +148,7 @@ export async function POST(req: NextRequest) {
       await sendLoginCodeEmail(targetEmail, code, normalizeLocale(req.cookies.get(LOCALE_COOKIE)?.value));
     } catch (error) {
       console.warn("Could not send email code via SMTP:", error);
-      if (process.env.NODE_ENV === "development" || !process.env.SMTP_USER || !process.env.SMTP_PASSWORD) {
+      if (process.env.NODE_ENV === "development") {
         console.warn(`[AUTH OTP CODE] Verification code for ${targetEmail}: ${code}`);
       } else {
         await prisma.emailCode.deleteMany({ where: { email: targetEmail } });

@@ -161,3 +161,4 @@ export default function InviteContent({ token, initialPreview, initialError }: {
     </main>
   );
 }
+

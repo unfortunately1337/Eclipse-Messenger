@@ -7,6 +7,7 @@ import { readJsonBody } from "@/lib/server/request-body";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { prisma } from "@/lib/server/prisma";
 import { packView, packMetadataSelect, packItemMetadataSelect } from "@/lib/server/pack-library";
+import { triggerRealtimeEvent, userPrivateChannel } from "@/lib/server/realtime";
 type Params = { params: Promise<{ id: string }> };
 const idSchema = z.string().regex(/^pack-[a-f0-9]{24}$/);
 export async function GET(req: NextRequest, { params }: Params) {
@@ -15,10 +16,10 @@ export async function GET(req: NextRequest, { params }: Params) {
     const id = idSchema.parse((await params).id);
     const [pack, member] = await Promise.all([
       prisma.importedPack.findUnique({ where: { id }, select: { ...packMetadataSelect, items: { where: { published: true }, orderBy: { ordinal: "asc" }, select: packItemMetadataSelect } } }),
-      prisma.userImportedPack.findUnique({ where: { userId_packId: { userId: user.id, packId: id } }, select: { packId: true } }),
+      prisma.userImportedPack.findUnique({ where: { userId_packId: { userId: user.id, packId: id } }, select: { packId: true, createdAt: true } }),
     ]);
     if (!pack) throw new HttpError(404, "Набор не найден.");
-    return jsonOk({ pack: packView(pack, Boolean(member)) });
+    return jsonOk({ pack: { ...packView(pack, Boolean(member)), ...(member?.createdAt ? { installedAt: member.createdAt.toISOString() } : {}) } });
   } catch (error) { return jsonError(error); }
 }
 export async function POST(req: NextRequest, { params }: Params) {
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       // Keep immutable artwork for messages and statuses already sent to other people.
       await prisma.userImportedPack.deleteMany({ where: { userId: user.id, packId: id } });
     }
+    await triggerRealtimeEvent({channel:userPrivateChannel(user.id),name:"packs:changed",data:{packId:id}}).catch(()=>{});
     return jsonOk({ installed: action === "add" });
   } catch (error) { return jsonError(error); }
 }

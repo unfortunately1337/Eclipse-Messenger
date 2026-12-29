@@ -108,7 +108,7 @@ detected in one message. Normal Eclipse conversations are never sent to Telegram
 2. Set the existing bot credential and a random server-only
    `TELEGRAM_IMPORT_WEBHOOK_SECRET` (32–256 URL-safe characters).
 3. Restart Eclipse, then run on the server:
-   `node scripts/configure-telegram-importer.cjs https://eclpse.ru`.
+   `node scripts/configure-telegram-importer.cjs https://eclip.su`.
 
 The script first checks the deployed receiver, then registers the same-domain
 HTTPS webhook with Telegram. It does not discard pending updates. No subdomain,

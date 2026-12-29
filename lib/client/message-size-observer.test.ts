@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { observeMessageSize } from "./message-size-observer";
+import { observeMessageSize, observeMessageBox } from "./message-size-observer";
 afterEach(() => { vi.unstubAllGlobals(); });
 function setup() {
   let report!: ResizeObserverCallback;
@@ -33,4 +33,14 @@ it("still measures a message when ResizeObserver is unavailable", () => {
   vi.stubGlobal("ResizeObserver", undefined);
   const height = vi.fn(), subscription = observeMessageSize({ offsetHeight: 70 } as HTMLElement, height);
   expect(height).toHaveBeenCalledWith(70); subscription.disconnect();
+});
+
+it("delivers both completed border-box dimensions for tails without synchronous geometry reads", () => {
+  const state = setup(), callback = vi.fn();
+  const node = { get offsetHeight(): number { throw Error("forced height"); }, get offsetWidth(): number { throw Error("forced width"); } } as unknown as HTMLElement;
+  const sub = observeMessageBox(node, callback);
+  expect(callback).not.toHaveBeenCalled();
+  state.report([{ target: node, borderBoxSize: [{ blockSize: 41.5, inlineSize: 155.75 }] }]);
+  expect(callback).toHaveBeenCalledWith(41.5, 155.75);
+  sub.disconnect();
 });

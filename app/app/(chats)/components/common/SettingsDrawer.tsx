@@ -1,51 +1,71 @@
 "use client";
+import { withArtworkCrop, type ArtworkSelection } from "@/lib/artwork-crop";
+import { ArtworkFileInput } from "./ArtworkFileInput";
+import { ProfileBannerBackdrop } from "./ProfileBannerBackdrop";
+import { LiquidSwitch, LiquidSwitchIndicator } from "@/components/ui/liquid-switch";
+import { ProfileDescriptionField, ProfileUsernameField } from "./ProfileInfoFields";
+import { AppearanceThemeSelector } from "./AppearanceThemeSelector";
+import { ProfileEditorBanner } from "./ProfileEditorBanner";
+import { GlassMoon } from "./GlassMoon";
+import { useMoonBalance } from "@/lib/client/use-moon-balance";
+import { useTheme } from "next-themes";
+import { appearancePresetOrder } from "@/lib/client/appearance-preset-order";
+import { MediaUploadTransition } from "@/components/ui/media-upload-transition";
 import { getReplyLineColor } from "@/lib/reply-colors";
+import { cacheBreakdown, clearLocalCacheUsage, formatCacheBytes, readLocalCacheUsage, type CacheCategory, type CacheUsage } from "@/lib/client/local-cache-usage";
 import { translate as t } from "@/lib/i18n/translate";
+import { parseSessionDevice } from "@/lib/session-device";
 import { useTranslation, useLanguage } from "@/components/LocaleProvider";
 
 import { preload } from "react-dom";
+import { Dialog } from "radix-ui";
 import { EmojiStatusControl } from "@/components/EmojiStatusControl";
 import { PanelNavigation } from "./PanelNavigation";
+import { PanelPresenceFrame, PanelPresenceScrim } from "./PanelPresence";
+import { useSettingsHistory } from "@/lib/client/use-settings-history";
+import { usePanelEscape } from "@/lib/client/use-panel-escape";
 import { VerifiedTitle } from "./VerifiedTitle";
-import { FaLock, FaKey } from "react-icons/fa";
+import { BsPeopleFill } from "react-icons/bs";
+import { FaLock, FaKey, FaMinus } from "react-icons/fa";
+import { FaPlus, FaRegFolder } from "react-icons/fa6";
 import { MessageBubbleTail } from "./MessageBubbles";
 import { getMessageTailColor } from "@/lib/message-surface";
 import { getUiAccentTokensByPreset } from "@/lib/client/theme-accent";
 
-import React, { useState, useEffect, useCallback, useMemo, useRef, ChangeEvent, CSSProperties, ReactNode } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, ChangeEvent, CSSProperties, ReactNode } from "react";
 
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
-import { PANEL_SUBVIEW_VARIANTS, PANEL_TRANSITION, panelOverlayMotion } from "@/lib/client/panel-motion";
+import { motion, AnimatePresence, useReducedMotion, type TargetAndTransition } from "framer-motion";
+import { ownProfileEditorMotion, NAVIGATION_TRANSITION, PANEL_SUBVIEW_VARIANTS, PANEL_TRANSITION, anchoredMenuMotion, panelOverlayMotion, accountPanelMotion } from "@/lib/client/panel-motion";
 import { schedulePanelIdle } from "@/lib/client/panel-work";
 import { usePanelDirection } from "@/lib/client/use-panel-direction";
 import {
   ArrowLeft, Trash, Trash2, Download, Camera, Music, LogOut, KeySquare, X,
-  Mail, Lock, ChevronRight, User, Laptop, Tablet, Monitor, Check,
-  AtSign, Bell, Database, Settings, Pencil, MoreVertical, Palette,
-  Sliders, RefreshCw, Eye, EyeOff, Sparkles, AlertCircle,
-  Smartphone, Globe, Info, ShieldAlert, CheckCircle2, Image as ImageIcon,
+  Mail, Lock, ChevronRight, ChevronDown, User, Laptop, Tablet, Monitor, Check,
+  Bell, Database, Settings, Pencil, MoreVertical, Palette,
+  Sliders, RefreshCw, Sparkles, AlertCircle,
+  Smartphone, Globe, ShieldAlert, CheckCircle2, Image as ImageIcon,
   Fingerprint, KeyRound, MonitorSmartphone, Ban, Copy, Gem, Crown, Zap, Star, BadgeCheck,
-  Send, CreditCard, Search, Plus, ImagePlus, UserPlus, UserX, UserCheck, Users
+  Send, CreditCard, Search, ImagePlus
 } from "lucide-react";
 import { TbShieldLock as ShieldLock } from "react-icons/tb";
-import { MdOutlinePrivacyTip, MdOutlineDevices, MdEdit, MdDelete } from "react-icons/md";
-import { IoLogoWindows, IoPhonePortrait } from "react-icons/io5";
+import { MdOutlinePrivacyTip, MdOutlineDevices, MdEdit, MdDelete, MdEmail } from "react-icons/md";
+import { IoEyeOff, IoLogoWindows, IoPhonePortrait } from "react-icons/io5";
 import { PiQrCodeBold as QrCode } from "react-icons/pi";
 import { FaLinux } from "react-icons/fa";
 import { RiMacbookLine } from "react-icons/ri";
 
 import { cn } from "@/lib/utils";
+import ownProfileEditorStyles from "./OwnProfileEditor.module.css";
+import { matchingPrivacyExceptionCandidates, privacyExceptionCandidates, visibleSavedPrivacyExceptions, type PrivacyAcquaintance, type PrivacyExceptionCandidate } from "./privacy-exception-candidates";
+import { StorageUsageRing } from "./StorageUsageRing";
+import sessionDetailStyles from "./SessionDetailDialog.module.css";
 import { changePasswordWithE2EBackup } from "@/lib/client/e2e-password-change";
 import { apiRequest } from "@/lib/client/http";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { MediaAvatar, MediaBanner, isRealMediaAvatar } from "@/components/ui/media";
-import { AvatarMediaViewerModal } from "./AvatarMediaViewerModal";
-import { CollectibleUsernameModal } from "./CollectibleUsernameModal";
 import dynamic from "next/dynamic";
-import { TotpDisableScreen } from "./TotpDisableScreen";
-import { ProfileMusicEditor } from "./ProfileMusicEditor";
 import { StyledQrCode } from "@/components/StyledQrCode";
 import { showAppToast } from "@/lib/client/app-toast";
 import { broadcastSelfProfileUpdated } from "@/lib/client/local-updates";
@@ -80,8 +100,9 @@ import {
 
 import ProfileQrPanel, { preloadProfileQrPanel } from "@/components/ProfileQrPanel";
 import { ProfileMusicCaption } from "./ProfileMusicCaption";
+import { ProfileMoonBalance } from "./ProfileMoonBalance";
 import { LottieSticker, preloadLottieSticker } from "./LottieSticker";
-import { MonkeyPasswordAnimation } from "@/components/auth/AuthAnimation";
+import { SettingsPasswordChallenge } from "./SettingsPasswordChallenge";
 import { fetchStickerAnimationData } from "@/lib/client/stickers";
 import { MessageStatusTicks } from "./MessageStatus";
 import { ChatThemeCard } from "./ChatThemeCard";
@@ -106,37 +127,39 @@ const loadSessionScanner = () => import("./SessionQrScanner");
 const panelLoading = () => <div className="grid min-h-40 flex-1 place-items-center"><Spinner className="size-5 text-zinc-400" /></div>;
 const CustomChatThemeEditor = dynamic(() => loadThemeEditor().then(module => module.CustomChatThemeEditor), { ssr: false, loading: panelLoading });
 const SessionQrScanner = dynamic(loadSessionScanner, { ssr: false, loading: panelLoading });
+const SettingsFolders = dynamic(() => import("./SettingsFolders").then(module => module.SettingsFolders), { ssr: false, loading: panelLoading });
+const SettingsMoons = dynamic(() => import("./SettingsMoons").then(module => module.SettingsMoons), { ssr: false, loading: panelLoading });
+const ProfileMusicEditor = dynamic(() => import("./ProfileMusicEditor").then(module => module.ProfileMusicEditor), { ssr: false, loading: panelLoading });
+const TotpDisableScreen = dynamic(() => import("./TotpDisableScreen").then(module => module.TotpDisableScreen), { ssr: false, loading: panelLoading });
+const EmailChangePanel = dynamic(() => import("./EmailChangePanel").then(module => module.EmailChangePanel), { ssr: false, loading: panelLoading });
+const AvatarMediaViewerModal = dynamic(() => import("./AvatarMediaViewerModal").then(module => module.AvatarMediaViewerModal), { ssr: false, loading: () => null });
+const CollectibleUsernameModal = dynamic(() => import("./CollectibleUsernameModal").then(module => module.CollectibleUsernameModal), { ssr: false, loading: () => null });
+
+function maskSettingsEmail(email?: string | null): string {
+  const at = email?.lastIndexOf("@") ?? -1;
+  return email && at > 0 ? `${email[0]}***${email.slice(at)}` : "";
+}
 
 
 function ToggleSwitch({
+  ariaLabel,
   checked,
   onChange,
   disabled,
 }: {
+  ariaLabel?: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
 }) {
   const t = useTranslation();
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
+    <LiquidSwitch
+      checked={checked}
+      onChange={onChange}
+      ariaLabel={ariaLabel}
       disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50",
-        checked ? "bg-white" : "bg-white/15"
-      )}
-    >
-      <span
-        className={cn(
-          "pointer-events-none inline-block h-5 w-5 transform rounded-full shadow ring-0 transition duration-200 ease-in-out",
-          checked ? "translate-x-5 bg-zinc-950" : "translate-x-0 bg-white"
-        )}
-      />
-    </button>
+    />
   );
 }
 
@@ -274,15 +297,62 @@ function PrivacySection({
   );
 }
 
+function PrivacyExceptionIcon({ mark }: { mark?: "allow" | "deny" }) {
+  const Mark = mark === "allow" ? Check : mark === "deny" ? X : null;
+  return (
+    <span aria-hidden="true" className="inline-flex items-end gap-0.5">
+      <BsPeopleFill size={22} />
+      {Mark && <Mark size={11} strokeWidth={2.75} />}
+    </span>
+  );
+}
+
+function PrivacyExceptionRow({ user, added, disabled, onClick }: {
+  user: SettingsPrivacyUser;
+  added: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const t = useTranslation();
+  const label = added ? t("Удалить из исключений") : t("Добавить в исключения");
+  return (
+    <div className="flex min-h-[56px] items-center gap-3 px-3 py-2">
+      <MediaAvatar
+        src={user.avatarUrl ?? undefined}
+        alt={user.displayName || user.link}
+        className="size-9 shrink-0 rounded-full"
+        fallbackText={(user.displayName || user.link || "?").slice(0, 1)}
+      />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[14.5px] font-medium text-zinc-100">{user.displayName || user.link}</p>
+        {user.link ? <p className="truncate text-[12px] text-zinc-400">@{user.link}</p> : null}
+      </div>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onClick}
+        title={label}
+        aria-label={label}
+        className={cn(
+          "grid size-10 shrink-0 cursor-pointer place-items-center rounded-full bg-transparent transition-colors disabled:cursor-default disabled:opacity-50",
+          added ? "text-zinc-400 hover:text-red-400" : "text-[color:var(--ui-accent-text,currentColor)] hover:brightness-125",
+        )}
+      >
+        {added ? <FaMinus aria-hidden size={14} /> : <FaPlus aria-hidden size={15} />}
+      </button>
+    </div>
+  );
+}
+
 function PrivacyNavigationRow({
-  icon: Icon,
+  icon,
   label,
   value,
   onClick,
   disabled,
   showChevron = true,
 }: {
-  icon?: any;
+  icon?: ReactNode;
   label: string;
   value: string;
   onClick: () => void;
@@ -297,9 +367,9 @@ function PrivacyNavigationRow({
       onClick={onClick}
       className="mx-1 w-[calc(100%-8px)] rounded-[14px] flex min-h-[48px] items-center gap-3.5 px-3 py-2 text-left transition-colors hover:bg-white/[0.08] active:scale-[0.99] cursor-pointer disabled:opacity-50"
     >
-      {Icon ? (
-        <span className="grid h-9 w-9 shrink-0 place-items-center text-zinc-300">
-          <Icon size={22} />
+      {icon ? (
+        <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center text-zinc-300">
+          {icon}
         </span>
       ) : null}
       <div className="min-w-0 flex-1">
@@ -338,27 +408,32 @@ function PrivacyToggleRow({
         <span className="block text-[15px] font-medium text-zinc-100">{t(label)}</span>
         {description ? <span className="block mt-0.5 text-[12px] text-zinc-400 leading-normal">{t(description)}</span> : null}
       </div>
-      <ToggleSwitch checked={checked} onChange={onChange} disabled={disabled} />
+      <ToggleSwitch ariaLabel={t(label)} checked={checked} onChange={onChange} disabled={disabled} />
     </div>
   );
 }
 
 function getSessionDeviceIconComponent(userAgent?: string | null) {
-  const ua = (userAgent || "").toLowerCase();
-  // 1. Phone (iPhone, Android mobile)
-  if (ua.includes("iphone") || ua.includes("android") || ua.includes("mobile") || ua.includes("phone")) {
-    return IoPhonePortrait;
+  switch (parseSessionDevice(userAgent).kind) {
+    case "iphone":
+    case "ipod":
+    case "android":
+    case "windows-phone":
+    case "apple-mobile":
+      return IoPhonePortrait;
+    case "ipad":
+      return Tablet;
+    case "windows":
+      return IoLogoWindows;
+    case "linux":
+      return FaLinux;
+    case "mac":
+    case "apple-desktop":
+    case "chromeos":
+      return RiMacbookLine;
+    default:
+      return MonitorSmartphone;
   }
-  // 2. Windows PC
-  if (ua.includes("windows")) {
-    return IoLogoWindows;
-  }
-  // 3. Linux
-  if (ua.includes("linux") || ua.includes("ubuntu") || ua.includes("fedora") || ua.includes("arch") || ua.includes("debian")) {
-    return FaLinux;
-  }
-  // 4. Laptop / macOS / iPad / default
-  return RiMacbookLine;
 }
 
 function SettingsSessionIcon({ userAgent }: { userAgent?: string | null }) {
@@ -377,23 +452,24 @@ function SettingsSessionIconLarge({ userAgent }: { userAgent?: string | null }) 
   return <Icon size={32} className="text-zinc-200" />;
 }
 
-function formatSessionLocation(ip?: string | null) {
-  if (!ip) return t("Не определено");
-  const clean = ip.replace("::ffff:", "").trim();
-  if (clean === "127.0.0.1" || clean === "localhost" || clean === "::1" || clean.startsWith("192.168.") || clean.startsWith("10.")) {
-    return t("Локальная сеть");
-  }
-  return t("Не определено");
+function formatSessionIp(ip?: string | null) {
+  const recorded = ip?.trim();
+  return recorded && recorded.toLowerCase() !== "unknown" ? recorded : t("Неизвестен");
 }
 
 export type SettingsDrawerProps = {
+  fromProfile?: boolean;
   isOpen: boolean;
+  isDesktop?: boolean;
   onTransitionComplete?: () => void;
   onClose: () => void;
   selfProfile?: SelfProfile | null;
   setSelfProfile?: React.Dispatch<React.SetStateAction<SelfProfile | null>>;
   settingsProfileDetails?: SettingsProfileDetails | null;
   setSettingsProfileDetails?: React.Dispatch<React.SetStateAction<SettingsProfileDetails | null>>;
+  moonsFromProfile?: boolean;
+  onProfileMoonsExit?: () => void;
+  walletOwnerId?: string;
   settingsPanelView?: SettingsPanelView;
   setSettingsPanelView?: React.Dispatch<React.SetStateAction<SettingsPanelView>>;
   settingsEditDraft?: SettingsEditDraft;
@@ -409,7 +485,7 @@ export type SettingsDrawerProps = {
   settingsLogoutLoading?: boolean;
   logoutFromSettings?: () => Promise<void>;
   saveSettingsProfile?: () => Promise<void>;
-  uploadSettingsAvatar?: (e: ChangeEvent<HTMLInputElement>) => Promise<void>;
+  uploadSettingsAvatar?: (selection: ArtworkSelection) => Promise<void>;
   settingsAvatarUploading?: boolean;
   settingsProfileSaving?: boolean;
   loadSettingsPrivacy?: () => Promise<void>;
@@ -422,6 +498,7 @@ export type SettingsDrawerProps = {
   settingsTotpLoading?: boolean;
   settingsTotpQrUrl?: string | null;
   uiAccentStyle?: CSSProperties;
+  dataSaver?: { enabled: boolean; change: (enabled: boolean) => void };
   liveBackgroundSettings?: LiveBackgroundSettings;
   onUpdateLiveBackgroundSettings?: (settings: Partial<LiveBackgroundSettings>) => void;
   mobileChatOpen?: boolean;
@@ -435,25 +512,106 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
   const t = useTranslation();
   const { locale, setLocale } = useLanguage();
   const reducedMotion = useReducedMotion();
+  const profileEditorBack = useRef<HTMLButtonElement>(null);
+  const profileEditorOpener = useRef<HTMLElement | null>(null);
+  const blockedProfilePanels = useRef(new Set<HTMLElement>());
+  const restoreProfileInteraction = React.useCallback(() => {
+    for (const panel of blockedProfilePanels.current) panel.inert = false;
+    blockedProfilePanels.current.clear();
+  }, []);
+  useLayoutEffect(() => restoreProfileInteraction, [restoreProfileInteraction]);
+  const editorMotion = React.useMemo(() => ownProfileEditorMotion(reducedMotion), [reducedMotion]);
+  const fromProfile = Boolean(props.fromProfile);
   const showCustomThemeEditor = () => { setSettingsPanelView("custom-theme"); };
-  const { isOpen, onClose, selfProfile, uiAccentStyle, selfStoryGroup, onOpenStory, animateStoryRing } = props;
-
+  const { isOpen, isDesktop, onClose, selfProfile, uiAccentStyle, selfStoryGroup, onOpenStory, animateStoryRing } = props;
+  useLayoutEffect(() => {
+    const findEditorTrigger = () => [...document.querySelectorAll<HTMLElement>("[data-own-profile-panel] [data-own-profile-edit]")]
+      .find(button => button.offsetWidth > 0);
+    if (isOpen) {
+      if (fromProfile) {
+        profileEditorOpener.current = findEditorTrigger() ?? profileEditorOpener.current;
+        profileEditorBack.current?.focus({ preventScroll: true });
+        for (const panel of document.querySelectorAll<HTMLElement>("[data-own-profile-panel]")) {
+          if (!panel.inert) { panel.inert = true; blockedProfilePanels.current.add(panel); }
+        }
+      }
+      return;
+    }
+    const opener = profileEditorOpener.current;
+    if (!opener && blockedProfilePanels.current.size === 0) return;
+    let frame = 0;
+    const cover = document.querySelector("[data-own-profile-editor]");
+    const restore = () => {
+      frame = requestAnimationFrame(() => {
+        if (document.querySelector("[data-own-profile-editor]")) return;
+        profileEditorOpener.current = null;
+        restoreProfileInteraction();
+        (opener?.isConnected && opener.offsetWidth > 0 ? opener : findEditorTrigger())?.focus({ preventScroll: true });
+      });
+    };
+    const observer = cover?.parentElement ? new MutationObserver(() => {
+      if (cover.isConnected && cover.hasAttribute("data-own-profile-editor")) return;
+      observer?.disconnect();
+      restore();
+    }) : null;
+    if (observer && cover?.parentElement) {
+      observer.observe(cover.parentElement, { childList: true });
+      observer.observe(cover, { attributes: true, attributeFilter: ["data-own-profile-editor"] });
+    } else restore();
+    return () => { observer?.disconnect(); cancelAnimationFrame(frame); };
+  }, [isOpen, fromProfile, isDesktop, restoreProfileInteraction]);
   const [internalPanelView, setInternalPanelView] = useState<SettingsPanelView>("main");
   const [selectedSessionDetail, setSelectedSessionDetail] = useState<SettingsSessionItem | null>(null);
+  const [sessionDetailOpen, setSessionDetailOpen] = useState(false);
+  const sessionDetailOpener = useRef<HTMLButtonElement>(null);
+  const sessionDetailHeading = useRef<HTMLHeadingElement>(null);
+  const openSessionDetail = (session: SettingsSessionItem, opener: HTMLButtonElement) => {
+    sessionDetailOpener.current = opener;
+    setSelectedSessionDetail(session);
+    setSessionDetailOpen(true);
+  };
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [endingAllSessions, setEndingAllSessions] = useState(false);
   const [confirmEndAllSessions, setConfirmEndAllSessions] = useState(false);
   const [collectibleModalUsername, setCollectibleModalUsername] = useState<string | null>(null);
-  const [passwordVerifiedUntil, setPasswordVerifiedUntil] = useState<number>(0);
-  const [verifyPasswordInput, setVerifyPasswordInput] = useState("");
-  const [verifyPasswordError, setVerifyPasswordError] = useState<string | null>(null);
-  const [verifyPasswordLoading, setVerifyPasswordLoading] = useState(false);
-  const [showVerifyPasswordText, setShowVerifyPasswordText] = useState(false);
+  const [passwordVerified, setPasswordVerified] = useState(false);
+  const passwordVerifiedTimerRef = useRef<number | null>(null);
+  const grantPasswordVerification = useCallback(() => {
+    setPasswordVerified(true);
+    if (passwordVerifiedTimerRef.current !== null) window.clearTimeout(passwordVerifiedTimerRef.current);
+    passwordVerifiedTimerRef.current = window.setTimeout(() => {
+      passwordVerifiedTimerRef.current = null;
+      setPasswordVerified(false);
+    }, 5 * 60 * 1000);
+  }, []);
+  const clearPasswordVerification = useCallback(() => {
+    if (passwordVerifiedTimerRef.current !== null) {
+      window.clearTimeout(passwordVerifiedTimerRef.current);
+      passwordVerifiedTimerRef.current = null;
+    }
+    setPasswordVerified(false);
+  }, []);
+  useEffect(() => () => {
+    if (passwordVerifiedTimerRef.current !== null) window.clearTimeout(passwordVerifiedTimerRef.current);
+  }, []);
   const [disablePasswordInput, setDisablePasswordInput] = useState("");
   const [disablePasswordError, setDisablePasswordError] = useState<string | null>(null);
   const [disablePasswordLoading, setDisablePasswordLoading] = useState(false);
   const [showDisablePasswordText, setShowDisablePasswordText] = useState(false);
-  const settingsPanelView = props.settingsPanelView ?? internalPanelView;
+  // The shortcut is already in Moons on the first render, even when this
+  // drawer stayed mounted after a previous visit to Settings.
+  const moonsFromProfile = Boolean(props.moonsFromProfile);
+  const settingsPanelView = moonsFromProfile ? "moons" : props.fromProfile ? "edit" : props.settingsPanelView ?? internalPanelView;
+  const walletOwner = "walletOwnerId" in props ? props.walletOwnerId : selfProfile?.id;
+  const moonBalance = useMoonBalance(isOpen, walletOwner);
+  const privacyOwnerRef = useRef<string | undefined>(walletOwner);
+  privacyOwnerRef.current = walletOwner;
+  const [moonPrivacyOwner, setMoonPrivacyOwner] = useState<string>();
+  const moonPrivacyReady = Boolean(walletOwner && moonPrivacyOwner === walletOwner && !props.updateSettingsPrivacy);
+  const formattedMoons = useMemo(
+    () => moonBalance.balance === null ? "—" : new Intl.NumberFormat(locale).format(moonBalance.balance),
+    [locale, moonBalance.balance],
+  );
   const setSettingsPanelView = props.setSettingsPanelView ?? setInternalPanelView;
 
   useEffect(() => {
@@ -473,12 +631,17 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     if (!isOpen || !["privacy", "security", "security-totp", "security-password"].includes(settingsPanelView)) return;
     return schedulePanelIdle(() => {
       preload("/gifs/lock-key.gif", { as: "image", fetchPriority: "low" });
+      if (settingsPanelView !== "security-totp") return;
       void preloadLottieSticker("/tgs/two-factor-setup-intro.tgs").catch(() => {});
       void preloadLottieSticker("/tgs/two-factor-setup-done.tgs").catch(() => {});
     });
   }, [isOpen, settingsPanelView]);
 
   const [showAvatarViewer, setShowAvatarViewer] = useState(false);
+  const [avatarViewerMounted, setAvatarViewerMounted] = useState(false);
+  const [collectibleMounted, setCollectibleMounted] = useState(false);
+  useEffect(() => { if (showAvatarViewer) setAvatarViewerMounted(true); }, [showAvatarViewer]);
+  useEffect(() => { if (collectibleModalUsername) setCollectibleMounted(true); }, [collectibleModalUsername]);
   const [deletingAvatar, setDeletingAvatar] = useState(false);
   const [internalTotpUri, setInternalTotpUri] = useState<string | null>(null);
   const [internalTotpSecret, setInternalTotpSecret] = useState<string | null>(null);
@@ -486,6 +649,8 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
   const gradientSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const [localThemePreset, setLocalThemePreset] = useState<LiveBackgroundSettings["neatPreset"]>(props.liveBackgroundSettings?.neatPreset ?? "none");
+  const { resolvedTheme: appearanceTheme } = useTheme();
+  const appearancePresets = useMemo(() => appearancePresetOrder(SETTINGS_LIVE_PRESETS, appearanceTheme === "light"), [appearanceTheme]);
   const themePresetTimerRef = useRef<NodeJS.Timeout | null>(null);
   useEffect(() => {
     setLocalThemePreset(props.liveBackgroundSettings?.neatPreset ?? "none");
@@ -510,6 +675,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     musicTitle: selfProfile?.musicTitle ?? "",
     musicAuthor: selfProfile?.musicAuthor ?? "",
     musicCoverUrl: selfProfile?.musicCoverUrl ?? null,
+    usernameHidden: Boolean(selfProfile?.usernameHidden),
   });
 
   useEffect(() => {
@@ -528,7 +694,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
   }, []);
 
   useEffect(() => {
-    if (selfProfile && settingsPanelView !== "edit") {
+    if (selfProfile && (!isOpen || settingsPanelView !== "edit")) {
       setInternalEditDraft({
         displayName: selfProfile.displayName ?? "",
         link: selfProfile.link ?? "",
@@ -542,16 +708,17 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
         usernameHidden: Boolean(selfProfile.usernameHidden),
       });
     }
-  }, [selfProfile, settingsPanelView]);
+  }, [selfProfile, settingsPanelView, isOpen]);
 
   useEffect(() => {
-    if (isOpen && props.requestedSettingsParam) {
-      const validViews: SettingsPanelView[] = ["main", "edit", "privacy", "security", "security-totp", "security-password", "chats", "sessions", "qr", "scan-qr", "storage", "language"];
+    if (!isOpen || props.fromProfile || moonsFromProfile) return;
+    if (props.requestedSettingsParam) {
+      const validViews: SettingsPanelView[] = ["main", "folders", "edit", "privacy", "security", "security-totp", "security-password", "security-email", "chats", "sessions", "qr", "scan-qr", "storage", "language"];
       if (validViews.includes(props.requestedSettingsParam as SettingsPanelView)) {
         setSettingsPanelView(props.requestedSettingsParam as SettingsPanelView);
       }
     }
-  }, [isOpen, props.requestedSettingsParam]);
+  }, [isOpen, props.requestedSettingsParam, props.fromProfile, moonsFromProfile, setSettingsPanelView]);
 
   const handleOpenEditProfile = () => {
     if (selfProfile) {
@@ -576,7 +743,6 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
 
   const [internalPrivacy, setInternalPrivacy] = useState<SettingsPrivacyState>(DEFAULT_SETTINGS_PRIVACY);
   const settingsPrivacy = props.settingsPrivacy ?? internalPrivacy;
-
   const [internalPrivacyDetail, setInternalPrivacyDetail] = useState<SettingsPrivacyDetail | null>(null);
   const settingsPrivacyDetail = props.settingsPrivacyDetail ?? internalPrivacyDetail;
   const setSettingsPrivacyDetail = props.setSettingsPrivacyDetail ?? setInternalPrivacyDetail;
@@ -624,8 +790,15 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
   const [settingsSecurityPanel, setSettingsSecurityPanel] = useState<"main" | "totp" | "password" | "email" | null>(null);
   const settingsDepth = settingsPanelView === "main" ? 0
     : settingsPanelView === "security-totp-disable" || settingsPrivacyDetail === "lastSeenExceptions" ? 3
-    : settingsPrivacyDetail || settingsSecurityPanel || ["security-totp", "security-password", "scan-qr", "custom-theme"].includes(settingsPanelView) ? 2 : 1;
+    : settingsPrivacyDetail || settingsSecurityPanel || ["security-totp", "security-password", "security-email", "scan-qr", "custom-theme"].includes(settingsPanelView) ? 2 : 1;
   const settingsNavDirection = usePanelDirection(settingsDepth, `${settingsPanelView}-${settingsPrivacyDetail ?? settingsSecurityPanel ?? "root"}`);
+  const emailChanged = useRef(false);
+  const emailPanelVariants = {
+    ...settingsSubViewVariants,
+    exit: (direction: "forward" | "backward") => emailChanged.current
+      ? { transform: "translateX(-100%)", transition: NAVIGATION_TRANSITION }
+      : (settingsSubViewVariants.exit as (direction: string) => TargetAndTransition)(direction),
+  };
   const [settingsMoreOpen, setSettingsMoreOpen] = useState(false);
   const [settingsMusicUploading, setSettingsMusicUploading] = useState(false);
   const [settingsCoverUploading, setSettingsCoverUploading] = useState(false);
@@ -675,153 +848,138 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
   const exceptionIds: string[] = exceptionKind === "presence" ? settingsPrivacy.presenceExceptionUserIds || [] : exceptionKind === "callAllow" ? settingsPrivacy.callAllowUserIds || [] : settingsPrivacy.callDenyUserIds || [];
   const exceptionUsers: SettingsPrivacyUser[] = exceptionKind === "presence" ? settingsPrivacy.presenceExceptionUsers || [] : (settingsPrivacy.callExceptionUsers || []).filter((user: SettingsPrivacyUser) => exceptionIds.includes(user.id));
   const [exceptionSearchQuery, setExceptionSearchQuery] = useState("");
-  const [exceptionCandidates, setExceptionCandidates] = useState<SettingsPrivacyUser[]>([]);
-  const [exceptionCandidatesLoading, setExceptionCandidatesLoading] = useState(false);
+  const exceptionSearchInput = useRef<HTMLInputElement>(null);
+  const [exceptionDirectoryRequest, setExceptionDirectoryRequest] = useState(0);
+  const [exceptionDirectory, setExceptionDirectory] = useState<{
+    ownerId: string; request: number; candidates: PrivacyExceptionCandidate[]; failed?: boolean;
+  } | null>(null);
+  const exceptionOwnerId: string | undefined = selfProfile?.id;
+  const loadedExceptionDirectory = exceptionDirectory?.ownerId === exceptionOwnerId && exceptionDirectory?.request === exceptionDirectoryRequest
+    ? exceptionDirectory : null;
+  const exceptionCandidates = loadedExceptionDirectory?.candidates ?? [];
+  const exceptionCandidatesLoading = Boolean(exceptionOwnerId && !loadedExceptionDirectory);
+  const selectedExceptions = visibleSavedPrivacyExceptions(exceptionUsers, exceptionCandidates, exceptionOwnerId);
+  const exceptionResults = matchingPrivacyExceptionCandidates(exceptionCandidates, exceptionIds, exceptionSearchQuery);
+  const exceptionListMotion = {
+    initial: { height: 0, opacity: 0 },
+    animate: { height: "auto", opacity: 1 },
+    exit: { height: 0, opacity: 0 },
+    transition: { ...PANEL_TRANSITION, duration: reducedMotion ? 0 : 0.2 },
+  };
 
-  const loadPrivacyInternal = async () => {
+  const loadPrivacyInternal = async (signal?: AbortSignal) => {
+    const owner = walletOwner;
+    setMoonPrivacyOwner(undefined);
     try {
       if (props.loadSettingsPrivacy) {
         await props.loadSettingsPrivacy();
       } else {
-        const res = await apiRequest<SettingsPrivacyState>("/api/settings/privacy", { method: "GET" });
-        if (res) {
+        const res = await apiRequest<SettingsPrivacyState & { userId?: string }>("/api/settings/privacy", { method: "GET", signal });
+        if (res && !signal?.aborted && privacyOwnerRef.current === owner && (!owner || res.userId === owner)) {
           setInternalPrivacy({
             ...DEFAULT_SETTINGS_PRIVACY,
             ...res,
             presenceExceptionUsers: res.presenceExceptionUsers || [],
           });
+          if (owner && typeof res.showMoonBalance === "boolean") setMoonPrivacyOwner(owner);
         }
       }
     } catch (err) {
-      console.error("Failed to load privacy settings:", err);
+      if (!signal?.aborted) console.error("Failed to load privacy settings:", err);
     }
   };
 
   const privacySavingRef = useRef(false);
   const [privacySaving, setPrivacySaving] = useState(false);
   const updatePrivacyInternal = async (partial: Partial<SettingsPrivacyState>) => {
-    if (privacySavingRef.current) return;
+    const owner = walletOwner;
+    const publication = typeof partial.showMoonBalance === "boolean";
+    if (privacySavingRef.current || (publication && !moonPrivacyReady)) return;
     privacySavingRef.current = true; setPrivacySaving(true);
     const previous = settingsPrivacy;
     const updated = { ...settingsPrivacy, ...partial };
-    setInternalPrivacy(updated);
-    if (props.setSettingsPrivacy) props.setSettingsPrivacy(updated);
+    // Publication is shown as enabled only after the authenticated server confirms it.
+    if (!publication) {
+      setInternalPrivacy(updated);
+      if (props.setSettingsPrivacy) props.setSettingsPrivacy(updated);
+    }
     try {
       if (props.updateSettingsPrivacy) {
         await props.updateSettingsPrivacy(partial);
       } else {
-        const res = await apiRequest<SettingsPrivacyState>("/api/settings/privacy", {
+        const res = await apiRequest<SettingsPrivacyState & { userId?: string }>("/api/settings/privacy", {
           method: "PATCH",
-          body: JSON.stringify(partial),
+          body: JSON.stringify(publication ? { showMoonBalance: partial.showMoonBalance, expectedUserId: owner } : partial),
         });
-        if (res && res.presenceExceptionUsers) {
+        if (privacyOwnerRef.current !== owner || (owner && res?.userId !== owner)) return;
+        if (res) {
           setInternalPrivacy((prev) => ({
             ...prev,
             ...res,
-            presenceExceptionUsers: res.presenceExceptionUsers,
+            presenceExceptionUsers: res.presenceExceptionUsers ?? prev.presenceExceptionUsers,
           }));
           if (props.setSettingsPrivacy) {
-            props.setSettingsPrivacy((prev: any) => ({
+            props.setSettingsPrivacy((prev: SettingsPrivacyState) => ({
               ...prev,
               ...res,
-              presenceExceptionUsers: res.presenceExceptionUsers,
+              presenceExceptionUsers: res.presenceExceptionUsers ?? prev.presenceExceptionUsers,
             }));
           }
         }
       }
     } catch (err) {
-      setInternalPrivacy(previous);
-      props.setSettingsPrivacy?.(previous);
-      showAppToast({ type: "error", title: err instanceof Error ? err.message : t("Не удалось сохранить настройки") });
+      if (privacyOwnerRef.current === owner) {
+        if (!publication) {
+          setInternalPrivacy(previous);
+          props.setSettingsPrivacy?.(previous);
+        }
+        showAppToast({ type: "error", title: err instanceof Error ? err.message : t("Не удалось сохранить настройки") });
+      }
     } finally { privacySavingRef.current = false; setPrivacySaving(false); }
   };
-
-  const openExceptionsSubView = async (kind: "presence" | "callAllow" | "callDeny" = "presence") => {
+  const openExceptionsSubView = (kind: "presence" | "callAllow" | "callDeny" = "presence") => {
     setExceptionKind(kind);
-    const savedUsers = kind === "presence" ? settingsPrivacy.presenceExceptionUsers || [] : settingsPrivacy.callExceptionUsers || [];
     setExceptionSearchQuery("");
     setSettingsPrivacyDetail("lastSeenExceptions");
-    setExceptionCandidatesLoading(true);
-
-    try {
-      const res = await apiRequest<{
-        contacts: Array<{ id: string; link: string; alias: string; avatarUrl?: string | null; displayName?: string }>;
-      }>("/api/contacts?acquaintances=true", { method: "GET" });
-
-      const loadedList: SettingsPrivacyUser[] = (res?.contacts || [])
-        .filter((c) => c.id !== selfProfile?.id)
-        .map((c) => ({
-          id: c.id,
-          link: c.link,
-          displayName: c.alias || c.displayName || c.link,
-          avatarUrl: c.avatarUrl || null,
-        }));
-
-      const combined = [...loadedList];
-      (savedUsers).forEach((u: SettingsPrivacyUser) => {
-        if (!combined.some((c) => c.id === u.id)) {
-          combined.unshift(u);
-        }
-      });
-      setExceptionCandidates(combined);
-    } catch (err) {
-      console.error("Failed to load contacts for exceptions:", err);
-      setExceptionCandidates(savedUsers);
-    } finally {
-      setExceptionCandidatesLoading(false);
-    }
+    setExceptionDirectoryRequest(request => request + 1);
   };
 
   useEffect(() => {
-    if (settingsPrivacyDetail !== "lastSeenExceptions" || !exceptionSearchQuery.trim()) return;
-    const query = exceptionSearchQuery.trim().replace(/^@+/, "");
-    if (query.length < 2) return;
+    if (!isOpen || settingsPrivacyDetail !== "lastSeenExceptions" || !exceptionOwnerId) return;
+    const request = exceptionDirectoryRequest;
+    const controller = new AbortController();
+    void apiRequest<{ contacts: PrivacyAcquaintance[] }>("/api/contacts?acquaintances=true", { signal: controller.signal })
+      .then(({ contacts }) => {
+        if (!controller.signal.aborted) setExceptionDirectory({
+          ownerId: exceptionOwnerId,
+          request,
+          candidates: privacyExceptionCandidates(contacts || [], exceptionOwnerId),
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setExceptionDirectory({ ownerId: exceptionOwnerId, request, candidates: [], failed: true });
+      });
+    return () => controller.abort();
+  }, [isOpen, settingsPrivacyDetail, exceptionOwnerId, exceptionDirectoryRequest]);
 
-    const timer = setTimeout(async () => {
-      try {
-        const res = await apiRequest<{
-          users: Array<{ id: string; link: string; displayName: string; avatarUrl?: string | null }>;
-        }>(`/api/users/search?q=${encodeURIComponent(query)}`, { method: "GET" });
-
-        if (res?.users && res.users.length > 0) {
-          setExceptionCandidates((prev) => {
-            const next = [...prev];
-            res.users.forEach((u) => {
-              if (!next.some((item) => item.id === u.id) && u.id !== selfProfile?.id) {
-                next.push({
-                  id: u.id,
-                  link: u.link,
-                  displayName: u.displayName || u.link,
-                  avatarUrl: u.avatarUrl || null,
-                });
-              }
-            });
-            return next;
-          });
-        }
-      } catch {
-        // best effort search
-      }
-    }, 300);
-
-    return () => clearTimeout(timer);
-  }, [exceptionSearchQuery, settingsPrivacyDetail, selfProfile?.id]);
-
-  const handleToggleException = async (user: SettingsPrivacyUser) => {
+  const addException = async (user: SettingsPrivacyUser) => {
+    if (exceptionIds.includes(user.id)) return;
+    const { id, displayName, link, avatarUrl } = user;
+    const entry = { id, displayName, link, avatarUrl };
     if (exceptionKind !== "presence") {
       const key = exceptionKind === "callAllow" ? "callAllowUserIds" : "callDenyUserIds";
       const other = exceptionKind === "callAllow" ? "callDenyUserIds" : "callAllowUserIds";
-      const ids = settingsPrivacy[key] || [];
       await updatePrivacyInternal({
-        [key]: ids.includes(user.id) ? ids.filter((id: string) => id !== user.id) : [...ids, user.id],
+        [key]: [...exceptionIds, user.id],
         [other]: (settingsPrivacy[other] || []).filter((id: string) => id !== user.id),
-        callExceptionUsers: [...(settingsPrivacy.callExceptionUsers || []).filter((item: SettingsPrivacyUser) => item.id !== user.id), user],
+        callExceptionUsers: [...(settingsPrivacy.callExceptionUsers || []).filter((item: SettingsPrivacyUser) => item.id !== user.id), entry],
       });
       return;
     }
-    const ids = settingsPrivacy.presenceExceptionUserIds || [];
-    const users = settingsPrivacy.presenceExceptionUsers || [];
-    await updatePrivacyInternal({ presenceExceptionUserIds: ids.includes(user.id) ? ids.filter((id: string) => id !== user.id) : [...ids, user.id], presenceExceptionUsers: ids.includes(user.id) ? users.filter((item: SettingsPrivacyUser) => item.id !== user.id) : [...users, user] });
+    await updatePrivacyInternal({
+      presenceExceptionUserIds: [...exceptionIds, user.id],
+      presenceExceptionUsers: [...exceptionUsers, entry],
+    });
   };
 
   const removeExceptionDirectly = async (userId: string) => {
@@ -909,8 +1067,13 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     }
   };
 
-  const startTotpSetupInternal = async () => {
+  const totpSetupInFlightRef = useRef(false);
+
+  const startTotpSetupInternal = useCallback(async () => {
+    if (totpSetupInFlightRef.current) return;
+    totpSetupInFlightRef.current = true;
     try {
+      await Promise.resolve();
       setInternalTotpLoading(true);
       setTotpError(null);
       const res = await apiRequest<{ qrDataUrl: string; manualKey?: string; uri?: string }>("/api/settings/totp", { method: "PATCH" });
@@ -923,12 +1086,39 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
       if (res?.manualKey) {
         setInternalTotpSecret(res.manualKey);
       }
-    } catch (err: any) {
-      setTotpError(err?.message || t("Не удалось сгенерировать QR-код"));
+    } catch (err: unknown) {
+      const apiErr = err as { status?: number; message?: string } | null;
+      if (apiErr?.status === 403 && apiErr?.message === "Подтвердите текущий пароль ещё раз") {
+        clearPasswordVerification();
+        setTotpError(null);
+      } else if (apiErr?.status === 400 && apiErr?.message === "2FA уже включена") {
+        setInternalTotpEnabled(true);
+        setTotpError(null);
+      } else {
+        const message = apiErr?.message || "Не удалось сгенерировать QR-код";
+        setTotpError(message);
+        showAppToast({ type: "error", title: t(message) });
+      }
     } finally {
+      totpSetupInFlightRef.current = false;
       setInternalTotpLoading(false);
     }
-  };
+  }, [clearPasswordVerification, t]);
+
+  useEffect(() => {
+    if (
+      isOpen &&
+      settingsPanelView === "security-totp" &&
+      passwordVerified &&
+      !settingsTotpEnabled &&
+      !settingsTotpQrUrl &&
+      !internalTotpUri &&
+      !totpError
+    ) {
+      const timer = window.setTimeout(() => { void startTotpSetupInternal(); }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isOpen, settingsPanelView, passwordVerified, settingsTotpEnabled, settingsTotpQrUrl, internalTotpUri, totpError, startTotpSetupInternal]);
 
   const confirmTotpCodeInternal = async () => {
     if (!totpCodeInput.trim() || totpCodeInput.trim().length !== 6) return;
@@ -942,8 +1132,9 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
       setInternalTotpEnabled(true);
       setInternalTotpQrUrl(null);
       setTotpCodeInput("");
-    } catch (err: any) {
-      setTotpError(err?.message || t("Неверный код подтверждения"));
+    } catch (err: unknown) {
+      const apiErr = err as { message?: string } | null;
+      showAppToast({ type: "error", title: t(apiErr?.message || "Неверный код подтверждения") });
     } finally {
       setInternalTotpLoading(false);
     }
@@ -960,35 +1151,18 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
       });
       setInternalTotpEnabled(false);
       setTotpCodeInput("");
-    } catch (err: any) {
-      setTotpError(err?.message || t("Неверный код 2FA"));
+    } catch (err: unknown) {
+      const apiErr = err as { message?: string } | null;
+      showAppToast({ type: "error", title: t(apiErr?.message || "Неверный код 2FA") });
     } finally {
       setInternalTotpLoading(false);
     }
   };
 
-  const verifyPasswordForTotp = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!verifyPasswordInput) return;
-    try {
-      setVerifyPasswordLoading(true);
-      setVerifyPasswordError(null);
-      const res = await apiRequest<{ verified: boolean }>("/api/settings/verify-password", {
-        method: "POST",
-        body: JSON.stringify({ password: verifyPasswordInput }),
-      });
-      if (res?.verified) {
-        setPasswordVerifiedUntil(Date.now() + 5 * 60 * 1000);
-        setVerifyPasswordInput("");
-        if (!settingsTotpEnabled && !settingsTotpQrUrl) {
-          void startTotpSetupInternal();
-        }
-      }
-    } catch (err: any) {
-      setVerifyPasswordError(err?.message || t("Неверный пароль"));
-    } finally {
-      setVerifyPasswordLoading(false);
-    }
+  const finishTotpPasswordVerification = () => {
+    setTotpError(null);
+    grantPasswordVerification();
+    if (!settingsTotpEnabled && !settingsTotpQrUrl) void startTotpSetupInternal();
   };
 
   const handleDisableTotpWithPassword = async (e?: React.FormEvent) => {
@@ -1006,8 +1180,9 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
       setDisablePasswordInput("");
       setShowDisablePasswordText(false);
       setInternalTotpQrUrl(null);
-    } catch (err: any) {
-      setDisablePasswordError(err?.message || t("Неверный пароль"));
+    } catch (err: unknown) {
+      const apiErr = err as { message?: string } | null;
+      showAppToast({ type: "error", title: t(apiErr?.message || "Неверный пароль") });
     } finally {
       setDisablePasswordLoading(false);
     }
@@ -1044,22 +1219,29 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
 
   useEffect(() => {
     if (!isOpen) return;
-    if (settingsPanelView === "main" && settingsSessions.length === 0) {
-      void loadSessionsInternal();
-    }
-    if (settingsPanelView === "privacy") {
-      void loadPrivacyInternal();
-    }
-    if (settingsPanelView === "security" || settingsPanelView === "security-totp") void loadTotpInternal();
-    if (settingsPanelView === "sessions") void loadSessionsInternal();
+    return schedulePanelIdle(() => {
+      if (settingsPanelView === "main" && settingsSessions.length === 0) {
+        void loadSessionsInternal();
+      }
+      if (settingsPanelView === "security" || settingsPanelView === "security-totp") void loadTotpInternal();
+      if (settingsPanelView === "sessions") void loadSessionsInternal();
+      });
   }, [isOpen, settingsPanelView]);
+
+  useEffect(() => {
+    if (!isOpen || settingsPanelView !== "privacy") return;
+    const request = new AbortController();
+    void loadPrivacyInternal(request.signal);
+    return () => request.abort();
+  }, [isOpen, settingsPanelView, walletOwner]);
 
   useEffect(() => {
     if (!isOpen || settingsPanelView !== "sessions") return;
     const refresh = () => { if (!document.hidden) void loadSessionsInternal(); };
-    const timer = window.setInterval(refresh, 30_000);
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 120_000);
     window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+    window.addEventListener("eclipse:sessions-changed", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); window.removeEventListener("eclipse:sessions-changed", refresh); };
   }, [isOpen, settingsPanelView]);
 
   const settingsViewTitle: Record<SettingsPanelView, string> = {
@@ -1071,11 +1253,14 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     "security-totp": t("2FA Аутентификация"),
     "security-totp-disable": t("Отключить 2FA"),
     "security-password": t("Смена пароля"),
+    "security-email": t("Смена почты"),
+    folders: t("Папки с чатами"),
     chats: t("Оформление"),
     sessions: t("Устройства"),
     qr: t("Мой QR-код"),
     "scan-qr": t("Сканировать QR-код"),
     storage: t("Данные и память"),
+    moons: t("Луны"),
 
     "custom-theme": t("Своя тема"),
   };
@@ -1100,10 +1285,14 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
   const settingsMainItems = [
     { label: t("Приватность и безопасность"), icon: MdOutlinePrivacyTip, view: "privacy" as SettingsPanelView },
     { label: t("Оформление"), icon: Palette, view: "chats" as SettingsPanelView },
+    { label: t("Папки с чатами"), icon: FaRegFolder, view: "folders" as SettingsPanelView },
     { label: t("Данные и память"), icon: Database, view: "storage" as SettingsPanelView },
     { label: t("Устройства"), icon: MdOutlineDevices, view: "sessions" as SettingsPanelView },
     { label: t("Язык"), icon: Globe, view: "language" as SettingsPanelView },
   ];
+  const moonItems = [
+    { label: t("Луны"), icon: GlassMoon, view: "moons" },
+  ] as const;
 
   const [internalLoggingOut, setInternalLoggingOut] = useState(false);
   const loggingOut = Boolean(props.settingsLogoutLoading ?? internalLoggingOut);
@@ -1123,67 +1312,58 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
           document.cookie = "eclipse.active_user_id=; path=/; max-age=0; SameSite=Lax";
         }
       } catch {}
-      window.location.href = data?.redirectTo || "/login";
+      const nextRedirect = typeof data?.redirectTo === "string" && /^\/(?!\/)/.test(data.redirectTo) ? data.redirectTo : "/login";
+      window.location.href = nextRedirect;
     } catch {
       setInternalLoggingOut(false);
     }
   });
 
   // Storage & Cache State (Telegram style)
-  const [storageTotalMb, setStorageTotalMb] = useState(825.6);
-  const [storagePercentOfDevice, setStoragePercentOfDevice] = useState(5.6);
+  const [storageTotalBytes, setStorageTotalBytes] = useState(0);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageError, setStorageError] = useState(false);
   const [storageCleaning, setStorageCleaning] = useState(false);
-  const [storageCleaned, setStorageCleaned] = useState(false);
   const [cleaningProgressModal, setCleaningProgressModal] = useState(false);
   const [cleaningProgressPercent, setCleaningProgressPercent] = useState(0);
   const [storageCategories, setStorageCategories] = useState([
-    { id: "other", label: "Другое", percent: 67.0, sizeMb: 553.3, color: "#f59e0b", icon: Database, checked: true },
-    { id: "video", label: "Видео", percent: 23.3, sizeMb: 193.0, color: "#3b82f6", icon: Monitor, checked: true },
-    { id: "stickers", label: "Стикеры", percent: 4.9, sizeMb: 40.4, color: "#8b5cf6", icon: Sparkles, checked: true },
-    { id: "photos", label: "Фотографии", percent: 2.6, sizeMb: 22.1, color: "#06b6d4", icon: ImageIcon, checked: true },
-    { id: "voice", label: "Прочее", percent: 2.0, sizeMb: 16.6, color: "#f97316", icon: Info, checked: true },
+    { id: "other" as CacheCategory, label: "Другое", percent: 0, bytes: 0, color: "#f59e0b", checked: true },
+    { id: "video" as CacheCategory, label: "Видео", percent: 0, bytes: 0, color: "#3b82f6", checked: true },
+    { id: "stickers" as CacheCategory, label: "Стикеры", percent: 0, bytes: 0, color: "#8b5cf6", checked: true },
+    { id: "photos" as CacheCategory, label: "Фотографии", percent: 0, bytes: 0, color: "#06b6d4", checked: true },
+    { id: "audio" as CacheCategory, label: "Аудио", percent: 0, bytes: 0, color: "#f97316", checked: true },
   ]);
+  const applyStorageUsage = useCallback((usage: CacheUsage) => {
+    const rows = cacheBreakdown(usage.entries);
+    setStorageTotalBytes(rows.reduce((sum, row) => sum + row.bytes, 0));
+    setStorageCategories(previous => previous.map(category => ({ ...category, ...rows.find(row => row.id === category.id)! })));
+  }, []);
 
   // Load real storage usage when entering the storage panel
   useEffect(() => {
-    if (settingsPanelView !== "storage" || storageCleaned) return;
+    if (!isOpen || settingsPanelView !== "storage") return;
     let isMounted = true;
+    setStorageLoading(true);
+    setStorageError(false);
     (async () => {
       try {
-        if (typeof navigator !== "undefined" && navigator.storage?.estimate) {
-          const estimate = await navigator.storage.estimate();
-          const usedBytes = estimate.usage || 0;
-          const quotaBytes = estimate.quota || (100 * 1024 * 1024 * 1024);
-          const usedMb = Math.max(0, +(usedBytes / (1024 * 1024)).toFixed(1));
-          const percent = Math.max(0, +((usedBytes / quotaBytes) * 100).toFixed(2));
-          if (!isMounted) return;
-          setStorageTotalMb(usedMb);
-          setStoragePercentOfDevice(percent);
-          const other    = +(usedMb * 0.670).toFixed(1);
-          const video    = +(usedMb * 0.233).toFixed(1);
-          const stickers = +(usedMb * 0.049).toFixed(1);
-          const photos   = +(usedMb * 0.026).toFixed(1);
-          const voice    = +Math.max(0, usedMb - other - video - stickers - photos).toFixed(1);
-          setStorageCategories([
-            { id: "other",    label: t("Другое"),    percent: 67.0, sizeMb: other,    color: "#f59e0b", icon: Database,  checked: true },
-            { id: "video",    label: t("Видео"),      percent: 23.3, sizeMb: video,    color: "#3b82f6", icon: Monitor,   checked: true },
-            { id: "stickers", label: t("Стикеры"),    percent: 4.9,  sizeMb: stickers, color: "#8b5cf6", icon: Sparkles,  checked: true },
-            { id: "photos",   label: t("Фотографии"), percent: 2.6,  sizeMb: photos,   color: "#06b6d4", icon: ImageIcon, checked: true },
-            { id: "voice",    label: t("Прочее"),     percent: 2.0,  sizeMb: voice,    color: "#f97316", icon: Info,      checked: true },
-          ]);
-        }
+        const usage = await readLocalCacheUsage();
+        if (isMounted) applyStorageUsage(usage);
       } catch (e) {
+        if (isMounted) setStorageError(true);
         console.error("Storage estimation error", e);
+      } finally {
+        if (isMounted) setStorageLoading(false);
       }
     })();
     // Preload Utya duck animation so modal renders instantly
     void fetchStickerAnimationData("/stickers/utyan-cache.json").catch(() => {});
     return () => { isMounted = false; };
-  }, [settingsPanelView, storageCleaned, t]);
+  }, [isOpen, settingsPanelView, applyStorageUsage]);
 
   const selectedStorageSize = storageCategories
     .filter((c) => c.checked)
-    .reduce((acc, c) => acc + c.sizeMb, 0);
+    .reduce((acc, c) => acc + c.bytes, 0);
 
   async function handleCleanStorageCache() {
     if (storageCleaning) return;
@@ -1194,19 +1374,11 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     try {
       setCleaningProgressPercent(5);
 
-      if (typeof window !== "undefined" && "caches" in window) {
-        const cacheNames = await caches.keys();
-        for (const name of cacheNames) {
-          if (!name.includes("e2e") && !name.includes("auth")) {
-            await caches.delete(name);
-          }
-        }
-      }
-
-      const freedMb = selectedStorageSize;
-      setStorageTotalMb(0.0);
-      setStorageCleaned(true);
-      setStorageCategories((prev) => prev.map((c) => ({ ...c, sizeMb: 0.0, percent: 0 })));
+      const usage = await readLocalCacheUsage();
+      setCleaningProgressPercent(30);
+      const freedBytes = await clearLocalCacheUsage(usage, new Set(storageCategories.filter(category => category.checked).map(category => category.id)));
+      setCleaningProgressPercent(80);
+      applyStorageUsage(await readLocalCacheUsage());
 
       setCleaningProgressPercent(100);
       window.clearTimeout(progressTimer);
@@ -1214,11 +1386,12 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
 
       showAppToast({
         title: t("Кэш очищен"),
-        description: t("Освобождено {0} МБ на устройстве.", { 0: freedMb.toFixed(1) }),
+        description: t("Освобождено {0} на устройстве.", { 0: formatCacheBytes(freedBytes, locale) }),
         type: "success",
       });
 
     } catch {
+      try { applyStorageUsage(await readLocalCacheUsage()); } catch { setStorageError(true); }
       setCleaningProgressModal(false);
       showAppToast({
         title: t("Ошибка"),
@@ -1303,7 +1476,8 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
           title: t("Профиль успешно сохранен"),
           type: "success",
         });
-        setSettingsPanelView("main");
+        if (props.fromProfile) onClose();
+        else setSettingsPanelView("main");
       }
     } catch (err: any) {
       console.error("Save profile error:", err);
@@ -1317,36 +1491,32 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     }
   });
 
-  const uploadSettingsAvatar = props.uploadSettingsAvatar ?? (async (e: ChangeEvent<HTMLInputElement>) => {
-    const rawFile = e.target.files?.[0];
-    if (!rawFile) return;
+  const uploadSettingsAvatar = props.uploadSettingsAvatar ?? (async ({ file: rawFile, crop }: ArtworkSelection) => {
     const prevAvatar = settingsEditDraft?.avatarUrl ?? selfProfile?.avatarUrl ?? null;
-    const previewUrl = URL.createObjectURL(rawFile);
+    const isVideo = rawFile.type.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv|ogg)$/i.test(rawFile.name);
+    const kind = isVideo ? "video" : "image";
+    const objectUrl = URL.createObjectURL(rawFile);
+    const previewUrl = withArtworkCrop(objectUrl + (isVideo ? "#avatar.mp4" : ""), crop);
     setSettingsEditDraft((prev: any) => ({ ...prev, avatarUrl: previewUrl }));
     setInternalAvatarUploading(true);
 
     const doUpload = async (): Promise<string | null> => {
       try {
-        let fileToUpload = rawFile;
-        try {
-          const compressed = await compressImageFile(rawFile, { maxWidth: 512, maxHeight: 512, quality: 0.85 });
-          fileToUpload = compressed.file;
-        } catch {}
-
         let uploadedUrl = "";
         if (props.uploadMediaFile) {
-          const res = await props.uploadMediaFile(fileToUpload, "image");
+          const res = await props.uploadMediaFile(rawFile, kind);
           uploadedUrl = res?.url ?? "";
         } else {
           const formData = new FormData();
-          formData.append("file", fileToUpload);
-          formData.append("kind", "image");
+          formData.append("file", rawFile);
+          formData.append("kind", kind);
           const res = await apiRequest<{ id: string; url: string }>("/api/media", { method: "POST", body: formData });
           uploadedUrl = res?.url ?? "";
         }
         if (uploadedUrl) {
-          setSettingsEditDraft((prev: any) => ({ ...prev, avatarUrl: uploadedUrl }));
-          return uploadedUrl;
+          const selectedUrl = withArtworkCrop(uploadedUrl, crop);
+          setSettingsEditDraft((prev: any) => ({ ...prev, avatarUrl: selectedUrl }));
+          return selectedUrl;
         } else {
           setSettingsEditDraft((prev: any) => ({ ...prev, avatarUrl: prevAvatar }));
           return null;
@@ -1362,9 +1532,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
         return null;
       } finally {
         setInternalAvatarUploading(false);
-        if (settingsAvatarInputRef.current) {
-          settingsAvatarInputRef.current.value = "";
-        }
+        URL.revokeObjectURL(objectUrl);
       }
     };
 
@@ -1570,13 +1738,9 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     }, 350);
   };
 
-  const handleBackgroundFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = "";
+  const handleBackgroundFileChange = async ({ file, crop }: ArtworkSelection) => {
 
     const isVideo = file.type.startsWith("video/") || /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(file.name);
-    const isGif = file.type === "image/gif" || /\.gif(\?|#|$)/i.test(file.name);
 
     // Limit file size: up to 20MB for video, 15MB for image
     const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
@@ -1620,26 +1784,16 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
       } catch {}
     }
 
-    let fileToUpload: File = file;
-    if (!isVideo && !isGif && file.type.startsWith("image/")) {
-      try {
-        const compressed = await compressImageFile(file, { maxWidth: 1920, maxHeight: 1080, quality: 0.88 });
-        if (compressed?.file) {
-          fileToUpload = compressed.file;
-        }
-      } catch {}
-    }
-
     setSettingsBackgroundUploading(true);
     try {
       const kind = isVideo ? "video" : "image";
       let uploadedUrl = "";
       if (props.uploadMediaFile) {
-        const res = await props.uploadMediaFile(fileToUpload, kind);
+        const res = await props.uploadMediaFile(file, kind);
         uploadedUrl = res?.url ?? "";
       } else {
         const formData = new FormData();
-        formData.append("file", fileToUpload);
+        formData.append("file", file);
         formData.append("kind", kind);
         const res = await apiRequest<{ id: string; url: string }>("/api/media", {
           method: "POST",
@@ -1649,6 +1803,11 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
       }
 
       if (uploadedUrl) {
+        uploadedUrl = withArtworkCrop(uploadedUrl, crop);
+        await apiRequest("/api/settings/profile", {
+          method: "PATCH",
+          body: JSON.stringify({ backgroundUrl: uploadedUrl }),
+        });
         latestSelectedGradientRef.current = uploadedUrl;
         setInternalEditDraft((prev: any) => ({ ...prev, backgroundUrl: uploadedUrl }));
         setSettingsEditDraft((prev: any) => ({ ...prev, backgroundUrl: uploadedUrl }));
@@ -1662,11 +1821,6 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
           link: selfProfile?.link || "",
           displayName: selfProfile?.displayName || "",
           backgroundUrl: uploadedUrl,
-        });
-
-        await apiRequest("/api/settings/profile", {
-          method: "PATCH",
-          body: JSON.stringify({ backgroundUrl: uploadedUrl }),
         });
 
         showAppToast({
@@ -1692,74 +1846,110 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     messageThemeEnabled: true,
     transparentVisual: true,
   };
+  function goBack() {
+    if (showLogoutConfirmModal) return setShowLogoutConfirmModal(false);
+    if (confirmEndAllSessions) return setConfirmEndAllSessions(false);
+    if (sessionDetailOpen) return setSessionDetailOpen(false);
+    if (collectibleModalUsername) return setCollectibleModalUsername(null);
+    if (showAvatarViewer) return setShowAvatarViewer(false);
+    if (settingsMoreOpen) return setSettingsMoreOpen(false);
+    if (settingsPanelView === "main") return onClose();
+    if (settingsPanelView === "custom-theme") return setSettingsPanelView("chats");
+    if (props.fromProfile || (settingsPanelView === "moons" && props.moonsFromProfile)) return onClose();
+    if (settingsPanelView === "privacy" && settingsPrivacyDetail === "lastSeenExceptions") {
+      setSettingsPrivacyDetail(exceptionKind === "presence" ? "lastSeenVisibility" : "callPolicy");
+    } else if (settingsPanelView === "privacy" && settingsPrivacyDetail) {
+      setSettingsPrivacyDetail(null);
+    } else if (settingsPanelView === "security" && settingsSecurityPanel) {
+      setSettingsSecurityPanel(null);
+    } else if (settingsPanelView === "security-totp-disable") {
+      setSettingsPanelView("security-totp");
+      setDisablePasswordInput("");
+      setDisablePasswordError(null);
+      setShowDisablePasswordText(false);
+    } else if (settingsPanelView === "security-totp" || settingsPanelView === "security-password" || settingsPanelView === "security-email" || settingsPanelView === "security") {
+      setSettingsPanelView("privacy");
+    } else if (settingsPanelView === "scan-qr") {
+      setSettingsPanelView("sessions");
+    } else {
+      setSettingsPanelView("main");
+      setSettingsPrivacyDetail(null);
+      setSettingsSecurityPanel(null);
+      setSettingsMoreOpen(false);
+    }
+  }
+  const overlays = [showLogoutConfirmModal, confirmEndAllSessions, sessionDetailOpen,
+    collectibleModalUsername, showAvatarViewer, settingsMoreOpen].filter(Boolean).length;
+  const sectionDepth = fromProfile || moonsFromProfile ? 0
+    : settingsPanelView === "security" ? 2 + Number(Boolean(settingsSecurityPanel)) : settingsDepth;
+  useSettingsHistory("drawer", isOpen ? 1 + sectionDepth + overlays : 0, goBack);
+  usePanelEscape(isOpen && settingsPanelView !== "folders", goBack);
 
   return (
     <>
       <AnimatePresence>
         {isOpen && (
-          <motion.button
+          <PanelPresenceScrim
           key="settings-drawer-backdrop"
           type="button"
-          className="fixed inset-0 z-[135] bg-black/35 md:bg-black/12"
+          className={cn("fixed inset-0 z-[135]", !fromProfile && "md:bg-black/12")}
           onClick={onClose}
+          tabIndex={fromProfile ? -1 : undefined}
+          aria-hidden={fromProfile || undefined}
           aria-label={t("Закрыть настройки")}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: "easeOut" }}
+          transition={{ duration: reducedMotion ? 0 : .15, ease: "easeOut" }}
         />
       )}
+      <AnimatePresence onExitComplete={props.onProfileMoonsExit}>
       {isOpen && (
-        <motion.div
-          key="settings-drawer-content"
+        <PanelPresenceFrame
+          key={fromProfile ? "own-profile-editor" : "settings-drawer-content"}
           data-app-panel
           data-settings-drawer
-          className="fixed inset-y-0 left-0 z-[145] flex w-full flex-col overflow-hidden bg-[#1b1b1b] text-zinc-50 shadow-[18px_0_42px_rgba(0,0,0,0.28)] md:w-[350px] lg:w-[370px] md:inset-y-2 md:left-2 md:rounded-2xl"
-          {...panelOverlayMotion(reducedMotion, "left")}
+          data-settings-view={settingsPanelView}
+          id="eclipse-settings-panel"
+          data-own-profile-editor={fromProfile || undefined}
+          className={cn("fixed inset-y-0 left-0 z-[145] flex w-full flex-col overflow-hidden bg-[#1b1b1b] text-zinc-50 md:w-[350px] lg:w-[370px]",
+            fromProfile
+              ? `md:inset-y-2.5 md:left-2.5 md:rounded-[26px] shadow-2xl shadow-black/50 ${ownProfileEditorStyles.drawer}`
+              : "shadow-[18px_0_42px_rgba(0,0,0,0.28)] md:inset-y-2 md:left-2 md:rounded-2xl")}
+          {...(fromProfile
+            ? editorMotion.frame
+            : moonsFromProfile ? panelOverlayMotion(reducedMotion, "left")
+              : accountPanelMotion(reducedMotion, isDesktop))}
           onAnimationComplete={(target) => {
             // Exit retains the last open render; never hide the sidebar when exit finishes.
-            if (isOpen && typeof target === "object" && "x" in target && target.x === 0) props.onTransitionComplete?.();
+            if (isOpen && typeof target === "object" && "transform" in target && target.transform === "none") props.onTransitionComplete?.();
           }}
-          style={{ ...uiAccentStyle, ...props.panelThemeStyle }}
+          style={fromProfile ? {
+            ...uiAccentStyle,
+            "--app-panel-background": "var(--material-panel-solid,#1c1c1e)",
+            "--app-panel-sheen": "none",
+            "--app-panel-filter": "none",
+            backgroundColor: "var(--material-panel-solid,#1c1c1e)",
+          } as CSSProperties : { ...uiAccentStyle, ...props.panelThemeStyle }}
         >
+        <motion.div variants={fromProfile ? editorMotion.content : undefined} className={fromProfile ? "flex min-h-0 flex-1 flex-col" : "contents"}>
         <PanelNavigation direction={settingsNavDirection} className="h-full min-h-0">
           <motion.div
             key={`${settingsPanelView}-${settingsPrivacyDetail ?? settingsSecurityPanel ?? "root"}`}
             custom={settingsNavDirection}
-            variants={settingsSubViewVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
+            variants={fromProfile || moonsFromProfile ? undefined : settingsPanelView === "security-email" ? emailPanelVariants : settingsSubViewVariants}
+            initial={fromProfile || moonsFromProfile ? false : "initial"}
+            animate={fromProfile || moonsFromProfile ? undefined : "animate"}
+            exit={fromProfile || moonsFromProfile ? undefined : "exit"}
             className="flex h-full min-h-0 flex-col"
           >
             {/* Header (when not main and not qr) */}
-            {settingsPanelView !== "main" && settingsPanelView !== "qr" && settingsPanelView !== "custom-theme" ? (
+            {settingsPanelView !== "main" && settingsPanelView !== "folders" && settingsPanelView !== "qr" && settingsPanelView !== "scan-qr" && settingsPanelView !== "custom-theme" ? (
               <div className="flex h-14 shrink-0 items-center gap-3 px-4">
                 <button
+                  ref={fromProfile ? profileEditorBack : undefined}
                   type="button"
-                  onClick={() => {
-                    if (settingsPanelView === "privacy" && settingsPrivacyDetail === "lastSeenExceptions") {
-                      setSettingsPrivacyDetail(exceptionKind === "presence" ? "lastSeenVisibility" : "callPolicy");
-                    } else if (settingsPanelView === "privacy" && settingsPrivacyDetail) {
-                      setSettingsPrivacyDetail(null);
-                    } else if (settingsPanelView === "security" && settingsSecurityPanel) {
-                      setSettingsSecurityPanel(null);
-                    } else if (settingsPanelView === "security-totp-disable") {
-                      setSettingsPanelView("security-totp");
-                      setDisablePasswordInput("");
-                      setDisablePasswordError(null);
-                      setShowDisablePasswordText(false);
-                    } else if (settingsPanelView === "security-totp" || settingsPanelView === "security-password" || settingsPanelView === "security") {
-                      setSettingsPanelView("privacy");
-                    } else if (settingsPanelView === "scan-qr") {
-                      setSettingsPanelView("sessions");
-                    } else {
-                      setSettingsPanelView("main");
-                      setSettingsPrivacyDetail(null);
-                      setSettingsSecurityPanel(null);
-                      setSettingsMoreOpen(false);
-                    }
-                  }}
+                  onClick={goBack}
                   className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
                   aria-label={t("Назад")}
                 >
@@ -1783,7 +1973,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
             ) : null}
 
             {/* Main Content */}
-            <div className={cn("min-h-0 flex-1 overflow-y-auto no-scrollbar", settingsPanelView === "edit" ? "pb-24" : "", (settingsPanelView === "qr" || settingsPanelView === "custom-theme") ? "h-full w-full flex flex-col overflow-hidden" : "")}>
+            <div className={cn("min-h-0 flex-1 overflow-y-auto no-scrollbar", settingsPanelView === "edit" ? "pb-24" : "", (settingsPanelView === "qr" || settingsPanelView === "scan-qr" || settingsPanelView === "custom-theme" || settingsPanelView === "folders") ? "h-full w-full flex flex-col overflow-hidden" : "")}>
               {settingsPanelView === "main" ? (
                 <div className="pb-6">
                   {/* Top Unified Gradient Profile Header Block matching desktop & mobile references */}
@@ -1799,22 +1989,19 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                       selfProfile?.link
                     );
 
+                    const hasBanner = Boolean(effectiveGradient || isMediaBackgroundUrl(selfProfile?.backgroundUrl));
                     return (
                       <div
-                        className="shrink-0 flex flex-col justify-between transition-colors duration-150 relative overflow-hidden mb-3"
-                        style={{
-                          background: effectiveGradient || "transparent",
-                        }}
+                        data-on-color={hasBanner || undefined}
+                        className="profile-banner-transition relative flex shrink-0 flex-col justify-between overflow-hidden transition-colors duration-150"
+
                       >
-                        {isMediaBackgroundUrl(selfProfile?.backgroundUrl) ? <>
-                          <MediaBanner src={selfProfile.backgroundUrl!} className="absolute inset-0" mediaClassName="object-cover" autoPlay alt={t("Фон профиля")} />
-                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/25" />
-                        </> : null}
+                        <ProfileBannerBackdrop gradient={effectiveGradient} src={isMediaBackgroundUrl(selfProfile?.backgroundUrl) ? selfProfile?.backgroundUrl : null} alt={t("Фон профиля")} hasMusic={Boolean(selfProfile?.musicUrl?.trim())} />
                         {/* Top Navbar Row */}
                         <div className="relative z-30 flex h-14 shrink-0 items-center justify-between px-4">
                           <button
                             type="button"
-                            onClick={onClose}
+                            onClick={goBack}
                             className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-white/90 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
                             aria-label={t("Закрыть")}
                           >
@@ -1823,15 +2010,17 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                           <h2 className="min-w-0 flex-1 text-left px-1.5 truncate text-[20px] font-bold text-white drop-shadow-sm leading-none">
                             {t("Настройки")}</h2>
                           <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setSettingsPanelView("qr")}
-                              className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-white/90 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
-                              aria-label={t("QR-код профиля")}
-                              onPointerEnter={preloadProfileQrPanel} onFocus={preloadProfileQrPanel}
-                            >
-                              <QrCode size={21} />
-                            </button>
+                            {(!selfProfile?.link || selfProfile.usernameHidden) && (
+                              <button
+                                type="button"
+                                onClick={() => setSettingsPanelView("qr")}
+                                className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-white/90 cursor-pointer"
+                                aria-label={t("QR-код профиля")}
+                                onPointerEnter={preloadProfileQrPanel} onFocus={preloadProfileQrPanel}
+                              >
+                                <QrCode size={21} />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={handleOpenEditProfile}
@@ -1852,11 +2041,9 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                               <AnimatePresence>
                                 {settingsMoreOpen ? (
                                   <motion.div
-                                    className="absolute right-0 top-11 z-[100] w-36 overflow-hidden rounded-[18px] bg-[#1e1e1e]/95 p-1 shadow-[0_18px_38px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.08] backdrop-blur-2xl"
-                                    initial={{ opacity: 0, scale: 0.9, y: -4, transformOrigin: "top right" }}
-                                    animate={{ opacity: 1, scale: 1, y: 0, transformOrigin: "top right" }}
-                                    exit={{ opacity: 0, scale: 0.9, y: -4, transformOrigin: "top right" }}
-                                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                                    data-liquid-glass className="absolute right-0 top-11 z-[100] w-36 overflow-hidden rounded-[18px] bg-[#1e1e1e]/95 p-1 shadow-[0_18px_38px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.08]"
+                                    {...anchoredMenuMotion(reducedMotion, "right")}
+                                    style={{ transformOrigin: "top right" }}
                                   >
                                     <button
                                       type="button"
@@ -1877,7 +2064,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                         </div>
 
                         {/* Avatar, Display Name, Status */}
-                        <div className="relative z-10 flex flex-col items-center px-4 pt-3 pb-6 sm:pb-7 text-center">
+                        <div className={cn("relative z-10 flex flex-col items-center px-4 pt-3 text-center", hasBanner && !selfProfile?.musicUrl ? "pb-9" : "pb-3")}>
                           <div className="relative w-[124px] h-[124px] sm:w-[118px] sm:h-[118px] flex items-center justify-center">
                             {/* Subtle elegant white radial halo behind avatar like in Telegram */}
                             {effectiveGradient ? (
@@ -1906,13 +2093,14 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                                   initial={{ opacity: 0, scale: 0.95 }}
                                   animate={{ opacity: 1, scale: 1 }}
                                   exit={{ opacity: 1, scale: 1, transition: { duration: 0 } }}
-                                  transition={{ duration: 0.22, ease: "easeOut" }}
+                                  transition={{ duration: .18, ease: "easeOut" }}
                                 >
                                   <StoryAvatarRing
                                     seen={!selfStoryGroup.hasUnviewed}
                                     stories={selfStoryGroup.stories}
                                     animateOnMount={animateStoryRing}
                                     className="w-[124px] h-[124px] p-[8px] sm:w-[118px] sm:h-[118px] sm:p-[7px]"
+                                    innerClassName="overflow-visible"
                                   >
                                     <MediaAvatar
                                       src={selfProfile?.avatarUrl ?? undefined}
@@ -1942,7 +2130,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                                   initial={false}
                                   animate={{ opacity: 1, scale: 1 }}
                                   exit={{ opacity: 0, scale: 0.95 }}
-                                  transition={{ duration: 0.22, ease: "easeOut" }}
+                                  transition={{ duration: .18, ease: "easeOut" }}
                                 >
                                   <MediaAvatar
                                     src={selfProfile?.avatarUrl ?? undefined}
@@ -1955,187 +2143,151 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                               )}
                             </AnimatePresence>
                           </div>
-                          <p className="mt-2 max-w-full truncate text-[20px] font-semibold leading-tight text-white tracking-tight">
+                          <p data-profile-banner-identity className="mt-2 max-w-full truncate text-[20px] font-semibold leading-tight text-white tracking-tight">
                             <VerifiedTitle showDetails kind="user" link={selfProfile?.link ?? ""}>{selfProfile?.displayName ?? t("Профиль")}</VerifiedTitle>
                           </p>
                           <span
+                            data-profile-banner-identity
                             className="relative mt-0.5 inline-flex items-center rounded-full px-2.5 py-0 text-[13px] font-medium text-white/80 select-none cursor-default"
                           >
                             <span>{t("в сети")}</span>
                           </span>
                         </div>
 
-                        {/* Flush Edge-to-Edge Music Bar */}
-                        {selfProfile?.musicUrl ? (
-                          <div className="w-full relative z-10 mt-1">
-                            <ProfileMusicCaption
-                              url={selfProfile.musicUrl}
-                              title={selfProfile.musicTitle}
-                              author={selfProfile.musicAuthor}
-                              coverUrl={selfProfile.musicCoverUrl}
-                            />
-                          </div>
-                        ) : null}
+            {/* Music stays on the profile banner. */}
+                        <ProfileMoonBalance profileId={selfProfile?.id} walletOwnerId={walletOwner}
+                          onOpen={() => setSettingsPanelView("moons")} className="mt-1 pb-2">
+                          {selfProfile?.musicUrl ? (
+                            <div data-profile-music-slot className="w-full relative z-10 mt-1 pb-2">
+                              <ProfileMusicCaption
+                                url={selfProfile.musicUrl}
+                                title={selfProfile.musicTitle}
+                                author={selfProfile.musicAuthor}
+                                coverUrl={selfProfile.musicCoverUrl}
+                              />
+                            </div>
+                          ) : null}
+                        </ProfileMoonBalance>
                       </div>
                     );
                   })()}
 
-                  {/* Username Card */}
-                  {(!selfProfile?.usernameHidden || selfProfile?.description) && <div className="mx-5 mt-1 overflow-hidden rounded-[20px] bg-white/[0.04] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.12)] space-y-0.5">
-                    {!selfProfile?.usernameHidden && <button
-                      type="button"
-                      onClick={() => {
-                        if (selfProfile?.link) {
-                          const cleanLink = `@${selfProfile.link.replace(/^@+/, "")}`;
-                          void navigator.clipboard?.writeText(cleanLink);
-                          showAppToast({
-                            title: t("Уникальное имя скопировано"),
-                            type: "success",
-                            icon: "copy",
-                          });
-                        }
-                      }}
-                      className="mx-0.5 w-[calc(100%-4px)] rounded-[14px] flex min-h-[48px] items-center gap-3.5 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.08] active:scale-[0.99] cursor-pointer"
-                    >
-                      <span className="grid h-9 w-9 shrink-0 place-items-center text-zinc-400">
-                        <AtSign size={20} />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-[15px] font-semibold text-white break-words">
-                          {selfProfile?.link ? `@${selfProfile.link.replace(/^@+/, "")}` : "username"}
-                          {selfProfile?.secondaryLinks && selfProfile.secondaryLinks.length > 0 && (
-                            <span className="block text-[13.5px] font-normal text-zinc-400 mt-0.5">
-                              {t("а также")}{" "}
-                              <span className="text-white font-semibold">
-                                {selfProfile.secondaryLinks.map((l: string, idx: number) => (
-                                  <React.Fragment key={l}>
-                                    {idx > 0 && ", "}
-                                    <span
-                                      role="button"
-                                      tabIndex={0}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setCollectibleModalUsername(l);
-                                      }}
-                                      className="cursor-pointer transition-colors duration-150 inline-block rounded-[6px] px-1 py-0.5 -mx-1 -my-0.5 hover:bg-white/10 active:bg-white/15 text-white select-none"
-                                    >
-                                      @{l.replace(/^@+/, "")}
-                                    </span>
-                                  </React.Fragment>
-                                ))}
-                              </span>
-                            </span>
-                          )}
-                        </span>
-                        <span className="mt-0.5 block text-[12.5px] text-zinc-400">
-                          {selfProfile?.secondaryLinks && selfProfile.secondaryLinks.length > 0
-                            ? t("Уникальные имена")
-                            : t("Уникальное имя")}
-                        </span>
-                      </span>
-                    </button>}
-                    {selfProfile?.description ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (selfProfile.description) {
-                            void navigator.clipboard?.writeText(selfProfile.description);
-                            showAppToast({
-                              title: t("Описание скопировано"),
-                              type: "success",
-                              icon: "copy",
-                            });
-                          }
-                        }}
-                        className="mx-0.5 w-[calc(100%-4px)] rounded-[14px] flex min-h-[48px] items-center gap-3.5 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.08] active:scale-[0.99] cursor-pointer"
-                      >
-                        <span className="grid h-9 w-9 shrink-0 place-items-center text-zinc-400">
-                          <Info size={20} />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-[15px] font-semibold text-white">
-                            {selfProfile.description}
-                          </span>
-                          <span className="mt-0.5 block text-[12.5px] text-zinc-400">{t("О себе")}</span>
-                        </span>
-                      </button>
-                    ) : null}
-                  </div>}
+                  <div className="relative mx-4 mt-2 grid gap-2.5 sm:mx-5" data-settings-profile-panels>
+                    {((selfProfile?.link && !selfProfile.usernameHidden) || selfProfile?.description?.trim()) && (
+                      <div className="profile-info-card settings-overview bg-white/[0.04]">
+                        {selfProfile?.link && !selfProfile.usernameHidden && (
+                          <ProfileUsernameField
+                            link={selfProfile.link}
+                            secondaryLinks={selfProfile.secondaryLinks}
+                            onSelectSecondary={setCollectibleModalUsername}
+                            onOpenQr={() => setSettingsPanelView("qr")}
+                            preloadQr={preloadProfileQrPanel}
+                          />
+                        )}
+                        <ProfileDescriptionField description={selfProfile?.description} about />
+                      </div>
+                    )}
 
-                  {/* Categories */}
-                  <div className="mx-5 mt-2 overflow-hidden rounded-[20px] bg-white/[0.04] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.12)] space-y-0.5">
-                    {settingsMainItems.map((item) => {
-                      const Icon = item.icon;
-                      const sessionCountLabel = item.view === "sessions" && Array.isArray(settingsSessions) && settingsSessions.length > 0 ? String(settingsSessions.length) : null;
-                      return (
-                        <button
-                          key={item.view}
-                          type="button"
-                          onClick={() => setSettingsPanelView(item.view)}
-                          className="mx-0.5 w-[calc(100%-4px)] rounded-[14px] flex min-h-[44px] items-center gap-3.5 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.08] active:scale-[0.99] cursor-pointer"
-                        >
-                          <span className="grid h-8 w-8 shrink-0 place-items-center text-zinc-400">
-                            <Icon size={19} />
-                          </span>
-                          <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <span className="block truncate text-[15px] font-medium text-zinc-100">
-                              {t(item.label ?? "")}
-                            </span>
-                            {sessionCountLabel ? (
-                              <span className="ml-auto shrink-0 text-[13px] font-semibold text-zinc-400">
-                                {sessionCountLabel}
+                    {[{ id: "general", items: settingsMainItems }, { id: "moons", items: moonItems }].map(({ id, items }) => (
+                      <div key={id} data-settings-section={id} className="space-y-0.5 overflow-hidden rounded-[20px] bg-white/[0.04] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.12)]">
+                        {items.map((item) => {
+                          const Icon = item.icon;
+                          return (
+                            <button
+                              key={item.view}
+                              type="button"
+                              onClick={() => setSettingsPanelView(item.view)}
+                              className="mx-0.5 flex min-h-[44px] w-[calc(100%-4px)] cursor-pointer items-center gap-3.5 rounded-[14px] px-3.5 py-2 text-start text-[15px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.08] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ui-accent-text,currentColor)] active:scale-[0.99]"
+                            >
+                              <span className="grid size-8 shrink-0 place-items-center text-zinc-400" aria-hidden="true">
+                                <Icon size={19} />
                               </span>
-                            ) : null}
-                          </span>
-                        </button>
-                      );
-                    })}
+                              <span className="min-w-0 flex-1 leading-5">
+                                {item.label}
+                              </span>
+                              {item.view === "sessions" ? (
+                                (settingsSessions.length > 0 || settingsCurrentSessionId || Array.isArray(props.settingsSessions)) &&
+                                <span className="shrink-0 text-[13px] text-zinc-400 tabular-nums">{settingsSessions.length}</span>
+                              ) : item.view === "language" ? (
+                                <span className="shrink-0 text-[13px] text-zinc-400">{locale === "ru" ? "Русский" : "English"}</span>
+                              ) : item.view === "moons" ? (
+                                <span data-moon-balance className="shrink-0 text-[13px] text-zinc-400 tabular-nums">{formattedMoons}</span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
                   </div>
                 </div>
+              ) : settingsPanelView === "folders" ? (
+                <SettingsFolders key={selfProfile?.id} desktop={isDesktop} back={() => setSettingsPanelView("main")} />
+              ) : settingsPanelView === "moons" ? (
+                <SettingsMoons key={selfProfile?.id} {...moonBalance} focusFromProfile={props.moonsFromProfile} />
               ) : settingsPanelView === "edit" ? (
                 <div className="pb-5 space-y-4">
-                  {/* Avatar Uploader */}
-                  <div className="flex justify-center px-5 py-4">
-                    <button
-                      type="button"
-                      disabled={settingsAvatarUploading}
-                      onClick={() => !settingsAvatarUploading && settingsAvatarInputRef.current?.click()}
-                      className="relative grid h-[130px] w-[130px] place-items-center overflow-hidden rounded-full bg-zinc-800 text-white group cursor-pointer border-0 ring-0 outline-none disabled:opacity-85"
-                      title={t("Выбрать новую фотографию")}
-                    >
-                      <Avatar className="h-[130px] w-[130px] border-0 ring-0 outline-none">
-                        <AvatarImage className="object-cover border-0 ring-0 outline-none" src={settingsEditDraft?.avatarUrl ?? selfProfile?.avatarUrl ?? undefined} />
-                        <AvatarFallback className="text-3xl font-bold bg-zinc-800 border-0 ring-0">{(selfProfile?.displayName ?? "U").slice(0, 1)}</AvatarFallback>
-                      </Avatar>
-                      {/* Camera with Plus overlay or Spinner */}
-                      <span className="absolute inset-0 bg-black/40 flex items-center justify-center transition-colors group-hover:bg-black/50">
-                        {settingsAvatarUploading ? (
-                          <Spinner className="h-8 w-8 text-white animate-spin" />
-                        ) : (
-                          <div className="relative flex items-center justify-center">
-                            <Camera size={44} className="text-white drop-shadow-md stroke-[2.2]" />
-                            <div className="absolute -bottom-2.5 -right-2.5 flex items-center justify-center">
-                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" className="text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">
-                                <path
-                                  d="M12 4v16m-8-8h16"
-                                  stroke="currentColor"
-                                  strokeWidth="3.6"
-                                  strokeLinecap="round"
-                                />
-                              </svg>
-                            </div>
+                  {/* Personal media and status stay together in the profile editor. */}
+                  {(() => {
+                    const currentBg = settingsEditDraft?.backgroundUrl !== undefined ? settingsEditDraft.backgroundUrl : (selfProfile?.backgroundUrl ?? null);
+                    const isCustomMediaBg = isMediaBackgroundUrl(currentBg);
+                    const previewGradient = getEffectiveProfileGradient(currentBg, selfProfile?.displayName, selfProfile?.link);
+                    return (
+                      <section className="mx-3 overflow-hidden rounded-[24px] bg-white/[0.04]" data-profile-background-editor>
+                        <ProfileEditorBanner src={isCustomMediaBg ? currentBg : null} gradient={previewGradient} busy={settingsBackgroundUploading} alt={t("Фон профиля")}>
+                          <div className="absolute end-3 top-3 z-10 flex gap-1.5">
+                            <button type="button" data-liquid-glass onClick={() => backgroundInputRef.current?.click()} disabled={settingsBackgroundUploading}
+                              title={t("Загрузить фото или видео фон")} aria-label={t("Загрузить фон")}
+                              className="grid size-10 cursor-pointer place-items-center rounded-full bg-zinc-900/80 text-white disabled:opacity-50">
+                              <ImagePlus size={20} />
+                            </button>
+                            {currentBg && currentBg !== "none" ? <button type="button" data-liquid-glass onClick={() => handleSelectProfileGradient("none")} disabled={settingsBackgroundUploading}
+                              title={t("Без фона")} aria-label={t("Без фона")}
+                              className="grid size-10 cursor-pointer place-items-center rounded-full bg-zinc-900/80 text-white disabled:opacity-50">
+                              <Ban size={19} />
+                            </button> : null}
                           </div>
-                        )}
-                      </span>
-                    </button>
-                    <input
-                      ref={settingsAvatarInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => void uploadSettingsAvatar(e)}
-                    />
-                  </div>
+                          <ArtworkFileInput inputRef={backgroundInputRef} kind="banner" accept="image/*,video/*,.mp4,.webm,.mov,.m4v,.heic,.heif" onSelect={handleBackgroundFileChange} />
+                        <div className="relative flex flex-col items-center">
+                          <button type="button" disabled={settingsAvatarUploading} onClick={() => settingsAvatarInputRef.current?.click()}
+                            title={t("Выбрать новую фотографию")} aria-label={t("Выбрать новую фотографию")}
+                            className="group relative size-24 cursor-pointer rounded-full ring-[3px] ring-[var(--ui-card,#252527)] disabled:opacity-85 md:size-28">
+                            <MediaUploadTransition src={settingsEditDraft?.avatarUrl ?? selfProfile?.avatarUrl} busy={settingsAvatarUploading} className="size-24 overflow-visible rounded-full md:size-28">
+                              <MediaAvatar
+                                className="size-24 rounded-full border-0 ring-0 md:size-28"
+                                src={settingsEditDraft?.avatarUrl ?? selfProfile?.avatarUrl ?? undefined}
+                                alt={selfProfile?.displayName ?? "User"}
+                                fallbackText={(selfProfile?.displayName ?? "U").slice(0, 1)}
+                              />
+                            </MediaUploadTransition>
+                            <span data-on-color className="absolute bottom-0 right-0 z-[1] grid size-7 place-items-center rounded-full bg-[var(--ui-accent-solid,#8052d9)] text-white ring-2 ring-[var(--ui-card,#252527)]"><Camera size={15} /></span>
+                          </button>
+                          <ArtworkFileInput inputRef={settingsAvatarInputRef} accept="image/*,video/*,.mp4,.webm,.mov,.m4v,.heic,.heif" onSelect={uploadSettingsAvatar} />
+                          <div data-profile-banner-identity className="mt-3 flex max-w-full items-center justify-center gap-1.5" style={{ color: "var(--profile-banner-ink)" }}>
+                            <p className="min-w-0 truncate text-[18px] font-semibold leading-7 md:text-[20px]"><VerifiedTitle showEmojiStatus={false} kind="user" link={selfProfile?.link ?? ""}>{settingsEditDraft?.displayName || selfProfile?.displayName || t("Профиль")}</VerifiedTitle></p>
+                            <EmojiStatusControl inheritColor value={selfProfile?.emojiStatusId ?? null} glass={liveBg.transparentVisual}
+                                onChange={async emojiStatusId => {
+                                  const saved = await apiRequest<{ emojiStatusId: string | null }>("/api/settings/profile", {
+                                    method: "PATCH", body: JSON.stringify({ emojiStatusId }),
+                                  });
+                                  props.setSelfProfile?.((prev: SelfProfile | null) => prev ? { ...prev, emojiStatusId: saved.emojiStatusId } : prev);
+                                  props.setSettingsProfileDetails?.((prev: SettingsProfileDetails | null) => prev ? { ...prev, emojiStatusId: saved.emojiStatusId } : prev);
+                                  if (selfProfile) broadcastSelfProfileUpdated({ ...selfProfile, emojiStatusId: saved.emojiStatusId });
+                                }} />
+                          </div>
+                          <span data-profile-banner-identity className="mt-1 text-[13px] leading-5 opacity-80" style={{ color: "var(--profile-banner-ink)" }}>{t("в сети")}</span>
+                        </div>
+                        </ProfileEditorBanner>
+                        {!isCustomMediaBg ? <details className="profile-banner-colors group/colors" data-profile-gradient-picker>
+                          <summary className="flex min-h-10 cursor-pointer list-none items-center justify-center gap-1.5 px-4 text-[13px] font-medium text-zinc-300 transition-colors hover:text-zinc-100">{t("Цвет баннера")}<ChevronDown size={14} className="transition-transform duration-200 group-open/colors:rotate-180" /></summary>
+                          <div className="grid grid-cols-8 justify-items-center gap-y-2 px-3 pt-1 pb-3">
+                            {PROFILE_GRADIENT_PRESETS.map(preset => <button key={preset.id} type="button" disabled={settingsBackgroundUploading} aria-pressed={currentBg === preset.id} onClick={() => handleSelectProfileGradient(preset.id)} title={t(preset.name ?? "")} aria-label={t(preset.name ?? "")}
+                              className={cn("grid size-6 cursor-pointer place-items-center rounded-full transition-transform hover:scale-110 disabled:opacity-50", currentBg === preset.id && "ring-2 ring-[var(--ui-accent-solid)] ring-offset-2 ring-offset-[var(--ui-card,#252527)]")}
+                              style={{ background: preset.gradient }}>{currentBg === preset.id ? <Check size={12} className="text-white drop-shadow-sm" /> : null}</button>)}
+                          </div>
+                        </details> : null}
+                      </section>
+                    );
+                  })()}
 
                   {/* Profile Edit Inputs */}
                   <div className="space-y-3.5">
@@ -2193,9 +2345,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                           <span className="block text-[14px] font-medium leading-5 text-zinc-100">{t("Скрыть уникальное имя")}</span>
                           <span className="mt-0.5 block text-[12px] leading-4 text-zinc-400">{t("Не показывать другим пользователям")}</span>
                         </span>
-                        <span aria-hidden="true" className={cn("inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-150", settingsEditDraft?.usernameHidden ? "bg-white" : "bg-white/15")}>
-                          <span className={cn("size-5 rounded-full transition-transform duration-150", settingsEditDraft?.usernameHidden ? "translate-x-5 bg-zinc-950" : "translate-x-0 bg-white")} />
-                        </span>
+                        <LiquidSwitchIndicator checked={Boolean(settingsEditDraft?.usernameHidden)} />
                       </button>
                     </div>
 
@@ -2249,22 +2399,31 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                 settingsPrivacyDetail ? (
                   /* Detail Sub-Screen for selected Privacy item */
                   settingsPrivacyDetail === "lastSeenExceptions" ? (
-                    <div className="p-4 space-y-4">
+                    <div className="px-4 pt-1.5 pb-[max(16px,env(safe-area-inset-bottom))]">
                       {/* Search Bar */}
-                      <div className="relative">
+                      <div className="relative mb-2.5">
                         <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
                         <input
-                          type="text"
+                          ref={exceptionSearchInput}
+                          type="search"
+                          name="eclipse-exception-search"
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          data-lpignore="true"
+                          data-form-type="other"
                           value={exceptionSearchQuery}
                           onChange={(e) => setExceptionSearchQuery(e.target.value)}
-                          placeholder={t("Поиск по контактам и @username...")}
-                          className="w-full h-10 pl-9 pr-9 rounded-[14px] bg-white/[0.06] border-0 text-[14px] text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20 transition-all"
+                          aria-label={t("Поиск по имени или @username")}
+                          placeholder={t("Поиск по имени или @username")}
+                          className="w-full h-10 pl-9 pr-10 rounded-[14px] bg-white/[0.06] border-0 text-[16px] text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20 transition-colors md:text-[14px] [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
                         />
                         {exceptionSearchQuery ? (
                           <button
                             type="button"
-                            onClick={() => setExceptionSearchQuery("")}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+                            onClick={() => { setExceptionSearchQuery(""); exceptionSearchInput.current?.focus(); }}
+                            aria-label={t("Очистить поиск")}
+                            className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-[14px] text-zinc-400 hover:text-white cursor-pointer"
                           >
                             <X size={15} />
                           </button>
@@ -2272,117 +2431,52 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                       </div>
 
                       {/* Current Exceptions list */}
-                      {exceptionUsers.length > 0 ? (
-                        <PrivacySection title={t("В исключениях ({0})", { 0: exceptionUsers.length })}>
-                          <div className="space-y-0.5">
-                            {exceptionUsers.map((excUser: SettingsPrivacyUser) => (
-                              <div
-                                key={excUser.id}
-                                className="w-full rounded-[14px] flex min-h-[56px] items-center justify-between gap-3 px-3 py-2 text-left hover:bg-white/[0.04] transition-colors"
-                              >
-                                <div className="flex items-center gap-3 min-w-0 flex-1">
-                                  <MediaAvatar
-                                    src={excUser.avatarUrl ?? undefined}
-                                    alt={excUser.displayName || excUser.link}
-                                    className="h-9 w-9 rounded-full shrink-0"
-                                    fallbackText={(excUser.displayName || excUser.link || "?").slice(0, 1)}
-                                  />
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-[14.5px] font-medium text-zinc-100 truncate">
-                                      {excUser.displayName || excUser.link}
-                                    </p>
-                                    {excUser.link ? (
-                                      <p className="text-[12px] text-zinc-400 truncate">@{excUser.link}</p>
-                                    ) : null}
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={privacySaving}
-                                  onClick={() => void removeExceptionDirectly(excUser.id)}
-                                  className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/[0.06] text-zinc-400 hover:text-red-400 hover:bg-white/[0.1] transition-colors cursor-pointer"
-                                  title={t("Удалить из исключений")} aria-label={t("Удалить из исключений")}
-                                >
-                                  <X size={15} strokeWidth={2} />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        </PrivacySection>
-                      ) : null}
+                      <AnimatePresence initial={false}>
+                        {selectedExceptions.length > 0 && (
+                          <motion.div key="exceptions" {...exceptionListMotion} className="overflow-hidden">
+                            <div className="pb-3">
+                              <PrivacySection title={t("В исключениях ({0})", { 0: selectedExceptions.length })}>
+                                <AnimatePresence initial={false}>
+                                  {selectedExceptions.map(excUser => (
+                                    <motion.div key={excUser.id} {...exceptionListMotion} className="overflow-hidden">
+                                      <PrivacyExceptionRow
+                                        user={excUser}
+                                        added
+                                        disabled={privacySaving}
+                                        onClick={() => void removeExceptionDirectly(excUser.id)}
+                                      />
+                                    </motion.div>
+                                  ))}
+                                </AnimatePresence>
+                              </PrivacySection>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
 
-                      {/* Add from Contacts / Search results */}
-                      <PrivacySection title={exceptionSearchQuery ? t("Результаты поиска") : t("Добавить из контактов")}>
+                      <PrivacySection title={exceptionSearchQuery.trim() ? t("Результаты поиска") : t("Контакты и личные чаты")}>
                         {exceptionCandidatesLoading ? (
-                          <div className="flex items-center justify-center py-8">
+                          <div role="status" className="flex items-center justify-center py-6">
+                            <span className="sr-only">{t("Загрузка…")}</span>
                             <Spinner className="h-5 w-5 text-zinc-400 animate-spin" />
                           </div>
-                        ) : (() => {
-                          const query = exceptionSearchQuery.toLowerCase().trim().replace(/^@+/, "");
-                          const filtered = exceptionCandidates.filter((cand) => {
-                            if (!query) return true;
-                            return (
-                              cand.displayName.toLowerCase().includes(query) ||
-                              cand.link.toLowerCase().includes(query)
-                            );
-                          });
-
-                          if (filtered.length === 0) {
-                            return (
-                              <div className="py-6 text-center text-[13px] text-zinc-500">
-                                {exceptionSearchQuery ? t("Пользователи не найдены") : t("Нет контактов для добавления")}
-                              </div>
-                            );
-                          }
-
-                          return (
-                            <div className="space-y-0.5">
-                              {filtered.map((cand) => {
-                                const isAdded = exceptionIds.includes(cand.id);
-                                return (
-                                  <button type="button"
-                                    key={cand.id}
-                                    disabled={privacySaving}
-                                    onClick={() => void handleToggleException(cand)}
-                                    className={cn(
-                                      "w-full rounded-[14px] flex min-h-[56px] items-center justify-between gap-3 px-3 py-2 text-left cursor-pointer transition-colors",
-                                      isAdded ? "bg-white/[0.06]" : "hover:bg-white/[0.04]"
-                                    )}
-                                  >
-                                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                                      <MediaAvatar
-                                        src={cand.avatarUrl ?? undefined}
-                                        alt={cand.displayName || cand.link}
-                                        className="h-9 w-9 rounded-full shrink-0"
-                                        fallbackText={(cand.displayName || cand.link || "?").slice(0, 1)}
-                                      />
-                                      <div className="min-w-0 flex-1">
-                                        <p className="text-[14.5px] font-medium text-zinc-100 truncate">
-                                          {cand.displayName || cand.link}
-                                        </p>
-                                        {cand.link ? (
-                                          <p className="text-[12px] text-zinc-400 truncate">@{cand.link}</p>
-                                        ) : null}
-                                      </div>
-                                    </div>
-
-                                    <div className="shrink-0 pl-2">
-                                      {isAdded ? (
-                                        <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-zinc-950">
-                                          <Check size={15} strokeWidth={2.5} />
-                                        </span>
-                                      ) : (
-                                        <span className="grid h-7 w-7 place-items-center rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-zinc-300">
-                                          <Plus size={15} strokeWidth={2} />
-                                        </span>
-                                      )}
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          );
-                        })()}
+                        ) : loadedExceptionDirectory?.failed ? (
+                          <div className="flex flex-col items-center gap-1 px-2 py-4 text-center text-[13px] text-zinc-400">
+                            <p role="status">{t("Не удалось загрузить контакты и личные чаты")}</p>
+                            <button type="button" className="min-h-10 rounded-lg px-3 font-medium text-[color:var(--ui-accent-text,currentColor)] hover:bg-white/8" onClick={() => setExceptionDirectoryRequest(request => request + 1)}>
+                              {t("Попробовать снова")}
+                            </button>
+                          </div>
+                        ) : exceptionResults.length ? (
+                          <div className="space-y-0.5">
+                            {exceptionResults.map(candidate => <PrivacyExceptionRow key={candidate.id} user={candidate}
+                              added={false} disabled={privacySaving} onClick={() => void addException(candidate)} />)}
+                          </div>
+                        ) : (
+                          <p className="py-5 text-center text-[13px] text-zinc-500">
+                            {exceptionSearchQuery.trim() ? t("Пользователи не найдены") : t("Нет пользователей для добавления")}
+                          </p>
+                        )}
                       </PrivacySection>
                     </div>
                   ) : (
@@ -2438,38 +2532,27 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                             );
                           })}
                         </>
-                      ) : settingsPrivacyDetail === "newChatAutoDeleteDays" ? (
-                        <>
-                          {[
-                            { value: null, label: t("Выключено") },
-                            { value: 1, label: t("Через 1 день") },
-                            { value: 7, label: t("Через 7 дней") },
-                            { value: 30, label: t("Через 30 дней") },
-                          ].map((opt) => {
-                            const selected = settingsPrivacy.newChatAutoDeleteDays === opt.value;
-                            return (
-                              <button
-                                key={String(opt.value)}
-                                type="button"
-                                onClick={() => void updatePrivacyInternal({ newChatAutoDeleteDays: opt.value as any })}
-                                className={cn(
-                                  "mx-0.5 w-[calc(100%-4px)] rounded-[14px] flex min-h-[48px] items-center justify-between px-3.5 py-2.5 text-left transition-all hover:bg-white/[0.08] active:scale-[0.99] cursor-pointer",
-                                  selected ? "bg-white/[0.06]" : ""
-                                )}
-                              >
-                                <span className="text-[15px] font-medium text-zinc-100">{opt.label}</span>
-                                <SettingsRadioIndicator selected={selected} />
-                              </button>
-                            );
-                          })}
-                        </>
                       ) : null}
                     </PrivacySection>
 
                     {settingsPrivacyDetail === "callPolicy" && <>
                       <p className="px-3 text-[12px] leading-5 text-zinc-400">{t("Выберите, кто может звонить вам. Исключения действуют независимо от основного правила.")}</p>
                       <PrivacySection title={t("Исключения")}>
-                        {settingsPrivacy.callPolicy === "none" ? <PrivacyNavigationRow icon={UserCheck} label={t("Всегда разрешать")} value={String((settingsPrivacy.callAllowUserIds || []).length)} onClick={() => void openExceptionsSubView("callAllow")} /> : <PrivacyNavigationRow icon={UserX} label={t("Никогда не разрешать")} value={String((settingsPrivacy.callDenyUserIds || []).length)} onClick={() => void openExceptionsSubView("callDeny")} />}
+                        {settingsPrivacy.callPolicy === "none" ? (
+                          <PrivacyNavigationRow
+                            icon={<PrivacyExceptionIcon mark="allow" />}
+                            label={t("Всегда разрешать")}
+                            value={String((settingsPrivacy.callAllowUserIds || []).length)}
+                            onClick={() => void openExceptionsSubView("callAllow")}
+                          />
+                        ) : (
+                          <PrivacyNavigationRow
+                            icon={<PrivacyExceptionIcon mark="deny" />}
+                            label={t("Никогда не разрешать")}
+                            value={String((settingsPrivacy.callDenyUserIds || []).length)}
+                            onClick={() => void openExceptionsSubView("callDeny")}
+                          />
+                        )}
                       </PrivacySection>
                     </>}
                     {settingsPrivacyDetail === "lastSeenVisibility" || settingsPrivacyDetail === "onlineVisibility" ? (
@@ -2481,13 +2564,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                           {/* Left: Icon and Text */}
                           <div className="flex items-center gap-3.5 min-w-0 flex-1">
                             <span className="grid h-9 w-9 shrink-0 place-items-center text-zinc-300">
-                              {settingsPrivacy.lastSeenVisibility === "all" ? (
-                                <UserX size={22} />
-                              ) : settingsPrivacy.lastSeenVisibility === "none" ? (
-                                <UserCheck size={22} />
-                              ) : (
-                                <Users size={22} />
-                              )}
+                              <PrivacyExceptionIcon mark={settingsPrivacy.lastSeenVisibility === "all" ? "deny" : settingsPrivacy.lastSeenVisibility === "none" ? "allow" : undefined} />
                             </span>
                             <div className="min-w-0 flex-1">
                               <span className="block text-[15px] font-medium text-zinc-100">
@@ -2521,10 +2598,10 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                     {settingsPrivacyDetail === "lastSeenVisibility" ? (
                       <PrivacySection title={t("Индикатор активности")}>
                         <PrivacyToggleRow
-                          icon={EyeOff}
+                          icon={IoEyeOff}
                           label={t("Скрыть статус ввода")}
-                          description={t("Скрывает всю вашу активность")}
-                          checked={!settingsPrivacy.showTyping}
+                          description={t("Скрывает набор текста, запись и отправку медиа.")}
+                          checked={!settingsPrivacy.showTyping && !settingsPrivacy.showMediaActivity}
                           onChange={(val) => void updatePrivacyInternal({ showTyping: !val, showMediaActivity: !val })}
                         />
                       </PrivacySection>
@@ -2533,6 +2610,36 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                 )) : (
                   /* Main Privacy & Security Overview */
                   <div className="p-4 space-y-4">
+                    <PrivacySection title={t("Безопасность")}>
+                      <PrivacyNavigationRow
+                        icon={<FaLock size={22} />}
+                        label={t("Двухфакторная аутентификация (2FA)")}
+                        value={settingsTotpEnabled ? t("Включено") : t("Выключено")}
+                        onClick={() => {
+                          setTotpError(null);
+                          setSettingsPanelView("security-totp");
+                          if (passwordVerified && !settingsTotpEnabled && !settingsTotpQrUrl) {
+                            void startTotpSetupInternal();
+                          }
+                        }}
+                      />
+                      <PrivacyNavigationRow
+                        icon={<FaKey size={22} />}
+                        label={t("Сменить пароль")}
+                        value={t("Изменение пароля аккаунта")}
+                        onClick={() => setSettingsPanelView("security-password")}
+                      />
+                      <PrivacyNavigationRow
+                        icon={<MdEmail size={22} />}
+                        label={t("Электронная почта")}
+                        value={maskSettingsEmail(selfProfile?.email) || t("Сменить почту")}
+                        onClick={() => {
+                          emailChanged.current = false;
+                          setSettingsPanelView("security-email");
+                        }}
+                      />
+                    </PrivacySection>
+
                     <PrivacySection title={t("Приватность")}>
                       <PrivacyNavigationRow
                         label={t("Кто видит мою активность")}
@@ -2552,6 +2659,19 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                         onChange={(val) => void updatePrivacyInternal({ allowUsernameSearch: val })}
                       />
                       <PrivacyToggleRow
+                        label={t("Скрывать новые подарки")}
+                        description={t("Скрывать в профиле подарки от других и покупки для себя")}
+                        checked={settingsPrivacy.showNewGifts === false}
+                        onChange={(hidden) => void updatePrivacyInternal({ showNewGifts: !hidden })}
+                      />
+                      {walletOwner && <PrivacyToggleRow
+                        label="Показывать баланс другим"
+                        description="Посетители вашего профиля смогут увидеть ваш баланс Лун. Ваш баланс останется виден вам независимо от этой настройки."
+                        checked={moonPrivacyReady && settingsPrivacy.showMoonBalance === true}
+                        disabled={!moonPrivacyReady || privacySaving}
+                        onChange={(val) => void updatePrivacyInternal({ showMoonBalance: val })}
+                      />}
+                      <PrivacyToggleRow
                         label={t("Добавление в группы")}
                         description={t("Разрешить другим добавлять вас в группы")}
                         checked={settingsPrivacy.allowGroupAdd}
@@ -2567,262 +2687,20 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                         value={settingsPrivacy.firstMessagePolicy === "all" ? t("Все") : settingsPrivacy.firstMessagePolicy === "contacts" ? t("Контакты") : t("Никто")}
                         onClick={() => setSettingsPrivacyDetail("firstMessagePolicy")}
                       />
-                      <PrivacyNavigationRow
-                        label={t("Автоудаление новых чатов")}
-                        value={settingsPrivacy.newChatAutoDeleteDays ? t("Через {0}д", { 0: settingsPrivacy.newChatAutoDeleteDays }) : t("Выключено")}
-                        onClick={() => setSettingsPrivacyDetail("newChatAutoDeleteDays")}
-                      />
-                    </PrivacySection>
-
-                    <PrivacySection title={t("Безопасность")}>
-                      <PrivacyNavigationRow
-                        icon={FaLock}
-                        label={t("Двухфакторная аутентификация (2FA)")}
-                        value={settingsTotpEnabled ? t("Включено") : t("Выключено")}
-                        onClick={() => {
-                          setSettingsPanelView("security-totp");
-                          if (Date.now() < passwordVerifiedUntil && !settingsTotpEnabled && !settingsTotpQrUrl) {
-                            void startTotpSetupInternal();
-                          }
-                        }}
-                      />
-                      <PrivacyNavigationRow
-                        icon={FaKey}
-                        label={t("Сменить пароль")}
-                        value={t("Изменение пароля аккаунта")}
-                        onClick={() => setSettingsPanelView("security-password")}
-                      />
                     </PrivacySection>
                   </div>
                 )
               ) : settingsPanelView === "chats" ? (
                 /* Customization / Appearance Panel */
                 <div className="p-4 space-y-4 pb-8">
-                  {/* Profile Color Customization matching Telegram & screenshots */}
-                  {(() => {
-                    const currentBg = settingsEditDraft?.backgroundUrl !== undefined ? settingsEditDraft.backgroundUrl : (selfProfile?.backgroundUrl ?? null);
-                    const isCustomMediaBg = isMediaBackgroundUrl(currentBg);
-                    const previewGradient = getEffectiveProfileGradient(
-                      currentBg,
-                      selfProfile?.displayName,
-                      selfProfile?.link
-                    );
-                    const previewAccent = getEffectiveProfileAccentColor(
-                      currentBg,
-                      selfProfile?.displayName,
-                      selfProfile?.link
-                    );
-                    const defaultPresetId = getDefaultProfilePresetId(
-                      selfProfile?.displayName,
-                      selfProfile?.link
-                    );
-
-                    return (
-                      <section className="space-y-1.5">
-                        <p className="px-2 pb-0.5 text-[12px] font-semibold uppercase tracking-wider text-zinc-400">{t("Фон профиля")}</p>
-                        <div className="overflow-hidden rounded-[20px] bg-white/[0.04] shadow-md flex flex-col">
-                          {/* Live Preview Header (Touches Top, Left and Right seamlessly) */}
-                          <div
-                            className="relative w-full px-4 pt-6 pb-5 text-center flex flex-col items-center justify-center min-h-[200px] overflow-hidden select-none"
-                            style={{
-                              background: previewGradient || "transparent",
-                            }}
-                          >
-                            {isCustomMediaBg ? (
-                              <>
-                                <MediaBanner
-                                  src={currentBg}
-                                  className="absolute inset-0"
-                                  mediaClassName="object-cover"
-                                  autoPlay
-                                  alt={t("Фон профиля")}
-                                />
-                                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/25 pointer-events-none" />
-                              </>
-                            ) : null}
-                            <div className="relative w-[114px] h-[114px] shrink-0 aspect-square flex items-center justify-center">
-                              {/* Subtle elegant white radial halo behind avatar like in Telegram */}
-                              {(previewGradient || isCustomMediaBg) ? (
-                                <div
-                                  className="pointer-events-none absolute -inset-5 rounded-full opacity-30 blur-xl select-none"
-                                  style={{
-                                    background: "radial-gradient(circle, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0.1) 45%, transparent 70%)",
-                                  }}
-                                />
-                              ) : null}
-                              {selfStoryGroup && selfStoryGroup.stories.length > 0 ? (
-                                <StoryAvatarRing
-                                  seen={!selfStoryGroup.hasUnviewed}
-                                  stories={selfStoryGroup.stories}
-                                  className="w-[114px] h-[114px] p-[6px] shrink-0 aspect-square"
-                                >
-                                  <MediaAvatar
-                                    src={selfProfile?.avatarUrl ?? undefined}
-                                    alt={selfProfile?.displayName ?? "Avatar"}
-                                    className="h-full w-full shrink-0 aspect-square rounded-full bg-zinc-700 text-white shadow-[0_12px_32px_rgba(0,0,0,0.32)] border-0 ring-0 outline-none"
-                                    imgClassName="aspect-square size-full object-cover rounded-full"
-                                    fallbackText={(selfProfile?.displayName ?? "U").slice(0, 1)}
-                                  />
-                                </StoryAvatarRing>
-                              ) : (
-                                <MediaAvatar
-                                  src={selfProfile?.avatarUrl ?? undefined}
-                                  alt={selfProfile?.displayName ?? "Avatar"}
-                                  className="h-[104px] w-[104px] shrink-0 aspect-square rounded-full bg-zinc-700 text-white shadow-[0_12px_32px_rgba(0,0,0,0.32)] border-0 ring-0 outline-none"
-                                  imgClassName="aspect-square size-full object-cover rounded-full"
-                                  fallbackText={(selfProfile?.displayName ?? "U").slice(0, 1)}
-                                />
-                              )}
-                            </div>
-
-                            <div className="relative z-10 mt-2.5 flex max-w-full items-center justify-center gap-1 px-3">
-                              <p className="min-w-0 truncate text-[19px] font-semibold leading-tight text-white tracking-tight">
-                                <VerifiedTitle showEmojiStatus={false} kind="user" link={selfProfile?.link ?? ""}>{selfProfile?.displayName ?? t("Профиль")}</VerifiedTitle>
-                              </p>
-                              <EmojiStatusControl value={selfProfile?.emojiStatusId ?? null} glass={liveBg.transparentVisual}
-                                onChange={async emojiStatusId => {
-                                  const saved = await apiRequest<{ emojiStatusId: string | null }>("/api/settings/profile", {
-                                    method: "PATCH", body: JSON.stringify({ emojiStatusId }),
-                                  });
-                                  props.setSelfProfile?.((prev: SelfProfile | null) => prev ? { ...prev, emojiStatusId: saved.emojiStatusId } : prev);
-                                  props.setSettingsProfileDetails?.((prev: SettingsProfileDetails | null) => prev ? { ...prev, emojiStatusId: saved.emojiStatusId } : prev);
-                                  if (selfProfile) broadcastSelfProfileUpdated({ ...selfProfile, emojiStatusId: saved.emojiStatusId });
-                                }} />
-                            </div>
-                            <span
-                              className="relative z-10 mt-0.5 inline-flex items-center rounded-full px-2.5 py-0 text-[12.5px] font-medium text-white/80"
-                            >
-                              <span>{t("в сети")}</span>
-                            </span>
-                          </div>
-
-                          {/* Bottom Controls Panel */}
-                          <div className="p-4 pt-3.5 space-y-3 bg-black/20">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                                {t("Градиент или медиа")}</span>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleSelectProfileGradient("none")}
-                                  title={t("Без фона")}
-                                  aria-label={t("Без фона")}
-                                  className={cn(
-                                    "flex size-8 items-center justify-center rounded-full transition-all duration-200 cursor-pointer select-none",
-                                    (!currentBg || currentBg === "none")
-                                      ? "text-white bg-white/20 shadow-sm scale-105"
-                                      : "text-zinc-400 hover:text-white hover:bg-white/10"
-                                  )}
-                                >
-                                  <Ban size={16} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => backgroundInputRef.current?.click()}
-                                  disabled={settingsBackgroundUploading}
-                                  title={t("Загрузить фото или видео фон")}
-                                  aria-label={t("Загрузить фон")}
-                                  className={cn(
-                                    "flex size-8 items-center justify-center rounded-full transition-all duration-200 cursor-pointer select-none",
-                                    isCustomMediaBg
-                                      ? "text-white bg-white/20 shadow-sm scale-105"
-                                      : "text-zinc-400 hover:text-white hover:bg-white/10"
-                                  )}
-                                >
-                                  {settingsBackgroundUploading ? (
-                                    <Spinner className="size-4 text-white animate-spin" />
-                                  ) : (
-                                    <ImagePlus size={16} />
-                                  )}
-                                </button>
-                                <input
-                                  ref={backgroundInputRef}
-                                  type="file"
-                                  accept="image/*,video/mp4,video/webm,video/quicktime"
-                                  className="hidden"
-                                  onChange={handleBackgroundFileChange}
-                                />
-                              </div>
-                            </div>
-
-                            <div className="space-y-2.5">
-                              {/* Row 1: 8 Stock Colors */}
-                              <div className="flex items-center justify-between w-full">
-                                {PROFILE_GRADIENT_PRESETS.filter((p) => !p.isDuoTone).map((preset) => {
-                                  const isSelected = currentBg === preset.id;
-
-                                  return (
-                                    <button
-                                      key={preset.id}
-                                      type="button"
-                                      onClick={() => handleSelectProfileGradient(preset.id)}
-                                      title={t(preset.name ?? "")}
-                                      aria-label={t(preset.name ?? "")}
-                                      className={cn(
-                                        "h-8 w-8 shrink-0 aspect-square rounded-full cursor-pointer transition-all duration-200 relative shadow-sm outline-none",
-                                        isSelected
-                                          ? "scale-[1.12] ring-2 ring-white ring-offset-2 ring-offset-[#1b1c20] shadow-[0_4px_12px_rgba(0,0,0,0.35)] z-10"
-                                          : "opacity-90 hover:opacity-100 hover:scale-105 active:scale-95"
-                                      )}
-                                      style={{
-                                        background: preset.gradient,
-                                      }}
-                                    >
-                                      {isSelected ? (
-                                        <span className="absolute inset-0 grid place-items-center">
-                                          <Check size={13} strokeWidth={2.8} className="text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]" />
-                                        </span>
-                                      ) : null}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-
-                              {/* Row 2: 8 Duotone Diagonal Gradients */}
-                              <div className="flex items-center justify-between w-full">
-                                {PROFILE_GRADIENT_PRESETS.filter((p) => p.isDuoTone).map((preset) => {
-                                  const isSelected = currentBg === preset.id;
-
-                                  return (
-                                    <button
-                                      key={preset.id}
-                                      type="button"
-                                      onClick={() => handleSelectProfileGradient(preset.id)}
-                                      title={t(preset.name ?? "")}
-                                      aria-label={t(preset.name ?? "")}
-                                      className={cn(
-                                        "h-8 w-8 shrink-0 aspect-square rounded-full cursor-pointer transition-all duration-200 relative shadow-sm overflow-hidden outline-none",
-                                        isSelected
-                                          ? "scale-[1.12] ring-2 ring-white ring-offset-2 ring-offset-[#1b1c20] shadow-[0_4px_12px_rgba(0,0,0,0.35)] z-10"
-                                          : "opacity-90 hover:opacity-100 hover:scale-105 active:scale-95"
-                                      )}
-                                      style={{
-                                        background: preset.gradient,
-                                      }}
-                                    >
-                                      {isSelected ? (
-                                        <span className="absolute inset-0 grid place-items-center">
-                                          <Check size={13} strokeWidth={2.8} className="text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]" />
-                                        </span>
-                                      ) : null}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </section>
-                    );
-                  })()}
-
+                  <AppearanceThemeSelector />
                   <PrivacySection title={t("Цветовая тема")}>
                     {(() => {
                       const activePreset = SETTINGS_LIVE_PRESETS.find((p) => p.id === localThemePreset) || SETTINGS_LIVE_PRESETS[0];
                       const customTheme = liveBg.customThemeEnabled ? liveBg.customTheme : null;
-                      const activeBackdrop = customTheme ? customThemeChatBackground(customTheme) : (THEME_BACKDROP_MAP[activePreset.id] || THEME_BACKDROP_MAP.none);
+                      const activeBackdrop = customTheme ? customThemeChatBackground(customTheme) : `var(--chat-wallpaper-${activePreset.id}, ${THEME_BACKDROP_MAP[activePreset.id] || THEME_BACKDROP_MAP.none})`;
                       const activeSvg = customTheme?.backgroundMode === "image" ? null : (THEME_SVG_MAP[activePreset.id] || "/chat-bg-official.svg");
-                      const activeDoodleGradient = customTheme ? "none" : (THEME_DOODLE_GRADIENT_MAP[activePreset.id] || THEME_DOODLE_GRADIENT_MAP.none);
+                      const activeDoodleGradient = customTheme ? "none" : `var(--chat-pattern-ink, ${THEME_DOODLE_GRADIENT_MAP[activePreset.id] || THEME_DOODLE_GRADIENT_MAP.none})`;
                       const activeThemeColor = customTheme ? customThemeTextColor(customTheme) : "var(--ui-accent-solid, #38bdf8)";
 
                       return (
@@ -2853,15 +2731,15 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                             )}
 
                             {/* Message 1 (Incoming from another user with Reply Quote and Reaction from us) */}
-                            <div className="relative z-10 self-start max-w-[88%] sm:max-w-[80%] rounded-[16px] rounded-bl-none p-2.5 sm:px-3 sm:py-2 flex flex-col gap-1" style={{ background: customTheme?.incoming || "#212121", color: customTheme ? customThemeTextColor({ ...customTheme, outgoingTop: customTheme.incoming || "#212121", outgoingBottom: customTheme.incoming || "#212121" }) : "#fafafa" }}>
-                              <MessageBubbleTail isMine={false} hasTail fillColor={customTheme?.incoming || "#212121"} />
+                            <div className="relative z-10 self-start max-w-[88%] sm:max-w-[80%] rounded-[16px] rounded-bl-none p-2.5 sm:px-3 sm:py-2 flex flex-col gap-1" style={{ background: customTheme?.incoming || "var(--theme-preview-incoming, #212121)", color: customTheme ? customThemeTextColor({ ...customTheme, outgoingTop: customTheme.incoming || "#212121", outgoingBottom: customTheme.incoming || "#212121" }) : "var(--ui-ink, #fafafa)" }}>
+                              <MessageBubbleTail isMine={false} hasTail fillColor={customTheme?.incoming || "var(--theme-preview-incoming, #212121)"} />
                               <ReplyQuote
                                 author={t("Александр")}
                                 preview={t("Оцени новую тему оформления")}
                                 background={customTheme?.replyBackground || "rgba(255,255,255,0.12)"}
                                 lineColor={getReplyLineColor(customTheme?.replyBackground || customTheme?.incoming || "#212121", customTheme?.replyLine)}
                                 authorColor={customTheme?.replyBackground ? customThemeTextColor({ ...customTheme, outgoingTop: customTheme.replyBackground, outgoingBottom: customTheme.replyBackground }) : activeThemeColor}
-                                previewColor={customTheme?.replyBackground ? customThemeTextColor({ ...customTheme, outgoingTop: customTheme.replyBackground, outgoingBottom: customTheme.replyBackground }) : "#d4d4d8"}
+                                previewColor={customTheme?.replyBackground ? customThemeTextColor({ ...customTheme, outgoingTop: customTheme.replyBackground, outgoingBottom: customTheme.replyBackground }) : "var(--ui-secondary-ink, #d4d4d8)"}
                               />
 
                               <div className="text-[13.5px] leading-snug">
@@ -2870,7 +2748,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                               {/* Bottom Row: Reaction Pill on Left, Time on Right (Same horizontal level) */}
                               <div className="flex items-center justify-between gap-4 -mb-0.5 mt-0.5">
                                 <div
-                                  className="inline-flex h-[24px] items-center justify-center gap-1 px-2 rounded-full bg-white/20 backdrop-blur-md text-[12px] font-semibold text-white shadow-sm"
+                                  className="inline-flex h-[24px] items-center justify-center gap-1 px-2 rounded-full bg-white/20 text-[12px] font-semibold text-white shadow-sm"
                                   style={customTheme ? customThemeReactionSurface(customTheme, false, true, liveBg.messageThemeEnabled) : undefined}
                                 >
                                   <span className="text-[13.5px] leading-none">✨</span>
@@ -2885,7 +2763,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
 
                             {/* Message 2 (Outgoing from Us in Theme Colors, without reply quote and without reactions) */}
                             {(() => {
-                              const isWhitePreset = !customTheme && activePreset.id === "none";
+                              const isWhitePreset = false;
                               const useThemeColors = liveBg.messageThemeEnabled !== false;
                               const outgoingBg = customTheme
                                 ? customThemeMessageBackground(customTheme, useThemeColors)
@@ -2895,6 +2773,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
 
                               return (
                                 <div
+                                  data-on-color={!customTheme || undefined}
                                   className={cn(
                                     "relative z-10 self-end max-w-[88%] sm:max-w-[78%] rounded-[16px] rounded-br-none px-3.5 pt-2.5 pb-1.5 flex flex-col gap-1",
                                     isWhitePreset
@@ -2902,7 +2781,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                                       : "text-white"
                                   )}
                                   style={{
-                                    background: outgoingBg,
+                                    background: outgoingBg, color: customTheme ? customThemeTextColor(customTheme) : "#ffffff",
                                   }}
                                 >
                                   <div className="flex items-end justify-between gap-3 text-[14px] leading-snug">
@@ -2965,16 +2844,18 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                                 </motion.div>
                               )}
                             </AnimatePresence>
-                            {SETTINGS_LIVE_PRESETS.map((preset) => (
+                            {appearancePresets.map((preset) => (
+                              <motion.div key={preset.id} layout="position" className="shrink-0 snap-start" transition={{ duration: reducedMotion ? 0 : .22, ease: [0.25, 1, 0.5, 1] }}>
                               <ChatThemeCard
-                                key={preset.id}
                                 emoji={preset.icon}
                                 label={t(preset.label ?? "")}
-                                background={THEME_BACKDROP_MAP[preset.id]}
+                                background={`var(--chat-wallpaper-${preset.id}, ${THEME_BACKDROP_MAP[preset.id]})`}
+                                pattern={THEME_SVG_MAP[preset.id]}
                                 selected={!liveBg.customThemeEnabled && localThemePreset === preset.id}
                                 outgoing={liveBg.messageThemeEnabled !== false ? preset.colors : THEME_SOLID_COLOR_MAP[preset.id]}
                                 onClick={() => handleSelectThemePreset(preset.id)}
                               />
+                              </motion.div>
                             ))}
                           </HorizontalThemeStrip>
                         </div>
@@ -2992,11 +2873,24 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
 
 
                   <PrivacySection title={t("Темы сообщений")}>
+                    {props.dataSaver && <PrivacyToggleRow
+                      label={t("Экономия трафика")}
+                      description={t("Отключает автопроигрывание видеоаватаров и фоновую загрузку данных чатов.")}
+                      checked={props.dataSaver.enabled}
+                      onChange={props.dataSaver.change}
+                    />}
                     <PrivacyToggleRow
-                      label={t("Прозрачный визуал")}
+                      label={t("Жидкое стекло")}
                       description={t("Прозрачные панели с мягким размытием фона. Выключите, чтобы использовать сплошную серую заливку.")}
                       checked={liveBg.transparentVisual}
                       onChange={(val) => props.onUpdateLiveBackgroundSettings?.({ transparentVisual: val })}
+                    />
+
+                    <PrivacyToggleRow
+                      label={t("Стеклянные сообщения")}
+                      description={t("Полупрозрачные сообщения с мягким размытием и оттенком выбранной темы. Для своих и входящих сообщений.")}
+                      checked={liveBg.glassMessages === true}
+                      onChange={(val) => props.onUpdateLiveBackgroundSettings?.({ glassMessages: val })}
                     />
 
                     <PrivacyToggleRow
@@ -3025,53 +2919,12 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                   onSubmit={event => void handleDisableTotpWithPassword(event)}
                 />
               ) : settingsPanelView === "security-totp" ? (
-                <div className={cn("p-4 pb-8 flex flex-col", Date.now() >= passwordVerifiedUntil ? "min-h-[calc(100vh-140px)] justify-center" : "space-y-4")}>
-                  {Date.now() >= passwordVerifiedUntil ? (
-                    /* Step 1: Password Challenge Screen (Centered in the middle of the screen) */
-                    <div className="my-auto flex flex-col items-center text-center px-2 py-4 w-full max-w-[360px] mx-auto">
-                      <div className="mx-auto flex items-center justify-center my-1">
-                        <MonkeyPasswordAnimation
-                          hasPassword={verifyPasswordInput.length > 0}
-                          showPassword={showVerifyPasswordText}
-                          size={120}
-                        />
-                      </div>
-                      <h3 className="text-[18px] font-bold text-white tracking-tight mt-1">{t("Введите пароль")}</h3>
-                      <p className="text-[13px] text-zinc-400 max-w-[280px] mt-1.5 leading-snug">
-                        {t("Для управления двухфакторной аутентификацией подтвердите ваш текущий пароль")}</p>
-
-                      <form onSubmit={(e) => void verifyPasswordForTotp(e)} className="w-full mt-6 space-y-3">
-                        <div className="relative rounded-[18px] border border-white/[0.08] bg-transparent focus-within:border-[var(--ui-accent-solid,#38bdf8)] transition-all px-4 py-3.5 flex items-center">
-                          <input
-                            type={showVerifyPasswordText ? "text" : "password"}
-                            value={verifyPasswordInput}
-                            onChange={(e) => setVerifyPasswordInput(e.target.value)}
-                            placeholder={t("Введите текущий пароль")}
-                            autoFocus
-                            className="w-full pr-8 bg-transparent text-[15px] font-normal text-white placeholder:text-zinc-500 outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowVerifyPasswordText(!showVerifyPasswordText)}
-                            className="absolute right-3.5 text-zinc-400 hover:text-white transition-colors cursor-pointer"
-                          >
-                            {showVerifyPasswordText ? <EyeOff size={18} /> : <Eye size={18} />}
-                          </button>
-                        </div>
-
-                        {verifyPasswordError ? (
-                          <p className="text-xs font-semibold text-red-400 text-left px-1">{t(verifyPasswordError ?? "")}</p>
-                        ) : null}
-
-                        <Button
-                          type="submit"
-                          disabled={verifyPasswordLoading || !verifyPasswordInput}
-                          className="w-full h-11 rounded-full bg-white hover:bg-zinc-200 text-zinc-950 font-bold text-sm transition-all shadow-md active:scale-98 cursor-pointer"
-                        >
-                          {verifyPasswordLoading ? <Spinner className="h-4 w-4 text-zinc-950 animate-spin" /> : t("Продолжить")}
-                        </Button>
-                      </form>
-                    </div>
+                <div className={cn("p-4 pb-8 flex flex-col", !passwordVerified ? "min-h-[calc(100vh-140px)] justify-center" : "space-y-4")}>
+                  {!passwordVerified ? (
+                    <SettingsPasswordChallenge
+                      description={t("Для управления двухфакторной аутентификацией подтвердите ваш текущий пароль")}
+                      onVerified={finishTotpPasswordVerification}
+                    />
                   ) : !settingsTotpEnabled ? (
                     /* Step 2: 2FA Setup Screen (when disabled) */
                     <div className="space-y-4 -mt-1 pb-2">
@@ -3152,27 +3005,21 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                               />
                             </div>
 
-                            {totpError ? (
-                              <p className="text-xs font-semibold text-red-400 text-center animate-in fade-in">
-                                {t(totpError ?? "")}
-                              </p>
-                            ) : null}
-
                             <Button
                               type="button"
                               disabled={settingsTotpLoading || totpCodeInput.trim().length !== 6}
                               onClick={() => void confirmTotpCodeInternal()}
-                              className="w-full h-11 rounded-full bg-white hover:bg-zinc-200 text-zinc-950 font-bold text-sm transition-all shadow-md active:scale-98 disabled:opacity-40 cursor-pointer mt-2"
+                              className="w-full h-11 rounded-full bg-[var(--ui-accent-solid,#8052d9)] hover:bg-[var(--ui-accent-solid,#8052d9)] hover:brightness-110 text-[color:var(--ui-accent-contrast,#fff)] font-bold text-sm transition-all shadow-md active:scale-98 disabled:opacity-40 cursor-pointer mt-2"
                             >
                               {settingsTotpLoading ? (
-                                <Spinner className="h-4 w-4 text-zinc-950 animate-spin" />
+                                <Spinner className="h-4 w-4 text-[color:var(--ui-accent-contrast,#fff)] animate-spin" />
                               ) : (
                                 t("Подтвердить")
                               )}
                             </Button>
                           </div>
                         </div>
-                      ) : (
+                      ) : totpError ? null : (
                         <div className="flex justify-center py-8">
                           <Spinner className="h-6 w-6 text-zinc-400 animate-spin" />
                         </div>
@@ -3216,10 +3063,22 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                       {t("Придумайте надежный пароль длиной не менее 8 символов")}</p>
                   </div>
 
-                  <div className="overflow-hidden rounded-[20px] bg-white/[0.04] p-4 space-y-3 shadow-md">
+                  <form autoComplete="off" onSubmit={(e) => { e.preventDefault(); void changePasswordInternal(); }} className="space-y-3">
+                    <input
+                      type="text"
+                      name="username"
+                      autoComplete="username"
+                      value={selfProfile?.email || selfProfile?.link || ""}
+                      readOnly
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      className="hidden"
+                    />
                     <div className="rounded-[18px] border border-white/[0.08] bg-transparent focus-within:border-[var(--ui-accent-solid,#38bdf8)] transition-all px-4 py-3.5">
                       <input
                         type="password"
+                        name="current-password"
+                        autoComplete="current-password"
                         value={oldPasswordInput}
                         onChange={(e) => setOldPasswordInput(e.target.value)}
                         placeholder={t("Текущий пароль")}
@@ -3230,6 +3089,8 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                     <div className="rounded-[18px] border border-white/[0.08] bg-transparent focus-within:border-[var(--ui-accent-solid,#38bdf8)] transition-all px-4 py-3.5">
                       <input
                         type="password"
+                        name="new-password"
+                        autoComplete="new-password"
                         value={newPasswordInput}
                         onChange={(e) => setNewPasswordInput(e.target.value)}
                         placeholder={t("Новый пароль")}
@@ -3240,6 +3101,8 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                     <div className="rounded-[18px] border border-white/[0.08] bg-transparent focus-within:border-[var(--ui-accent-solid,#38bdf8)] transition-all px-4 py-3.5">
                       <input
                         type="password"
+                        name="confirm-password"
+                        autoComplete="new-password"
                         value={confirmPasswordInput}
                         onChange={(e) => setConfirmPasswordInput(e.target.value)}
                         placeholder={t("Повторите новый пароль")}
@@ -3251,15 +3114,29 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                     {passwordSuccess ? <p className="text-xs font-semibold text-green-400 px-1">{passwordSuccess}</p> : null}
 
                     <Button
-                      type="button"
+                      type="submit"
                       disabled={passwordLoading || !oldPasswordInput || !newPasswordInput || !confirmPasswordInput}
-                      onClick={() => void changePasswordInternal()}
-                      className="w-full h-11 rounded-full bg-white hover:bg-zinc-200 text-zinc-950 font-bold text-sm mt-2 transition-all shadow-md active:scale-98"
+                      className="w-full h-11 rounded-full bg-[var(--ui-accent-solid,#8052d9)] hover:bg-[var(--ui-accent-solid,#8052d9)] hover:brightness-110 text-[color:var(--ui-accent-contrast,#fff)] font-bold text-sm mt-2 transition-all shadow-md active:scale-98 cursor-pointer"
                     >
-                      {passwordLoading ? <Spinner className="h-4 w-4 text-zinc-950" /> : t("Обновить пароль")}
+                      {passwordLoading ? <Spinner className="h-4 w-4 text-[color:var(--ui-accent-contrast,#fff)]" /> : t("Обновить пароль")}
                     </Button>
-                  </div>
+                  </form>
                 </div>
+              ) : settingsPanelView === "security-email" ? (
+                <EmailChangePanel
+                  key={selfProfile?.id}
+                  passwordVerified={passwordVerified}
+                  onPasswordVerified={grantPasswordVerification}
+                  onPasswordExpired={clearPasswordVerification}
+                  onChanged={email => {
+                    props.setSelfProfile?.((previous: SelfProfile | null) =>
+                      previous && previous.id === selfProfile?.id ? { ...previous, email } : previous
+                    );
+                    emailChanged.current = true;
+                    setSettingsPanelView((view: SettingsPanelView) => view === "security-email" ? "privacy" : view);
+                    showAppToast({ type: "success", title: t("Почта успешно изменена") });
+                  }}
+                />
               ) : settingsPanelView === "sessions" ? (
                 <div data-settings-sessions className="p-4 space-y-4 pb-8">
                   {/* Top Banner + Connect Desktop Device */}
@@ -3278,7 +3155,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                     <Button
                       type="button"
                       onClick={() => setSettingsPanelView("scan-qr")}
-                      className="mt-4 h-11 w-full rounded-full bg-white hover:bg-zinc-200 text-zinc-950 font-semibold text-[14px] transition-colors shadow-none active:scale-[0.98]"
+                      className="eclipse-accent-button mt-4 h-11 w-full rounded-full font-semibold text-[14px] shadow-none active:scale-[0.98]"
                     >
                       {t("Подключить устройство")}</Button>
                   </div>
@@ -3290,10 +3167,13 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                     return (
                       <>
                         {current ? (
-                          <PrivacySection title={t("Текущий сеанс")}>
+                          <PrivacySection title={t("Это устройство")}>
                             <button type="button"
-                              onClick={() => setSelectedSessionDetail(current)}
-                              className="flex w-full text-left h-[62px] items-center gap-3.5 px-4 cursor-pointer hover:bg-white/[0.04] transition-colors rounded-t-[18px]"
+                              onClick={event => openSessionDetail(current, event.currentTarget)}
+                              className={cn(
+                                "flex w-full text-left h-[62px] items-center gap-3.5 px-4 cursor-pointer hover:bg-white/[0.04] transition-colors",
+                                others.length > 0 ? "rounded-t-[18px]" : "rounded-[18px]",
+                              )}
                             >
                               <SettingsSessionIcon userAgent={current.userAgent} />
                               <div className="min-w-0 flex-1">
@@ -3301,23 +3181,21 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                                   {deriveSettingsDeviceName(current.userAgent)}
                                 </span>
                                 <span className="block truncate text-[12px] text-zinc-400">
-                                  {deriveSettingsOS(current.userAgent)} • {formatSessionLocation(current.ip)} {t(" • В сети")}</span>
+                                  {deriveSettingsOS(current.userAgent)} • {formatSessionIp(current.ip)} {t(" • В сети")}</span>
                               </div>
-                              <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-zinc-300">
-                                {t("Это устройство")}</span>
                             </button>
                             {others.length > 0 ? (
-                              <>
-                                <div className="mx-4 my-0.5 h-[1px] bg-white/[0.04]" />
+                              <div className="px-3 pb-3 pt-1">
                                 <button
                                   type="button"
                                   disabled={Boolean(settingsEndingSessionId)}
                                   onClick={() => setConfirmEndAllSessions(true)}
-                                  className="flex h-11 w-full items-center justify-center gap-2 rounded-b-[18px] text-[13.5px] font-semibold text-red-400 transition-colors hover:bg-white/[0.04] active:scale-[0.99] border-0 outline-none disabled:opacity-50 cursor-pointer"
+                                  className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-red-500/[0.11] px-4 text-[13.5px] font-semibold text-[#ff5449] transition-[background-color,transform,opacity] hover:bg-red-500/[0.17] active:scale-[0.985] border-0 outline-none disabled:opacity-50 cursor-pointer [html.light_&]:bg-red-500/[0.09] [html.light_&]:text-[#d9382e] [html.light_&]:hover:bg-red-500/[0.14]"
                                 >
-                                  {endingAllSessions ? t("Завершаем сеансы…") : t("Завершить все другие сеансы")}
+                                  {endingAllSessions ? <Spinner className="h-4 w-4 text-current animate-spin" /> : null}
+                                  <span>{endingAllSessions ? t("Завершаем сеансы…") : t("Завершить другие сеансы")}</span>
                                 </button>
-                              </>
+                              </div>
                             ) : null}
                           </PrivacySection>
                         ) : null}
@@ -3333,7 +3211,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                               return (
                                 <button type="button"
                                   key={session.id}
-                                  onClick={() => setSelectedSessionDetail(session)}
+                                  onClick={event => openSessionDetail(session, event.currentTarget)}
                                   className="flex w-full text-left h-[60px] items-center gap-3.5 px-4 cursor-pointer hover:bg-white/[0.04] transition-colors rounded-[14px]"
                                 >
                                   <SettingsSessionIcon userAgent={session.userAgent} />
@@ -3342,14 +3220,13 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                                       {deriveSettingsDeviceName(session.userAgent)}
                                     </span>
                                     <span className="block truncate text-[12px] text-zinc-400">
-                                      {deriveSettingsOS(session.userAgent)} • {formatSessionLocation(session.ip)} • {online ? (
+                                      {deriveSettingsOS(session.userAgent)} • {formatSessionIp(session.ip)} • {online ? (
                                         <span className="text-emerald-400 font-medium">{t("В сети")}</span>
                                       ) : (
                                         formatSettingsSessionTime(session.lastSeenAt ?? session.createdAt)
                                       )}
                                     </span>
                                   </div>
-                                  <ChevronRight size={17} className="shrink-0 text-zinc-500" />
                                 </button>
                               );
                             })}
@@ -3366,6 +3243,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                 <ProfileQrPanel selfProfile={selfProfile ?? null} onBack={() => setSettingsPanelView("main")} onClose={() => setSettingsPanelView("main")} />
               ) : settingsPanelView === "scan-qr" ? (
                 <SessionQrScanner
+                  onCancel={() => setSettingsPanelView("sessions")}
                   onSuccess={() => {
                     void loadSessionsInternal();
                     setSettingsPanelView("sessions");
@@ -3373,57 +3251,17 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                 />
               ) : settingsPanelView === "storage" ? (
                 /* Sleek Minimalist Storage & Data Screen */
-                <div className="flex flex-col p-4 space-y-4 pb-32 sm:pb-12 select-none overflow-y-auto no-scrollbar">
+                <div data-storage-panel className="flex flex-col p-4 space-y-4 pb-32 sm:pb-12 select-none overflow-y-auto no-scrollbar">
                   {/* Top Donut Chart Hero */}
                   <div className="flex flex-col items-center text-center px-2 pt-2">
                     {/* SVG Donut Chart with glowing segments - Larger size */}
                     <div className="relative w-48 h-48 sm:w-52 sm:h-52 mx-auto flex items-center justify-center">
-                      <svg className="w-full h-full transform -rotate-90" viewBox="0 0 140 140">
-                        {/* Background track */}
-                        <circle
-                          cx="70"
-                          cy="70"
-                          r="52"
-                          className="stroke-white/[0.06]"
-                          strokeWidth="15"
-                          fill="transparent"
-                        />
-                        {/* Segment slices */}
-                        {(() => {
-                          const circumference = 2 * Math.PI * 52;
-                          const activeCategories = storageCategories.filter((c) => c.sizeMb > 0);
-                          const totalSum = activeCategories.reduce((acc, c) => acc + c.sizeMb, 0) || 1;
-                          let accumulatedLength = 0;
-
-                          return activeCategories.map((cat) => {
-                            const ratio = storageTotalMb > 0 ? cat.sizeMb / totalSum : 0;
-                            const strokeLength = ratio * circumference;
-                            const offset = accumulatedLength;
-                            accumulatedLength += strokeLength;
-
-                            return (
-                              <circle
-                                key={cat.id}
-                                cx="70"
-                                cy="70"
-                                r="52"
-                                stroke={cat.color}
-                                strokeWidth="15"
-                                strokeDasharray={`${Math.max(0, strokeLength - 0.8)} ${circumference}`}
-                                strokeDashoffset={-offset}
-                                strokeLinecap="butt"
-                                fill="transparent"
-                                className="transition-all duration-700 ease-out"
-                              />
-                            );
-                          });
-                        })()}
-                      </svg>
+                      <StorageUsageRing categories={storageCategories} />
 
                       {/* Donut Center text - clean only */}
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <span className="text-[23px] sm:text-[25px] font-bold text-white tracking-tight leading-none">
-                          {storageTotalMb > 0 ? t("{0} МБ", { 0: storageTotalMb.toFixed(1) }) : t("0.0 МБ")}
+                        <span className="text-[23px] sm:text-[25px] font-bold text-[color:var(--ui-ink,#f4f4f5)] tracking-tight leading-none">
+                          {storageLoading ? "…" : storageError ? "—" : formatCacheBytes(storageTotalBytes, locale)}
                         </span>
                       </div>
                     </div>
@@ -3432,7 +3270,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                       {t("Использование памяти")}</h3>
 
                     <p className="mt-1 text-[13px] text-zinc-400 max-w-[280px] leading-normal font-normal">
-                      {t("Eclipse занимает ")}{storagePercentOfDevice}{t("% свободного места на устройстве.")}</p>
+                      {storageError ? t("Не удалось подсчитать кэш.") : storageLoading ? t("Подсчёт кэша…") : t("Сохранённые на этом устройстве копии.")}</p>
                   </div>
 
                   {/* Categories Breakdown Card - Smooth Solid/Glass, No harsh borders */}
@@ -3441,6 +3279,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                       return (
                         <div
                           key={cat.id}
+                          data-storage-category={cat.id}
                           onClick={() => {
                             setStorageCategories((prev) =>
                               prev.map((item) => (item.id === cat.id ? { ...item, checked: !item.checked } : item))
@@ -3463,14 +3302,14 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                               <span className="text-[14.5px] font-medium text-white">
                                 {t(cat.label ?? "")}
                                 <span className="font-normal text-zinc-400 text-[13px] ml-1.5">
-                                  {cat.percent.toFixed(cat.percent % 1 === 0 ? 0 : 1)}%
+                                  {cat.bytes > 0 && cat.percent === 0 ? `<${new Intl.NumberFormat(locale).format(0.1)}` : new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(cat.percent)}%
                                 </span>
                               </span>
                             </div>
                           </div>
 
                           <span className="text-[14px] font-normal text-zinc-300">
-                            {cat.sizeMb.toFixed(1)} {t(" МБ")}</span>
+                            {formatCacheBytes(cat.bytes, locale)}</span>
                         </div>
                       );
                     })}
@@ -3480,16 +3319,16 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                   <div className="space-y-2.5 pt-1">
                     <button
                       type="button"
-                      disabled={storageCleaning || selectedStorageSize <= 0}
+                      disabled={storageCleaning || storageLoading || storageError || selectedStorageSize <= 0}
                       onClick={handleCleanStorageCache}
-                      className="w-full flex items-center justify-center h-11 rounded-[14px] bg-white text-zinc-950 hover:bg-white/90 active:scale-[0.985] font-semibold text-[14.5px] shadow-[0_4px_16px_rgba(0,0,0,0.3)] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                      className="w-full flex items-center justify-center h-11 rounded-full bg-[var(--ui-accent-solid,#8052d9)] text-[color:var(--ui-accent-contrast,#fff)] hover:brightness-110 active:scale-[0.985] font-semibold text-[14.5px] shadow-[0_4px_16px_rgba(0,0,0,0.3)] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
                     >
                       {storageCleaning ? (
-                        <Spinner className="h-5 w-5 text-zinc-950 animate-spin" />
+                        <Spinner className="h-5 w-5 text-[color:var(--ui-accent-contrast,#fff)] animate-spin" />
                       ) : (
                         <span>
                           {selectedStorageSize > 0
-                            ? t("Очистить весь кэш {0} МБ", { 0: selectedStorageSize.toFixed(1) })
+                            ? t("Очистить кэш {0}", { 0: formatCacheBytes(selectedStorageSize, locale) })
                             : t("Кэш пуст")}
                         </span>
                       )}
@@ -3554,33 +3393,43 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
             </div>
           </motion.div>
         </PanelNavigation>
-      </motion.div>
+        </motion.div>
+      </PanelPresenceFrame>
     )}
+      </AnimatePresence>
     </AnimatePresence>
 
-      {/* Detailed Session Info Modal / Bottom Sheet on Mobile */}
-      <AnimatePresence>
-        {selectedSessionDetail ? (
-          <motion.div
-            className="fixed inset-0 z-[320] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-[3px] select-none"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setSelectedSessionDetail(null);
+      {/* Detailed session information */}
+      <Dialog.Root open={Boolean(isOpen && settingsPanelView === "sessions" && selectedSessionDetail && sessionDetailOpen)}
+        onOpenChange={setSessionDetailOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay data-session-detail-scrim className={sessionDetailStyles.scrim} />
+          {selectedSessionDetail && <Dialog.Content
+            data-app-panel data-session-detail aria-describedby={undefined}
+            className={cn("flex flex-col gap-4 px-6 pt-6 text-white outline-none", sessionDetailStyles.dialog)}
+            style={{
+              "--app-panel-background": "var(--material-panel-solid,#1c1c1f)",
+              "--app-panel-filter": "none",
+              "--app-panel-sheen": "none",
+              backgroundColor: "var(--material-panel-solid,#1c1c1f)",
+            } as CSSProperties}
+            onOpenAutoFocus={event => {
+              event.preventDefault();
+              sessionDetailHeading.current?.focus({ preventScroll: true });
+            }}
+            onCloseAutoFocus={event => {
+              event.preventDefault();
+              const opener = sessionDetailOpener.current;
+              if (opener?.isConnected) opener.focus({ preventScroll: true });
+              else document.querySelector<HTMLElement>("[data-settings-sessions] button")?.focus({ preventScroll: true });
             }}
           >
-            <motion.div
-              role="dialog" aria-modal="true" aria-label={t("Информация о сеансе")}
-              data-app-panel className="relative w-full sm:max-w-[380px] rounded-t-[32px] sm:rounded-[28px] bg-[#1c1c1f]/95 border-0 ring-0 p-6 pb-8 sm:pb-6 text-white flex flex-col gap-4"
-              initial={{ y: reducedMotion ? 0 : 32, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: reducedMotion ? 0 : 32, opacity: 0 }}
-              transition={PANEL_TRANSITION}
-              onClick={(e) => e.stopPropagation()}
-            >
-
+              <Dialog.Title ref={sessionDetailHeading} tabIndex={-1} className="sr-only">{t("Информация о сеансе")}</Dialog.Title>
+              <Dialog.Close asChild>
+                <button type="button" className={cn("sr-only", sessionDetailStyles.keyboardClose)}>
+                  {t("Закрыть")}
+                </button>
+              </Dialog.Close>
               <div className="flex flex-col items-center text-center mt-1 mb-1">
                 <div className="grid h-16 w-16 place-items-center rounded-[18px] bg-white/[0.08] text-zinc-100 border-0 outline-none shadow-sm mb-3">
                   <SettingsSessionIconLarge userAgent={selectedSessionDetail.userAgent} />
@@ -3606,16 +3455,10 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                     {deriveSettingsBrowser(selectedSessionDetail.userAgent)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-400">{t("Местоположение")}</span>
-                  <span className="font-semibold text-zinc-100">
-                    {formatSessionLocation(selectedSessionDetail.ip)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-400">{t("IP-адрес")}</span>
-                  <span className="font-semibold font-mono text-zinc-300 text-[12px]">
-                    {selectedSessionDetail.ip ? selectedSessionDetail.ip.replace("::ffff:", "") : t("Неизвестен")}
+                <div className="flex items-center justify-between gap-3">
+                  <span className="shrink-0 text-zinc-400">{t("IP-адрес")}</span>
+                  <span className="min-w-0 break-all text-right font-semibold font-mono text-zinc-300 text-[12px]">
+                    {formatSessionIp(selectedSessionDetail.ip)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
@@ -3641,18 +3484,17 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
                   type="button"
                   disabled={settingsEndingSessionId === selectedSessionDetail.id}
                   onClick={async () => {
-                    if (await endSessionInternal(selectedSessionDetail.id)) setSelectedSessionDetail(null);
+                    if (await endSessionInternal(selectedSessionDetail.id)) setSessionDetailOpen(false);
                   }}
-                  className="mt-1 w-full h-11 rounded-[16px] bg-red-500/15 hover:bg-red-500/25 text-red-400 font-semibold text-[13.5px] transition-all border-0 shadow-none cursor-pointer"
+                  className="mt-1 h-11 w-full rounded-full border-0 bg-red-500/15 text-[13.5px] font-semibold text-red-400 shadow-none transition-colors hover:bg-red-500/25 cursor-pointer"
                 >
                   {settingsEndingSessionId === selectedSessionDetail.id ? <Spinner className="h-4 w-4 text-red-400 animate-spin" /> : t("Завершить сеанс")}
                 </Button>
               ) : null}
               {sessionsError && <p role="alert" className="text-[13px] leading-5 text-zinc-300">{t(sessionsError ?? "")}</p>}
-            </motion.div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+          </Dialog.Content>}
+        </Dialog.Portal>
+      </Dialog.Root>
 
 
 
@@ -3666,10 +3508,10 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
         onOpenChange={setShowLogoutConfirmModal}
         title={t("Выйти из аккаунта?")}
         description={t("Вы действительно хотите завершить текущую сессию и выйти?")}
-        actionLabel={loggingOut ? t("Выход...") : t("ВЫЙТИ")}
+        actionLabel={loggingOut ? t("Выход...") : t("Выйти")}
         actionIcon={LogOut}
         actionDisabled={loggingOut}
-        cancelLabel={t("ОТМЕНА")}
+        cancelLabel={t("Отмена")}
         onAction={async () => {
           setShowLogoutConfirmModal(false);
           await logoutFromSettings();
@@ -3678,7 +3520,7 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
       />
 
       {/* Avatar Media Viewer Modal (Telegram-style Lightbox) */}
-      <AvatarMediaViewerModal
+      {(showAvatarViewer || avatarViewerMounted) ? <AvatarMediaViewerModal
         open={Boolean(showAvatarViewer && isRealMediaAvatar(selfProfile?.avatarUrl))}
         onClose={() => setShowAvatarViewer(false)}
         mediaUrl={selfProfile?.avatarUrl}
@@ -3716,29 +3558,31 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
           }
         }}
         zIndex={350}
-      />
+      /> : null}
 
-      <CollectibleUsernameModal
+      {(collectibleModalUsername || collectibleMounted) ? <CollectibleUsernameModal
         isOpen={Boolean(collectibleModalUsername)}
         username={collectibleModalUsername}
         onClose={() => setCollectibleModalUsername(null)}
         showToast={showAppToast}
         isSelf={true}
-        ownerName={t("вам")}
-      />
+        ownerName={selfProfile?.displayName}
+        ownerAvatarUrl={selfProfile?.avatarUrl}
+        ownerLink={selfProfile?.link}
+      /> : null}
 
       {/* Telegram Duck Cache Cleaning Modal (Centered on Desktop, Bottom Sheet on Mobile) */}
       <AnimatePresence>
         {cleaningProgressModal ? (
           <motion.div
-            className="fixed inset-0 z-[360] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-md select-none"
+            className="fixed inset-0 z-[360] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 select-none"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
+            transition={{ duration: .15 }}
           >
             <motion.div
-              data-app-panel className="relative w-full sm:max-w-[340px] rounded-t-[32px] sm:rounded-[32px] bg-[#1c1c1e] p-6 pb-8 border-0 ring-0 shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-2xl text-white flex flex-col items-center text-center"
+              data-app-panel data-liquid-glass className="relative w-full sm:max-w-[340px] rounded-t-[32px] sm:rounded-[32px] bg-[#1c1c1e] p-6 pb-8 border-0 ring-0 shadow-[0_24px_60px_rgba(0,0,0,0.65)] text-white flex flex-col items-center text-center"
               initial={{ y: 60, opacity: 0, scale: 0.95 }}
               animate={{ y: 0, opacity: 1, scale: 1 }}
               exit={{ y: 50, opacity: 0, scale: 0.95 }}
@@ -3778,7 +3622,11 @@ export const SettingsDrawer = React.memo(function SettingsDrawer(props: any) {
     </>
   );
 }, (previous, next) => {
-  if (!previous.isOpen && !next.isOpen) return previous.selfProfile?.id === next.selfProfile?.id;
+  if (!previous.isOpen && !next.isOpen) {
+    return previous.selfProfile === next.selfProfile
+      && previous.isDesktop === next.isDesktop
+      && previous.uiAccentStyle === next.uiAccentStyle;
+  }
   const keys = Object.keys(next);
   return keys.length === Object.keys(previous).length && keys.every(key => Object.is(previous[key], next[key]));
 });

@@ -58,10 +58,10 @@ but cannot start a web screen capture.
 | --- | --- | --- |
 | 3478 | UDP | STUN and preferred TURN client connection |
 | 3478 | TCP | TURN fallback when client UDP is blocked |
-| 5349 | TCP | TURN over TLS, same `eclpse.ru` certificate |
+| 5349 | TCP | TURN over TLS, same `eclip.su` certificate |
 | 49160–49959 | UDP | Coturn relay allocations |
 
-No additional hostname is required. DNS must resolve `eclpse.ru` to this VPS,
+No additional hostname is required. DNS must resolve `eclip.su` to this VPS,
 without an HTTP/CDN proxy on TURN ports. Keep SSH, HTTP and HTTPS rules. Do not
 reset or blindly enable a firewall. Match the provider's firewall as well as
 the host firewall; UFW cannot open a provider-level rule.
@@ -101,8 +101,8 @@ Add these variables to the existing **server** environment (outside source):
 
 ```dotenv
 CALLS_DIRECT_TRANSPORT=livekit
-WEBRTC_STUN_URLS="stun:eclpse.ru:3478"
-WEBRTC_TURN_URLS="turn:eclpse.ru:3478?transport=udp,turn:eclpse.ru:3478?transport=tcp,turns:eclpse.ru:5349?transport=tcp"
+WEBRTC_STUN_URLS="stun:eclip.su:3478"
+WEBRTC_TURN_URLS="turn:eclip.su:3478?transport=udp,turn:eclip.su:3478?transport=tcp,turns:eclip.su:5349?transport=tcp"
 WEBRTC_TURN_SECRET="<value from /etc/coturn/shared-secret>"
 WEBRTC_TURN_TTL_SECONDS=1800
 WEBRTC_ICE_TRANSPORT_POLICY=all
@@ -139,21 +139,21 @@ On newer container-aware versions, `cpus=1` can also constrain detected CPU coun
 
 Reuse the **existing site's full certificate chain and private key**, without
 requesting another certificate on port 80/443. For Caddy, inspect its data mount
-and locate the `eclpse.ru.crt` / `.key` files; do not assume an ACME issuer path:
+and locate the `eclip.su.crt` / `.key` files; do not assume an ACME issuer path:
 
 ```sh
 docker ps --format '{{.Names}}'
 docker inspect <caddy-container> --format '{{range .Mounts}}{{println .Source .Destination}}{{end}}'
 # Under the source mounted at /data:
-sudo find <caddy-data-source>/caddy/certificates -type f -name 'eclpse.ru.crt'
+sudo find <caddy-data-source>/caddy/certificates -type f -name 'eclip.su.crt'
 ```
 
 Put the two absolute source paths in a root-owned 0600 file
 `/etc/coturn/certificate-source.env`:
 
 ```dotenv
-COTURN_CERT_SOURCE=/actual/caddy/path/eclpse.ru.crt
-COTURN_KEY_SOURCE=/actual/caddy/path/eclpse.ru.key
+COTURN_CERT_SOURCE=/actual/caddy/path/eclip.su.crt
+COTURN_KEY_SOURCE=/actual/caddy/path/eclip.su.key
 ```
 
 Install the provided certificate-copy helper and timer:
@@ -174,7 +174,7 @@ sudo systemctl enable --now coturn
 sudo systemctl status coturn --no-pager
 sudo journalctl -u coturn -n 40 --no-pager
 sudo ss -lntup
-openssl s_client -connect eclpse.ru:5349 -servername eclpse.ru -verify_return_error </dev/null
+openssl s_client -connect eclip.su:5349 -servername eclip.su -verify_return_error </dev/null
 ```
 
 The helper validates certificate expiry and key pairing, copies keys with 0640
@@ -268,7 +268,7 @@ References: [coturn configuration](https://github.com/coturn/coturn/blob/master/
 
 The existing Ubuntu 22.04 VPS now runs its maintained coturn 4.5.2 package with
 the IPv4 configuration above. UFW allows the listed TURN/listener/relay ports.
-TLS reuses the validated `eclpse.ru` certificate; the certificate-copy timer is
+TLS reuses the validated `eclip.su` certificate; the certificate-copy timer is
 enabled. Real Chrome media tests against the VPS passed separately over UDP,
 TCP and TLS, including voice, both cameras, simultaneous screen/audio, ICE
 restart and peer reload. These used synthetic devices, not real-user calls.

@@ -10,6 +10,8 @@ import { IoCall } from "react-icons/io5";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeMute } from "react-icons/fa";
 import { BsCameraVideoFill, BsCameraVideoOffFill } from "react-icons/bs";
 import { MediaAvatar, MediaBanner } from "@/components/ui/media";
+import { LiquidSlider } from "@/components/ui/liquid-slider";
+import { LiquidSwitchIndicator } from "@/components/ui/liquid-switch";
 import { useTranslation } from "@/components/LocaleProvider";
 import type { CallSignal } from "@/lib/client/call-connection-quality";
 import type { CallView } from "@/lib/calls";
@@ -132,8 +134,8 @@ export default function PersonalCallWindow(props: Props) {
   const signal = props.signal ?? { bars: 0, state: "unknown" };
   const signalLabel = t(signal.state === "reconnecting" ? "Восстанавливаем соединение…" : signal.state === "lost" ? "Соединение потеряно" : signal.state === "poor" ? "Слабое соединение" : signal.state === "unknown" ? "Оцениваем качество соединения" : signal.bars === 4 ? "Отличное соединение" : "Хорошее соединение");
   const menuStyle = props.glass ? {
-    backgroundColor: "rgba(38,42,44,0.68)",
-    backdropFilter: "blur(28px) saturate(1.3)", WebkitBackdropFilter: "blur(28px) saturate(1.3)",
+    backgroundColor: "rgba(38,42,44,0.9)",
+    backdropFilter: "var(--app-popover-filter, none)", WebkitBackdropFilter: "var(--app-popover-filter, none)",
     boxShadow: "0 5px 18px rgba(0,0,0,0.12), inset 0 1px 0 rgba(255,255,255,0.16), inset 0 0 0 1px rgba(255,255,255,0.055)",
   } : getPanelVisualStyle(false);
 
@@ -154,7 +156,7 @@ export default function PersonalCallWindow(props: Props) {
       </motion.aside>)}
     </AnimatePresence>, miniTarget) : null}
     <AnimatePresence mode="wait">{!minimized && !closingWindow && (
-      <motion.div ref={overlay} key="personal-full" data-call-visual={props.glass ? "glass" : "plain"} style={{ backgroundColor: props.glass ? "transparent" : "#18181c" }} className="fixed inset-0 z-[450] flex overflow-hidden bg-[#18181c] md:inset-y-3 md:right-3 md:left-[var(--call-panel-left,362px)] md:rounded-[28px] lg:left-[var(--call-panel-left,382px)]" initial={{ opacity: 0, y: reducedMotion ? 0 : 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reducedMotion ? 0 : 18, transition: { duration: reducedMotion ? 0 : CALL_EXIT_SECONDS, ease: [0.4, 0, 1, 1] } }} transition={{ duration: reducedMotion ? 0 : 0.32, ease: [0.22, 1, 0.36, 1] }}>
+      <motion.div ref={overlay} key="personal-full" data-call-theme data-call-has-video={Boolean(displayedVideo)} data-call-visual={props.glass ? "glass" : "plain"} style={{ backgroundColor: windowMaterial.backgroundColor }} className="fixed inset-0 z-[450] flex overflow-hidden bg-[#18181c] md:inset-y-3 md:right-3 md:left-[var(--call-panel-left,362px)] md:rounded-[28px] lg:left-[var(--call-panel-left,382px)]" initial={{ opacity: 0, y: reducedMotion ? 0 : 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reducedMotion ? 0 : 18, transition: { duration: reducedMotion ? 0 : CALL_EXIT_SECONDS, ease: [0.4, 0, 1, 1] } }} transition={{ duration: reducedMotion ? 0 : 0.32, ease: [0.22, 1, 0.36, 1] }}>
         <motion.section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`${t("Звонок")}: ${name}`} initial={false} className="relative flex h-full w-full flex-col overflow-hidden text-white outline-none" style={windowMaterial}>
           {!showWave && !terminal && <div data-call-ambient aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
             <div className="absolute inset-0 opacity-[0.06]" style={{ background }} />
@@ -184,15 +186,22 @@ export default function PersonalCallWindow(props: Props) {
               </div>
               <AnimatePresence>{volumeOpen && <motion.div id={menuId} data-call-volume-menu tabIndex={-1} role="dialog" aria-label={t("Параметры звонка")} {...menuPopoverMotion(reducedMotion)} className="absolute right-0 top-[calc(100%+8px)] z-50 w-[228px] max-w-[calc(100vw-32px)] origin-top-right rounded-[22px] p-1.5 text-zinc-100 outline-none" style={menuStyle}>
                       <div className="flex items-center justify-between gap-3 px-3 pb-1 pt-2.5 text-[12px]"><span className="truncate text-zinc-200">{t("Громкость")}</span><span className="tabular-nums text-zinc-400">{props.sound ? Math.round(props.volume * 100) : 0}%</span></div>
-                      <input type="range" min="0" max="100" step="1" aria-label={t("Громкость собеседника")} value={props.sound ? Math.round(props.volume * 100) : 0} onChange={event => props.onVolume(Number(event.target.value) / 100)} className="call-volume-slider mx-3 mb-2 h-9 w-[calc(100%-24px)] cursor-pointer" style={{ "--call-volume": `${props.sound ? Math.round(props.volume * 100) : 0}%` } as import("react").CSSProperties} />
+                      <LiquidSlider
+                        size="compact"
+                        min={0}
+                        max={100}
+                        step={1}
+                        ariaLabel={t("Громкость собеседника")}
+                        value={props.sound ? Math.round(props.volume * 100) : 0}
+                        onChange={value => props.onVolume(value / 100)}
+                        className="mx-3 mb-2 w-[calc(100%-24px)]"
+                      />
                       <button type="button" onClick={() => { if (props.sound && props.volume > 0) props.onSound(); else props.onVolume(props.volume > 0 ? props.volume : 1); }} className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2.5 text-left text-[12px] font-medium text-zinc-200 transition-colors hover:bg-white/5">{props.sound && props.volume > 0 ? <FaVolumeMute size={18} /> : <Volume2 size={18} />}{t(props.sound && props.volume > 0 ? "Выключить звук" : "Включить звук")}</button>
                       {props.audioBlocked && <button type="button" onClick={props.onEnableAudio} className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2.5 text-left text-[12px] font-medium text-zinc-200 transition-colors hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-white/60"><Volume2 size={18} />{t("Включить звук звонка")}</button>}
                       {props.noiseSuppression !== undefined && (
                         <button type="button" role="switch" aria-checked={props.noiseSuppression} aria-disabled={props.noiseSuppressionPending || undefined} disabled={controlsDisabled} onClick={props.onToggleNoiseSuppression} className="group flex min-h-10 w-full items-center justify-between gap-3 rounded-[10px] px-3 py-2 text-left text-[12px] font-medium text-zinc-200 transition-colors hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-white/60 disabled:opacity-50">
                           {t("Шумоподавление")}
-                          <span aria-hidden className="flex h-5 w-9 shrink-0 items-center rounded-full bg-white/15 px-0.5 transition-colors group-aria-checked:bg-[var(--ui-accent-solid,#d4d6da)]">
-                            <motion.span initial={false} animate={{ x: props.noiseSuppression ? 16 : 0 }} transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.2, 0.75, 0.25, 1] }} className="size-4 rounded-full bg-white transition-colors group-aria-checked:bg-[var(--ui-accent-contrast,#18181b)]" />
-                          </span>
+                          <LiquidSwitchIndicator checked={Boolean(props.noiseSuppression)} />
                         </button>
                       )}
               </motion.div>}</AnimatePresence>

@@ -13,6 +13,7 @@ export async function writeSecretMessage(input: {
     });
     const ownPart = requireSecretChatAccess(chat, input.userId, input.sessionId);
     if (!chat) throw new HttpError(404, "Секретный чат не найден");
+    if (chat.cryptoVersion !== 2) throw new HttpError(409, "Отправка в секретные чаты старой версии запрещена. Создайте новый секретный чат");
     if (chat.participants.length !== 2 || (chat.cryptoVersion === 2 &&
         chat.participants.some(p => !p.deviceKeyId || !p.devicePublicKey))) {
       throw new HttpError(409, "Ключи устройств ещё не согласованы");

@@ -35,9 +35,13 @@ export function serializePollContent(
   quizMode: boolean,
   correctOptionIndex: number | null,
   expiresAt: string | null,
+  settings?: import("@/lib/poll").PollSettings,
+  items?: import("@/lib/poll").PollAttachment[],
 ) {
   return `${MEDIA_PREFIX}${JSON.stringify({
     type: "poll",
+    ...settings,
+    items,
     question,
     options,
     quizMode,

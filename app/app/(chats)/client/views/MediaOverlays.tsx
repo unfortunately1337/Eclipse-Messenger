@@ -1,11 +1,13 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { AnimatePresence } from "framer-motion";
 
 import { StoryCamera, StoryEditor, StoryViewer } from "../lazy-panels";
 
-import { ConversationVideoViewer } from "../ConversationVideoViewer";
-import { ConversationImageViewer } from "../ConversationImageViewer";
+const ConversationVideoViewer = dynamic(() => import("../ConversationVideoViewer").then(module => module.ConversationVideoViewer), { ssr: false, loading: () => null });
+const ConversationImageViewer = dynamic(() => import("../ConversationImageViewer").then(module => module.ConversationImageViewer), { ssr: false, loading: () => null });
 
 import type { ChatPageStateModel } from "../controllers/useChatPageState";
 import type { ChatStoriesModel } from "../controllers/useChatStories";
@@ -22,7 +24,7 @@ export interface MediaOverlaysOwnSources {
 
   };
   readonly callbacks: Pick<ChatPageCallbacks, "prepareStoryDraft" | "createStoryFromSelection" | "submitStoryDraft">;
-  readonly stories: Pick<ChatStoriesModel, "closeStoryDraft" | "activeStory" | "activeStoryGroup" | "closeStoryViewer" | "loadActiveStoryViewers" | "deleteActiveStory" | "stepStoryViewer" | "holdStoryViewer" | "releaseStoryViewer" | "openStoryAuthorDirect" | "toggleActiveStoryLike" | "markStoryMediaReady">;
+  readonly stories: Pick<ChatStoriesModel, "closeStoryDraft" | "activeStory" | "activeStoryGroup" | "closeStoryViewer" | "deleteActiveStory" | "stepStoryViewer" | "holdStoryViewer" | "releaseStoryViewer" | "openStoryAuthorDirect" | "toggleActiveStoryLike" | "markStoryMediaReady">;
   readonly elements: {
     storyAndViewport: Pick<ChatElementStateModel["storyAndViewport"], "storyViewerProgressRef" | "storyViewerVideoRef">;
 
@@ -36,12 +38,18 @@ export function MediaOverlays({ sources }: { sources: MediaOverlaysSources }) {
   const { isDesktop } = sources.page.panels;
   const { selfId } = sources.page.account;
   const { prepareStoryDraft, createStoryFromSelection, submitStoryDraft } = sources.callbacks;
-  const { closeStoryDraft, activeStory, activeStoryGroup, closeStoryViewer, loadActiveStoryViewers, deleteActiveStory, stepStoryViewer, holdStoryViewer, releaseStoryViewer, openStoryAuthorDirect, toggleActiveStoryLike, markStoryMediaReady } = sources.stories;
+  const { closeStoryDraft, activeStory, activeStoryGroup, closeStoryViewer, deleteActiveStory, stepStoryViewer, holdStoryViewer, releaseStoryViewer, openStoryAuthorDirect, toggleActiveStoryLike, markStoryMediaReady } = sources.stories;
   const { storyViewerProgressRef, storyViewerVideoRef } = sources.elements.storyAndViewport;
+  const videoOpen = Boolean(sources.page.mediaAndChannel.videoViewer);
+  const imageOpen = Boolean(sources.page.mediaAndChannel.imageViewer);
+  const [videoMounted, setVideoMounted] = useState(videoOpen);
+  const [imageMounted, setImageMounted] = useState(imageOpen);
+  useEffect(() => { if (videoOpen) setVideoMounted(true); }, [videoOpen]);
+  useEffect(() => { if (imageOpen) setImageMounted(true); }, [imageOpen]);
   return (
     <>
-      <ConversationVideoViewer {...bindConversationVideoViewer(sources)} />
-      <ConversationImageViewer {...bindConversationImageViewer(sources)} />
+      {(videoOpen || videoMounted) ? <ConversationVideoViewer {...bindConversationVideoViewer(sources)} /> : null}
+      {(imageOpen || imageMounted) ? <ConversationImageViewer {...bindConversationImageViewer(sources)} /> : null}
       {storyCameraOpen && !isDesktop ? (
         <StoryCamera
           isOpen={storyCameraOpen}
@@ -83,7 +91,6 @@ export function MediaOverlays({ sources }: { sources: MediaOverlaysSources }) {
 
             storyLikePendingId={storyLikePendingId}
             closeStoryViewer={closeStoryViewer}
-            loadActiveStoryViewers={loadActiveStoryViewers}
             deleteActiveStory={deleteActiveStory}
             stepStoryViewer={stepStoryViewer}
             holdStoryViewer={holdStoryViewer}

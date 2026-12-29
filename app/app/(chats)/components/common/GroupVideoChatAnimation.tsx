@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { videoCallPoster } from "@/lib/client/videocall-poster";
 
-export const VIDEO_CALL_ANIMATION = "/animations/videocall.webp";
+export const VIDEO_CALL_ANIMATION = "/animations/videocall.webp?v=2";
 
 /** Inline first frame appears with the dialog; native playback needs no JS player. */
 export function GroupVideoChatAnimation() {

@@ -1,14 +1,17 @@
 "use client";
+import { MediaUploadTransition } from "@/components/ui/media-upload-transition";
+import type { ArtworkSelection } from "@/lib/artwork-crop";
+import { ArtworkFileInput } from "../components/common/ArtworkFileInput";
 
 /* eslint-disable @next/next/no-img-element */
 import { type CreateChatKind, type CreateChatStep, type CreateChatDraft, type ProfileBatchItem } from "../types";
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { VerifiedTitle } from "../components/common/VerifiedTitle";
 import { PanelNavigation } from "../components/common/PanelNavigation";
-import { PANEL_TRANSITION } from "@/lib/client/panel-motion";
-import { CSSProperties, ChangeEvent, memo } from "react";
-import { ArrowLeft, Camera, Check, Search } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { panelOverlayMotion } from "@/lib/client/panel-motion";
+import { CSSProperties, memo, useId, useState } from "react";
+import { ArrowLeft, AtSign, Camera, Check, Search } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { MediaAvatar } from "@/components/ui/media";
 import { OnlineStatusDot } from "@/components/ui/online-status-dot";
 import { Spinner } from "@/components/ui/spinner";
@@ -16,7 +19,6 @@ import { getPresenceStatusText } from "@/lib/client/presence-status";
 import { showAppToast } from "@/lib/client/app-toast";
 import { cn } from "@/lib/utils";
 import { type LiveBackgroundNeatPreset } from "@/lib/client/live-background";
-import { THEME_SOLID_COLOR_MAP } from "../components/common/TelegramDoodleWallpaper";
 import { telegramSubViewVariants } from "./config";
 
 export interface CreateCommunityPanelProps {
@@ -36,7 +38,7 @@ export interface CreateCommunityPanelProps {
   createChatCreating: boolean;
   createChatNavDirection: "forward" | "backward";
   liveBackgroundPreset: LiveBackgroundNeatPreset;
-  pickCreateChatPhoto: (event: React.ChangeEvent<HTMLInputElement, Element>) => Promise<void>;
+  pickCreateChatPhoto: (selection: ArtworkSelection) => Promise<void>;
   setCreateChatDraft: React.Dispatch<React.SetStateAction<CreateChatDraft>>;
   createChatContactQuery: string;
   createChatContactsLoading: boolean;
@@ -51,6 +53,9 @@ export interface CreateCommunityPanelProps {
 }
 
 export const CreateCommunityPanel = memo(function CreateCommunityPanel({ createChatKind, closeCreateChat, t, uiAccentStyle, leftSidebarThemeStyle, createChatStep, setCreateChatStep, createChatSelectedIds, setErrorText, submitCreateChat, createChatDraft, setCreateChatContactQuery, ensureCreateChatContacts, createChatCreating, createChatNavDirection, liveBackgroundPreset, pickCreateChatPhoto, setCreateChatDraft, createChatContactQuery, createChatContactsLoading, contactsForAdd, filteredCreateChatContacts, readProfileFromCache, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, toggleCreateChatContact }: CreateCommunityPanelProps) {
+  const [photoLoading, setPhotoLoading] = useState(false);
+  const photoInputId = useId();
+  const reducedMotion = useReducedMotion();
   return (
     <AnimatePresence>
       {createChatKind ? (
@@ -65,15 +70,12 @@ export const CreateCommunityPanel = memo(function CreateCommunityPanel({ createC
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
+            transition={{ duration: .15, ease: "easeOut" }}
           />
           <motion.div
-            data-app-panel className="fixed inset-y-0 left-0 z-[145] flex w-full flex-col overflow-hidden bg-[#1b1b1b] text-zinc-50 shadow-[18px_0_42px_rgba(0,0,0,0.28)] md:w-[350px] lg:w-[370px] md:inset-y-2 md:left-2 md:rounded-2xl"
+            data-app-panel data-create-community-panel className="fixed inset-y-0 left-0 z-[145] flex w-full flex-col overflow-hidden bg-[#1b1b1b] text-zinc-50 shadow-[18px_0_42px_rgba(0,0,0,0.28)] md:w-[350px] lg:w-[370px] md:inset-y-2 md:left-2 md:rounded-2xl"
             style={{ ...uiAccentStyle, ...leftSidebarThemeStyle }}
-            initial={{ x: -36, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: -28, opacity: 0 }}
-            transition={PANEL_TRANSITION}
+            {...panelOverlayMotion(reducedMotion, "left")}
           >
             <div className="flex h-14 shrink-0 items-center gap-3 px-4">
               <button
@@ -160,15 +162,11 @@ export const CreateCommunityPanel = memo(function CreateCommunityPanel({ createC
                     return;
                   }
                 }}
-                disabled={createChatCreating}
+                disabled={createChatCreating || photoLoading}
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-zinc-300 transition-colors hover:bg-white/8 hover:text-white disabled:opacity-40 cursor-pointer"
                 aria-label={t("Далее")}
               >
-                {createChatCreating ? (
-                  <Spinner className="h-5 w-5" />
-                ) : (
-                  <Check size={22} />
-                )}
+                <Check size={22} />
               </button>
             </div>
 
@@ -190,31 +188,31 @@ export const CreateCommunityPanel = memo(function CreateCommunityPanel({ createC
                     <div className="mx-4 overflow-hidden rounded-[26px] bg-white/[0.04] p-5 pb-5 space-y-4 shadow-[0_10px_28px_rgba(0,0,0,0.12)]">
                       {/* Centered Avatar Picker without plus icon */}
                       <div className="flex flex-col items-center pt-2 pb-3 text-center">
-                        <label
+                        <label htmlFor={photoInputId}
                           className={cn(
-                            "group relative w-[108px] h-[108px] flex items-center justify-center shrink-0 cursor-pointer rounded-full overflow-hidden transition-colors",
-                            liveBackgroundPreset === "none"
-                              ? "bg-white text-zinc-950 shadow-[0_12px_32px_rgba(255,255,255,0.18)]"
-                              : "bg-[var(--ui-accent-solid,#38bdf8)] text-white shadow-[0_12px_32px_rgba(0,0,0,0.25)]"
+                            "group relative w-[108px] h-[108px] flex items-center justify-center shrink-0 cursor-pointer rounded-full overflow-hidden transition-[background-color,box-shadow,color] duration-200",
+                            createChatDraft.photoDataUrl
+                              ? "bg-transparent shadow-none"
+                              : "bg-[var(--ui-accent-solid,#8052d9)] text-[color:var(--ui-accent-contrast,#fff)] shadow-[0_0_24px_var(--ui-accent-glow,rgba(128,82,217,0.48)),0_10px_28px_var(--ui-accent-glow,rgba(128,82,217,0.32))]"
                           )}
-                          style={
-                            liveBackgroundPreset !== "none" && THEME_SOLID_COLOR_MAP[liveBackgroundPreset]
-                              ? { backgroundColor: THEME_SOLID_COLOR_MAP[liveBackgroundPreset] }
-                              : undefined
-                          }
                         >
-                          {createChatDraft.photoDataUrl ? (
-                            <img src={createChatDraft.photoDataUrl} alt={t("Аватар")} className="h-full w-full object-cover" />
+                          <MediaUploadTransition src={createChatDraft.photoDataUrl} busy={photoLoading || createChatCreating} className="size-full rounded-full">{createChatDraft.photoDataUrl ? (
+                            <MediaAvatar src={createChatDraft.photoDataUrl} alt={t("Аватар")} className="size-full" />
                           ) : (
                             <div className="flex h-full w-full items-center justify-center">
                               <Camera size={46} strokeWidth={2} />
                             </div>
                           )}
-                          <span className="absolute inset-0 bg-black/35 grid place-items-center opacity-0 group-hover:opacity-100 transition-opacity text-white">
+                          </MediaUploadTransition><span className="absolute inset-0 bg-black/35 grid place-items-center opacity-0 group-hover:opacity-100 transition-opacity text-white">
                             <Camera size={38} />
                           </span>
-                          <input type="file" accept="image/*" className="hidden" onChange={(event) => void pickCreateChatPhoto(event)} />
                         </label>
+                        <ArtworkFileInput id={photoInputId} accept="image/*,.heic,.heif" disabled={photoLoading || createChatCreating}
+                          onSelect={async selection => {
+                            setPhotoLoading(true);
+                            try { await pickCreateChatPhoto(selection); }
+                            finally { setPhotoLoading(false); }
+                          }} />
                       </div>
 
                       {/* Name Input matching Image 3 */}
@@ -330,7 +328,7 @@ export const CreateCommunityPanel = memo(function CreateCommunityPanel({ createC
                             {createChatKind === "group" ? t("Уникальное имя группы") : t("Уникальное имя канала")}
                           </span>
                           <div className="rounded-[18px] border border-white/[0.08] bg-transparent focus-within:border-[var(--ui-accent-solid,#38bdf8)] transition-all px-4 py-3.5 flex items-center">
-                            <span className="text-[15px] font-mono text-zinc-400 select-none shrink-0 pr-1">@</span>
+                            <AtSign size={17} strokeWidth={2} aria-hidden className="mr-1.5 shrink-0 text-zinc-400" />
                             <input
                               type="text"
                               value={createChatDraft.link}

@@ -28,7 +28,7 @@ async function saveLocalMediaFile(objectKey: string, encryptedBuffer: Buffer, me
   await fs.promises.writeFile(metaPath, JSON.stringify({ metadata, mimeType }));
 }
 
-async function getLocalMediaFile(objectKey: string) {
+async function getLocalMediaInfo(objectKey: string) {
   const candidateKeys = [
     objectKey,
     objectKey.startsWith("media/") ? objectKey.slice("media/".length) : `media/${objectKey}`,
@@ -38,23 +38,28 @@ async function getLocalMediaFile(objectKey: string) {
     const safeFilename = k.replace(/[^a-zA-Z0-9._-]/g, "_");
     const filePath = path.join(LOCAL_MEDIA_DIR, safeFilename);
     const metaPath = `${filePath}.json`;
-    if (fs.existsSync(filePath)) {
       try {
-        const encryptedBuffer = await fs.promises.readFile(filePath);
+        const stat = await fs.promises.stat(filePath);
+        if (!stat.isFile()) continue;
         let metadata: Record<string, string> | undefined;
         let mimeType: string | undefined;
-        if (fs.existsSync(metaPath)) {
-          try {
-            const parsed = JSON.parse(await fs.promises.readFile(metaPath, "utf-8"));
-            metadata = parsed.metadata;
-            mimeType = parsed.mimeType;
-          } catch {}
-        }
-        return { encryptedBuffer, metadata, mimeType, resolvedKey: k };
+        try {
+          const parsed = JSON.parse(await fs.promises.readFile(metaPath, "utf-8"));
+          metadata = parsed.metadata;
+          mimeType = parsed.mimeType;
+        } catch {}
+        const etag = `W/"${createHash("sha256").update(`${k}:${stat.size}:${stat.mtimeMs}`).digest("hex").slice(0, 32)}"`;
+        return { filePath, size: stat.size, metadata, mimeType, resolvedKey: k, etag };
       } catch {}
-    }
   }
   return null;
+}
+
+async function getLocalMediaFile(objectKey: string) {
+  const info = await getLocalMediaInfo(objectKey);
+  if (!info) return null;
+  try { return { ...info, encryptedBuffer: await fs.promises.readFile(path.join(LOCAL_MEDIA_DIR, info.resolvedKey.replace(/[^a-zA-Z0-9._-]/g, "_"))) }; }
+  catch { return null; }
 }
 
 export type MediaUploadResult = {
@@ -581,6 +586,35 @@ export function sniffMediaBuffer(
   return null;
 }
 
+/** Metadata requests must not download/decrypt an entire video or read its cache
+ * body. Stored GCM/CTR ciphertext has the same byte length as its plaintext;
+ * authentication tags are in metadata. Access is checked by the calling route.
+ */
+export async function getMediaObjectInfo(bucket: string, objectKey: string) {
+  const local = await getLocalMediaInfo(objectKey);
+  if (local) {
+    readEncryptionMetadata(local.metadata);
+    return { contentType: local.mimeType && local.mimeType !== "application/octet-stream"
+      ? local.mimeType : inferContentType(local.resolvedKey),
+      contentLength: local.size, etag: local.etag, acceptRanges: "bytes", statusCode: 200 };
+  }
+  const candidates = [...new Set([objectKey, objectKey.startsWith("media/") ? objectKey.slice(6) : `media/${objectKey}`])];
+  for (const key of candidates) {
+    try {
+      const result = await executeS3Command(client => client.send(new HeadObjectCommand({ Bucket: bucket, Key: key })));
+      readEncryptionMetadata(result.Metadata);
+      return { contentType: result.ContentType && !["application/octet-stream", "binary/octet-stream"].includes(result.ContentType)
+        ? result.ContentType : inferContentType(key), contentLength: result.ContentLength,
+        etag: result.ETag, acceptRanges: "bytes", statusCode: 200 };
+    } catch (error) {
+      const missing = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (missing?.name === "NoSuchKey" || missing?.name === "NotFound" || missing?.$metadata?.httpStatusCode === 404) continue;
+      throw error;
+    }
+  }
+  throw new Error("Media object not found");
+}
+
 export async function getMediaObjectStream(bucket: string, objectKey: string, rangeHeader?: string | null) {
   // Check local disk cache / storage first
   const local = await getLocalMediaFile(objectKey);
@@ -605,7 +639,7 @@ export async function getMediaObjectStream(bucket: string, objectKey: string, ra
           body: Readable.toWeb(Readable.from(slice)),
           contentType: finalContentType,
           contentLength: slice.length,
-          etag: "local",
+          etag: local.etag,
           cacheControl: "public, max-age=31536000, immutable",
           contentRange: `bytes ${requestedRange.start}-${requestedRange.end}/${decrypted.length}`,
           acceptRanges: "bytes",
@@ -619,7 +653,7 @@ export async function getMediaObjectStream(bucket: string, objectKey: string, ra
       body: Readable.toWeb(Readable.from(decrypted)),
       contentType: finalContentType,
       contentLength: decrypted.length,
-      etag: "local",
+      etag: local.etag,
       cacheControl: "public, max-age=31536000, immutable",
       contentRange: undefined,
       acceptRanges: "bytes",

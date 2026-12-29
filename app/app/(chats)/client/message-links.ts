@@ -6,7 +6,7 @@ export const MESSAGE_LINK_RE = /((?:https?:\/\/)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a
 
 export const LINK_TRAILING_PUNCT_RE = /[),.!?:;]+$/u;
 
-export const TRUSTED_LINK_DOMAINS = new Set(["eclpse.ru", "eclpse.online"]);
+export const TRUSTED_LINK_DOMAINS = new Set(["eclip.su", "eclpse.online"]);
 
 export const PUBLIC_LINK_RE = /^[a-z0-9_]{2,32}$/iu;
 

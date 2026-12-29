@@ -1,81 +1,60 @@
-'use client'
-import { translate as t } from "@/lib/i18n/translate";
-import { useTranslation } from "@/components/LocaleProvider";
+"use client";
 
-import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
+import { LazyMotion, domMin, m, useReducedMotion } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { Home, ArrowLeft, Ghost } from "lucide-react";
+import { useTranslation } from "@/components/LocaleProvider";
+import { Button } from "@/components/ui/button";
+
+function GhostIcon() {
+  const reduced = useReducedMotion();
+  const loop = reduced
+    ? { duration: 0 }
+    : { duration: 1.65, ease: "easeInOut" as const, repeat: Infinity, repeatDelay: 0.85 };
+
+  return (
+    <LazyMotion features={domMin} strict>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+        strokeLinecap="round" strokeLinejoin="round"
+        className="size-[0.86em] overflow-visible text-[var(--ui-accent-solid,#8054dc)]">
+        <m.g
+          style={{ transformBox: "view-box", originX: "12px", originY: "12px" }}
+          animate={reduced ? { y: 0, rotate: 0 } : { y: [0, 1.2, -0.8, 0.6, 0], rotate: [0, -4, 3, -2, 0] }}
+          transition={loop}
+        >
+          <m.path d="M9 10h.01 M15 10h.01"
+            animate={reduced ? { x: 0 } : { x: [0, -1.2, 1.2, 1.2, 0] }}
+            transition={loop}
+          />
+          <path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z" />
+        </m.g>
+      </svg>
+    </LazyMotion>
+  );
+}
 
 export default function NotFound() {
   const t = useTranslation();
-    const router = useRouter();
+  const router = useRouter();
 
-    return (
-        <div className="relative min-h-screen w-full flex items-center justify-center bg-[#fafafa] dark:bg-[#09090b] p-4 overflow-hidden">
-            <div className="absolute inset-0 overflow-hidden pointer-events-none">
-                <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-primary/5 rounded-full blur-[120px]" />
-                <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-primary/5 rounded-full blur-[120px]" />
-            </div>
-
-            <div className="relative z-10 flex flex-col items-center text-center max-w-lg">
-                <motion.div
-                    initial={{ y: 0 }}
-                    animate={{ y: [-20, 0, -20] }}
-                    transition={{
-                        duration: 4,
-                        repeat: Infinity,
-                        ease: "easeInOut"
-                    }}
-                    className="mb-8 p-6 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-[2.5rem] shadow-2xl"
-                >
-                    <Ghost size={80} className="text-primary opacity-80" />
-                </motion.div>
-
-                <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.2 }}
-                >
-                    <h1 className="text-[120px] font-black leading-none tracking-tighter text-zinc-950 dark:text-zinc-50 opacity-10 select-none">
-                        404
-                    </h1>
-                    <h2 className="text-3xl font-black mt-[-40px] mb-4">{t("Упс! Тут пусто")}</h2>
-                    <p className="text-zinc-500 dark:text-zinc-400 text-lg mb-10 max-w-[320px] mx-auto">
-                        {t("Похоже исчезла или никогда не существовала.")}</p>
-                </motion.div>
-
-                {/* Кнопки управления */}
-                <motion.div
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 0.4 }}
-                    className="flex flex-col sm:flex-row gap-4 w-full"
-                >
-                    <Button
-                        onClick={() => router.back()}
-                        variant="outline"
-                        className="h-12 px-8 rounded-2xl border-zinc-200 dark:border-zinc-800 font-bold gap-2 flex-1"
-                    >
-                        <ArrowLeft size={18} />
-                        {t("Назад")}</Button>
-
-                    <Button
-                        onClick={() => router.push("/")}
-                        className="h-12 px-8 rounded-2xl font-bold gap-2 flex-1 shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all"
-                    >
-                        <Home size={18} />
-                        {t("На главную")}</Button>
-                </motion.div>
-
-                {/* Декоративный элемент "пути" */}
-                <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: "100%" }}
-                    transition={{ delay: 0.6, duration: 1 }}
-                    className="h-px bg-gradient-to-r from-transparent via-zinc-200 dark:via-zinc-800 to-transparent mt-16 w-full"
-                />
-            </div>
+  return (
+    <main className="grid min-h-dvh grid-rows-[3fr_auto_5fr] justify-items-center px-5 py-8 text-center">
+      <div className="row-start-2 w-full max-w-sm">
+        <div aria-hidden="true" className="flex select-none items-center justify-center gap-1 text-[clamp(5rem,24vw,7rem)] font-bold leading-none">
+          <span>4</span>
+          <GhostIcon />
+          <span>4</span>
         </div>
-    );
+        <h1 className="mt-6 text-xl font-semibold leading-tight">
+          <span className="sr-only">404 — </span>{t("Страница не найдена")}
+        </h1>
+        <p className="mx-auto mt-2 max-w-xs text-balance text-sm opacity-65">
+          {t("Возможно, ссылка устарела или страницу удалили.")}
+        </p>
+        <Button type="button" className="mt-6 w-full max-w-60 shadow-none active:scale-[0.98]"
+          onClick={() => window.history.length > 1 ? router.back() : router.replace("/")}>
+          {t("Вернуться")}
+        </Button>
+      </div>
+    </main>
+  );
 }

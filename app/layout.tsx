@@ -53,7 +53,9 @@ export default async function RootLayout({
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"
-          enableSystem
+          storageKey="eclipse-appearance-theme"
+          themes={["dark", "light"]}
+          enableSystem={false}
           disableTransitionOnChange
         >
           <LocaleProvider initialLocale={locale}>

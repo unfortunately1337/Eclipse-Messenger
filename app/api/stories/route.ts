@@ -15,9 +15,8 @@ import {
   STORY_ALLOWED_MEDIA_TYPES,
   STORY_ALLOWED_TTL_HOURS,
   STORY_DEFAULT_TTL_HOURS,
-  STORY_MAX_CAPTION_LENGTH,
 } from "@/lib/server/stories";
-import { STORY_MAX_DURATION_MS, STORY_MAX_DURATION_SECONDS, STORY_MAX_FILE_BYTES, STORY_MAX_FILE_MB } from "@/lib/story-limits";
+import { STORY_MAX_CAPTION_LENGTH, STORY_MAX_DURATION_MS, STORY_MAX_DURATION_SECONDS, STORY_MAX_FILE_BYTES, STORY_MAX_FILE_MB } from "@/lib/story-limits";
 import { parseStoryOverlay, stringifyStoryOverlay } from "@/lib/story-overlay";
 
 const mediaUrlSchema = z

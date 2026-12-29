@@ -4,9 +4,9 @@ import { type MobileGroupProfile } from "../MobileGroupProfile";
 
 import type { ChatPageStateModel } from "../controllers/useChatPageState";
 import type { ActiveConversationModel } from "../controllers/useActiveConversation";
+import type { ProfileMediaModel } from "../controllers/useProfileMedia";
 import type { ProfileDetailsModel } from "../controllers/useProfileDetails";
 import type { ChatBootstrapModel } from "../controllers/useChatBootstrap";
-import type { ChatAppearanceModel } from "../controllers/useChatAppearance";
 import type { ChatPageCallbacks } from "../controllers/chat-page-callbacks";
 
 export interface MobileGroupProfileSources {
@@ -17,11 +17,11 @@ export interface MobileGroupProfileSources {
     account: Pick<ChatPageStateModel["account"], "selfId">;
 
   };
+  readonly profileMedia: Pick<ProfileMediaModel, "profileMediaSummary">;
   readonly active: Pick<ActiveConversationModel, "desktopDetailsPanelThemeStyle">;
   readonly details: Pick<ProfileDetailsModel, "canManageGroup" | "isGroupDirty" | "renderCommunityProfileActions" | "renderCommunitySharedTabs">;
   readonly callbacks: Pick<ChatPageCallbacks, "openAddMembersModal" | "memberLongPress" | "openCommunityProfile" | "renderCommunityReactions" | "renderCommunityType" | "saveGroupSettings" | "renderCommunitySettings" | "closeAddMembersView" | "submitAddCommunityMembers">;
   readonly bootstrap: Pick<ChatBootstrapModel, "readProfileFromCache">;
-  readonly appearance: Pick<ChatAppearanceModel, "chatProfileSectionThemeStyle">;
 }
 
 /** Projects only the props this memoized view consumes. */
@@ -35,7 +35,6 @@ export function bindMobileGroupProfile(sources: MobileGroupProfileSources): Reac
   const { canManageGroup, isGroupDirty, renderCommunityProfileActions, renderCommunitySharedTabs } = sources.details;
   const { openAddMembersModal, memberLongPress, openCommunityProfile, renderCommunityReactions, renderCommunityType, saveGroupSettings, renderCommunitySettings, closeAddMembersView, submitAddCommunityMembers } = sources.callbacks;
   const { readProfileFromCache } = sources.bootstrap;
-  const { chatProfileSectionThemeStyle } = sources.appearance;
   return {
     "isDesktop": isDesktop,
     "groupModalOpen": groupModalOpen,
@@ -43,6 +42,7 @@ export function bindMobileGroupProfile(sources: MobileGroupProfileSources): Reac
     "t": t,
     "desktopDetailsPanelThemeStyle": desktopDetailsPanelThemeStyle,
     "detailsPanelMotion": detailsPanelMotion,
+    "profileMediaSummary": sources.profileMedia.profileMediaSummary,
     "groupModalLoading": groupModalLoading,
     "groupModalError": groupModalError,
     "groupModalData": groupModalData,
@@ -80,7 +80,6 @@ export function bindMobileGroupProfile(sources: MobileGroupProfileSources): Reac
     "groupAvatarDraft": groupAvatarDraft,
     "openAvatarViewer": openAvatarViewer,
     "renderCommunityProfileActions": renderCommunityProfileActions,
-    "chatProfileSectionThemeStyle": chatProfileSectionThemeStyle,
     "renderCommunitySharedTabs": renderCommunitySharedTabs
   };
 }

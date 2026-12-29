@@ -220,9 +220,9 @@ export async function PATCH(req: NextRequest) {
     await Promise.all((["avatarUrl", "backgroundUrl", "musicUrl", "musicCoverUrl"] as const).map(async field => {
       const requested = body[field];
       if (requested && requested !== currentUserData?.[field] && (requested.startsWith("/media/") || requested.startsWith("/uploads/"))) {
-        const asset = await requireOwnedPublicMedia(requested, user.id, field === "musicUrl" || field === "backgroundUrl" ? undefined : "image");
-        if (field === "backgroundUrl" && asset.kind !== "image" && asset.kind !== "video") {
-          throw new HttpError(400, "Для фона профиля выберите фото или видео");
+        const asset = await requireOwnedPublicMedia(requested, user.id, field === "musicCoverUrl" ? "image" : undefined);
+        if ((field === "avatarUrl" || field === "backgroundUrl") && asset.kind !== "image" && asset.kind !== "video") {
+          throw new HttpError(400, field === "avatarUrl" ? "Для аватара выберите фото или видео" : "Для фона профиля выберите фото или видео");
         }
       }
     }));

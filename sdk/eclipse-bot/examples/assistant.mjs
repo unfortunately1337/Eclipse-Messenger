@@ -7,6 +7,7 @@ await bot.setCommands([{ command: 'start', description: 'Открыть меню
 await bot.setMyChatSettings({
   empty_text: 'Этот бот показывает, как подключить вашу программу к Eclipse. Нажмите «Старт», чтобы попробовать.',
   input_placeholder: 'Напишите боту',
+  commands_menu: true,
   menu: { type: 'keyboard', button_text: 'Меню бота', keyboard: [
     [{ text: 'Помощь', message: '/help' }, { text: 'О боте', callback_data: 'help' }],
     [{ text: 'Сначала', message: '/start' }],

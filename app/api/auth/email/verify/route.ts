@@ -1,3 +1,5 @@
+import { accountSlot } from "@/lib/server/connected-accounts";
+import { withAccountSecurityWrite } from "@/lib/server/account-security-write";
 import { readJsonBody } from "@/lib/server/request-body";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -73,6 +75,8 @@ export async function POST(req: NextRequest) {
       req.cookies.get(ADD_ACCOUNT_COOKIE_NAME)?.value === "1"
     );
 
+    const slot = isAddingAccount && session ? await accountSlot(req, session.data.userId) : 2;
+
     if (migrationToken) {
       const migration = await consumeEmailMigration(migrationToken);
       if (!migration) {
@@ -101,14 +105,14 @@ export async function POST(req: NextRequest) {
         throw new HttpError(409, "Email уже используется");
       }
 
-      await prisma.user.update({
+      await withAccountSecurityWrite(user.id, session?.data.userId === user.id ? session.sessionId : null, tx => tx.user.update({
         where: { id: user.id },
         data: {
           email: body.email,
           verified: true,
         },
         select: { id: true },
-      });
+      }));
 
       userId = user.id;
     } else if (session && !isAddingAccount) {
@@ -135,14 +139,14 @@ export async function POST(req: NextRequest) {
           throw new HttpError(409, "Email уже используется");
         }
 
-        await prisma.user.update({
+        await withAccountSecurityWrite(user.id, session?.data.userId === user.id ? session.sessionId : null, tx => tx.user.update({
           where: { id: user.id },
           data: {
             email: body.email,
             verified: true,
           },
           select: { id: true },
-        });
+        }));
 
         userId = user.id;
         shouldCreateSession = false;
@@ -167,11 +171,11 @@ export async function POST(req: NextRequest) {
         throw new HttpError(400, "Этот аккаунт уже зарегистрирован и подтверждён. Пожалуйста, войдите с паролем.");
       }
 
-      await prisma.user.update({
+      await withAccountSecurityWrite(user.id, session?.data.userId === user.id ? session.sessionId : null, tx => tx.user.update({
         where: { id: user.id },
         data: { verified: true },
         select: { id: true },
-      });
+      }));
 
       userId = user.id;
       shouldCreateSession = true;
@@ -197,7 +201,7 @@ export async function POST(req: NextRequest) {
       setActiveUserCookie(res, userId);
 
       if (isAddingAccount && session && session.data.userId !== userId) {
-        setSecondarySessionCookie(res, session.sessionId);
+        setSecondarySessionCookie(res, session.sessionId, slot);
         clearAddAccountCookie(res);
       }
     }

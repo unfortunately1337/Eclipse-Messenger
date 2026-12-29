@@ -15,6 +15,7 @@ import { getStickerEmojiBySrc } from "@/lib/client/stickers";
 
 import { type ConversationChatType, type DecryptedMessage, type EditTarget, type ParsedMessageContent } from "../../types";
 
+import { preparePoll, type PollDraft, type PollAttachment } from "@/lib/poll";
 import { serializePollContent, serializeStickerContent } from "../../chat-message-transport";
 
 import { parseMessageContent, getEditableTextFromParsed } from "../message-content";
@@ -25,7 +26,9 @@ import { processPickedFilesAction } from "../attachment-actions";
 
 import { sendMessageAction } from "../send-message";
 
+import { isQueuedMessage } from "@/lib/client/failed-message-store";
 import { deleteMessageAction, buildEditTargetAction, saveEditedMessageAction } from "../message-actions";
+import { requestDeleteConfirm } from "../delete-confirm-store";
 
 import type { ChatElementStateModel } from "../controllers/useChatElementState";
 import type { ChatPageStateModel } from "../controllers/useChatPageState";
@@ -66,8 +69,10 @@ export interface MessageCallbackSources {
   readonly active: Pick<ActiveConversationModel, "activeChat">;
   readonly callbacks: Pick<ChatPageCallbacks, "uploadChatMediaFile" | "openChannelModal" | "openProfileModal" | "ensureCreateChatContacts">;
   readonly capture: Pick<ComposerCaptureModel, "pushOptimisticMessage" | "sendPreparedMessage" | "pushSending" | "removeOptimisticMessage">;
-  readonly bootstrap: Pick<ChatBootstrapModel, "readProfileFromCache" | "loadChatPage">;
-  readonly messageActions: Pick<ConversationActionsModel, "clearSelectionMode" | "animateDeleteMessage" | "syncConversationCacheMessages" | "updateLastMessagePreviewAfterEdit">;
+  readonly bootstrap: Pick<ChatBootstrapModel, "readProfileFromCache" | "loadChatPage"> & {
+    accountNavigation: Pick<ChatBootstrapModel["accountNavigation"], "currentUserIdRef">;
+  };
+  readonly messageActions: Pick<ConversationActionsModel, "clearSelectionMode" | "animateDeleteMessage" | "syncConversationCacheMessages" | "updateLastMessagePreviewAfterEdit" | "updateLastMessagePreviewAfterDelete">;
   readonly history: Pick<MessageHistoryModel, "ensureOwnE2EReady" | "buildSharedChatKeyId" | "ensureSharedKeyFromServer">;
 }
 
@@ -141,7 +146,11 @@ export function createMessageCallbacks(sources: MessageCallbackSources): Pick<Ch
     const { setSendingRealtimeKind } = sources.elements.mediaRecorder;
     const { messageInputRef } = sources.elements.storyAndViewport;
 
-    return sendMessageAction({ sendingMessageInFlightRef, sending, sendingMedia, forwardDraft, forwardSending, selectedLink, activeChat, activeConversation, setForwardSending, selectedLinkRef, t, uploadChatMediaFile, pushOptimisticMessage, sendPreparedMessage, setForwardDraft, messageText, setErrorText, editTarget, saveEditedMessage, isManagedBotConversation, startActiveBot, setMessageText, isEclipseConversation, eclipseBots, pendingImage, pendingMediaBatch, pendingVideo, pendingAudio, pendingFile, beginMessageSend, setPendingImage, setPendingMediaBatch, setReplyToMessageId, setStoryReplyTarget, endMessageSend, setSendingMedia, setSendingRealtimeKind, pushSending, removeOptimisticMessage, setPendingAudio, setPendingFile, setPendingVideo, isDesktop, messageInputRef, storyReplyTarget, replyToMessageId });
+    const owner = sources.page.account.selfId;
+    const { currentUserIdRef } = sources.bootstrap.accountNavigation;
+    const ownsComposerDraft = () => Boolean(owner && owner === currentUserIdRef.current && selectedLink &&
+      selectedLinkRef.current === selectedLink && activeChat && activeConversation);
+    return sendMessageAction({ sendingMessageInFlightRef, ownsComposerDraft, sending, sendingMedia, forwardDraft, forwardSending, selectedLink, activeChat, activeConversation, setForwardSending, selectedLinkRef, t, uploadChatMediaFile, pushOptimisticMessage, sendPreparedMessage, setForwardDraft, messageText, setErrorText, editTarget, saveEditedMessage, isManagedBotConversation, startActiveBot, setMessageText, isEclipseConversation, eclipseBots, pendingImage, pendingMediaBatch, pendingVideo, pendingAudio, pendingFile, beginMessageSend, setPendingImage, setPendingMediaBatch, setReplyToMessageId, setStoryReplyTarget, endMessageSend, setSendingMedia, setSendingRealtimeKind, pushSending, removeOptimisticMessage, setPendingAudio, setPendingFile, setPendingVideo, isDesktop, messageInputRef, storyReplyTarget, replyToMessageId });
   }
 
   async function sendWelcomeSticker(): ReturnType<ChatPageCallbacks["sendWelcomeSticker"]> {
@@ -170,24 +179,41 @@ export function createMessageCallbacks(sources: MessageCallbackSources): Pick<Ch
     question: string,
     options: string[],
     quizMode: boolean,
-    correctOptionIndex: number | null,
+    draft: PollDraft,
     expiresInHours: number | null,
   ): ReturnType<ChatPageCallbacks["sendPollMessage"]> {
     const { activeChat } = sources.active;
     const { activeConversation } = sources.page.conversation;
     const { pushOptimisticMessage, sendPreparedMessage } = sources.capture;
 
-    if (!activeChat || !activeConversation) return;
-
+    const { selectedLinkRef, selectedLink } = sources.page.selection;
+    function checkChat() {
+      if (!activeChat || !activeConversation || selectedLinkRef.current !== selectedLink ||
+          sources.page.conversation.activeConversationRef.current?.chatType !== activeConversation.chatType)
+        throw new Error(sources.page.t("Чат недоступен"));
+    }
+    checkChat();
+    const prepared = preparePoll(options, draft);
+    const items: PollAttachment[] = [];
+    for (const [index, attachment] of prepared.files.entries()) {
+      if (!attachment) continue;
+      checkChat();
+      const { file, kind } = attachment;
+      const { url } = await sources.callbacks.uploadChatMediaFile(file, kind);
+      items.push({ index, kind, src: url, name: file.name });
+    }
+    checkChat();
     const hours = expiresInHours !== null ? expiresInHours : 24;
     const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
 
     const payloadText = serializePollContent(
       question.trim(),
-      options.map((o) => o.trim()).filter(Boolean),
+      prepared.options,
       quizMode,
-      correctOptionIndex,
+      prepared.settings.correctIndices[0] ?? null,
       expiresAt,
+      prepared.settings,
+      items,
     );
     const optimisticMessageId = pushOptimisticMessage(payloadText);
     await sendPreparedMessage(payloadText, { resetComposer: false, optimisticMessageId, throwOnError: true });
@@ -205,9 +231,9 @@ export function createMessageCallbacks(sources: MessageCallbackSources): Pick<Ch
     setMessageHelperId(null);
     if (author.id === selfId) { showAppToast({ title: t("Это вы"), type: "info" }); return; }
     const link = author.id === selfId ? selfProfile?.link : author.link || (author.id ? readProfileFromCache(author.id)?.link || contactsForAdd.find(contact => contact.id === author.id)?.link || chats.find(chat => chat.peerId === author.id)?.link : undefined);
-    if (!link) return;
-    if (author.kind === "channel") void openChannelModal(link);
-    else void openProfileModal(link);
+    if (author.kind === "channel") {
+      if (link || author.id) void openChannelModal(link ?? "", { sharedChannelId: author.id, fromShare: true });
+    } else if (link) void openProfileModal(link);
   }
 
   function beginForwardMessages(source: DecryptedMessage[]): ReturnType<ChatPageCallbacks["beginForwardMessages"]> {
@@ -236,7 +262,7 @@ export function createMessageCallbacks(sources: MessageCallbackSources): Pick<Ch
           kind: channel ? "channel" as const : "user" as const, id: channel ? activeConversation?.channel?.id : message.senderId,
           name: channel ? activeTitle || t("Канал") : mine ? selfProfile?.displayName || selfProfile?.link || t("Вы") : contact?.alias || message.senderDisplayName || profile?.displayName || activeTitle || t("Пользователь"),
           avatarUrl: channel ? activeChat?.avatarUrl : mine ? selfProfile?.avatarUrl : profile?.avatarUrl ?? contact?.avatarUrl ?? groupMembersById.get(message.senderId)?.avatarUrl ?? (activeConversation?.peer?.id === message.senderId ? activeChat?.avatarUrl : null),
-          link: channel ? activeChat?.link : mine ? selfProfile?.link : profile?.link || contact?.link || groupMembersById.get(message.senderId)?.link || (activeConversation?.peer?.id === message.senderId ? activeConversation.peer.link : undefined)
+          link: channel ? activeConversation?.channel?.link ?? activeChat?.link : mine ? selfProfile?.link : profile?.link || contact?.link || groupMembersById.get(message.senderId)?.link || (activeConversation?.peer?.id === message.senderId ? activeConversation.peer.link : undefined)
         }
       };
     });
@@ -253,7 +279,7 @@ export function createMessageCallbacks(sources: MessageCallbackSources): Pick<Ch
     const { forwardPickerMessages, setForwardDraft, forwardPickerMode, setForwardPickerMessages } = sources.page.messageInteraction;
     const { setReplyToMessageId } = sources.page.composerInteraction;
     const { setStoryReplyTarget } = sources.page.storyDraft;
-    const { setMessageText, selectedSearchTargetRef, selectedLinkRef, setSelectedLink } = sources.page.selection;
+    const { selectedSearchTargetRef, selectedLinkRef, setSelectedLink } = sources.page.selection;
     const { setPendingImage, setPendingVideo, setPendingAudio, setPendingFile, setPendingMediaBatch } = sources.page.attachmentDraft;
     const { clearSelectionMode } = sources.messageActions;
 
@@ -261,9 +287,10 @@ export function createMessageCallbacks(sources: MessageCallbackSources): Pick<Ch
     setForwardDraft({ link: recipient.link, chatType: recipient.chatType, share: forwardPickerMode === "share", messages: forwardPickerMessages });
     setForwardPickerMessages(null);
     clearSelectionMode();
-    cancelEditMode(); setReplyToMessageId(null); setStoryReplyTarget(null); setMessageText("");
+    if (sources.page.composerInteraction.editTarget) cancelEditMode();
+    setReplyToMessageId(null); setStoryReplyTarget(null);
     setPendingImage(null); setPendingVideo(null); setPendingAudio(null); setPendingFile(null); setPendingMediaBatch(null);
-    selectedSearchTargetRef.current = { link: recipient.link, chatType: recipient.chatType, isBot: false };
+    selectedSearchTargetRef.current = { link: recipient.link, chatType: recipient.chatType, isBot: recipient.isBot === true };
     selectedLinkRef.current = recipient.link;
     setSelectedLink(recipient.link);
     router.replace(`/app?chat=${encodeURIComponent(recipient.link)}&chatType=${recipient.chatType}`, { scroll: false });
@@ -272,15 +299,94 @@ export function createMessageCallbacks(sources: MessageCallbackSources): Pick<Ch
   async function deleteMessage(messageId: string): ReturnType<ChatPageCallbacks["deleteMessage"]> {
     const { activeChat } = sources.active;
     const { setErrorText, t } = sources.page;
+    const { selfId } = sources.page.account;
     const { removingMessageIds, setRemovingMessageIds, setDeletingShift } = sources.page.messageInteraction;
     const { setMessageHelperId } = sources.page.appearance;
     const { messages, activeConversationRef, setMessages } = sources.page.conversation;
     const { selectedLinkRef } = sources.page.selection;
-    const { animateDeleteMessage, syncConversationCacheMessages } = sources.messageActions;
+    const { animateDeleteMessage, syncConversationCacheMessages, updateLastMessagePreviewAfterDelete } = sources.messageActions;
     const { clearMessageDeletedTombstone } = sources.elements;
     const { deleteAnimationTimersRef } = sources.elements.conversationElement;
 
-    return deleteMessageAction({ activeChat, removingMessageIds, setErrorText, setMessageHelperId, messages, animateDeleteMessage, clearMessageDeletedTombstone, deleteAnimationTimersRef, setRemovingMessageIds, setDeletingShift, syncConversationCacheMessages, selectedLinkRef, activeConversationRef, setMessages, t }, messageId);
+    if (!activeChat || removingMessageIds.has(messageId)) return;
+    const target = messages.find((item) => item.id === messageId || item.localId === messageId);
+    const runDelete = (mode: "mine" | "everyone") =>
+      deleteMessageAction({ selfId, activeChat, removingMessageIds, setErrorText, setMessageHelperId, messages, animateDeleteMessage, clearMessageDeletedTombstone, deleteAnimationTimersRef, setRemovingMessageIds, setDeletingShift, syncConversationCacheMessages, updateLastMessagePreviewAfterDelete, selectedLinkRef, activeConversationRef, setMessages, t }, target?.id ?? messageId, mode);
+
+    if (target?.sendFailure || messageId.startsWith("optimistic:") ||
+        (target?.pending && isQueuedMessage(target.senderId, (activeChat.chatType ?? "direct") + ":" + activeChat.link, target.id))) {
+      return runDelete("everyone");
+    }
+
+    setMessageHelperId(null);
+    const chatType = activeChat.chatType ?? "direct";
+    const isSecret = activeChat.link.startsWith("secret-");
+    const conv = activeConversationRef.current;
+    const isMine = Boolean(target && selfId && target.senderId === selfId);
+
+    if (isSecret) {
+      requestDeleteConfirm({
+        title: t("Удалить секретный чат?"),
+        description: t("Удаление сообщения в секретном чате закроет его у обоих участников."),
+        actionLabel: t("Удалить"),
+        onAction: () => { void runDelete("everyone"); },
+      });
+      return;
+    }
+
+    if (chatType === "saved") {
+      requestDeleteConfirm({
+        title: t("Удалить сообщение?"),
+        description: t("Сообщение будет удалено из Избранного."),
+        actionLabel: t("Удалить"),
+        onAction: () => { void runDelete("everyone"); },
+      });
+      return;
+    }
+
+    if (chatType === "eclipse") {
+      requestDeleteConfirm({
+        title: t("Удалить сообщение?"),
+        description: t("Сообщение будет удалено только у вас."),
+        actionLabel: t("Удалить у себя"),
+        onAction: () => { void runDelete("mine"); },
+      });
+      return;
+    }
+
+    const canDeleteForEveryone =
+      chatType === "direct"
+        ? true
+        : chatType === "group"
+          ? isMine || conv?.group?.myRole === "owner" || Boolean(conv?.group?.myCanDeleteForeignMessages)
+          : isMine || Boolean(
+              conv?.channel?.isOwner ||
+              (selfId && conv?.channel?.ownerId === selfId) ||
+              (conv?.channel?.myRole === "admin" && conv?.channel?.myCanDeleteForeignMessages),
+            );
+
+    if (canDeleteForEveryone) {
+      requestDeleteConfirm({
+        title: t("Удалить сообщение?"),
+        description: t("Вы можете удалить сообщение только у себя или у всех участников чата."),
+        actionLabel: t("Удалить у себя"),
+        onAction: () => { void runDelete("mine"); },
+        extraActions: [
+          {
+            label: t("Удалить у всех"),
+            onClick: () => { void runDelete("everyone"); },
+          },
+        ],
+      });
+      return;
+    }
+
+    requestDeleteConfirm({
+      title: t("Удалить сообщение?"),
+      description: t("Сообщение будет удалено только у вас."),
+      actionLabel: t("Удалить у себя"),
+      onAction: () => { void runDelete("mine"); },
+    });
   }
 
   function buildEditTarget(message: DecryptedMessage, parsed: ParsedMessageContent): EditTarget | null {

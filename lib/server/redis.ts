@@ -1,10 +1,15 @@
 import Redis from "ioredis";
 import { createRemoteRedis } from "./redis-adapter";
+import { memorySecuritySession, type SecuritySessionCommand, type SecuritySessionResult } from "./session-security-state";
 
 const globalForRedis = globalThis as unknown as { redis?: Redis };
 const globalForMemoryRedis = globalThis as unknown as { __memoryRedisStore?: Map<string, string> };
 
 export type RedisLike = {
+  securitySession: (command: SecuritySessionCommand) => Promise<SecuritySessionResult>;
+  appendRealtime: (users: string[], envelope: string) => Promise<void>;
+  take: (key: string) => Promise<string | null>;
+  enqueuePush: (job: string) => Promise<void>;
   get: (key: string) => Promise<string | null>;
   mget: (...keys: string[]) => Promise<Array<string | null>>;
   set: (key: string, value: string, ...args: Array<string | number>) => Promise<"OK">;
@@ -30,7 +35,7 @@ export type RedisLike = {
 function createMemoryRedis(): RedisLike {
   const store = globalForMemoryRedis.__memoryRedisStore ?? new Map<string, string>();
   globalForMemoryRedis.__memoryRedisStore = store;
-
+  
   const globalForExpirations = globalThis as unknown as { __memoryRedisExpirations?: Map<string, number> };
   const expirations = globalForExpirations.__memoryRedisExpirations ?? new Map<string, number>();
   globalForExpirations.__memoryRedisExpirations = expirations;
@@ -64,6 +69,22 @@ function createMemoryRedis(): RedisLike {
   };
 
   return {
+    async securitySession(command) { return memorySecuritySession(store, expirations, command); },
+    async enqueuePush(job) { await this.rpush("realtime:v1:push:development", job); },
+    async take(key) {
+      cleanup(key);
+      const value = store.get(key) ?? null;
+      store.delete(key); expirations.delete(key);
+      return value;
+    },
+    async appendRealtime(users, envelope) {
+      for (const user of users) {
+        const key = `realtime:v1:development:${user}`;
+        const list = parseList(store.get(key));
+        store.set(key, JSON.stringify([...list, envelope].slice(-512)));
+        expirations.set(key, Date.now() + 86400000);
+      }
+    },
     async appendBoundedEvent(key, counterKey, json, seconds, maxCount, maxBytes) {
       cleanup(key); cleanup(counterKey);
       const event = JSON.parse(json);

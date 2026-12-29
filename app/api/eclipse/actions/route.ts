@@ -4,9 +4,10 @@ import { z } from "zod";
 import { requireUserFromRequest } from "@/lib/server/auth";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { applyCors, handleOptions, HttpError, jsonError, jsonOk } from "@/lib/server/http";
-import { restrictAccountLoginsForSecurity } from "@/lib/server/account-security";
+import { reviewLoginSession } from "@/lib/server/login-security";
+import { publicSessionId, publicSystemPayload } from "@/lib/server/session-identifiers";
+import { withAccountSecurityWrite } from "@/lib/server/account-security-write";
 import {
-  notifyEclipseSecurityRecommendation,
   sendEclipseSystemMessage,
 } from "@/lib/server/eclipse-bot";
 import { destroySessionById, listSessionsForUser } from "@/lib/server/session";
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
         id: true,
         systemPayload: true,
         senderId: true,
+        createdAt: true,
       },
     });
 
@@ -54,25 +56,24 @@ export async function POST(req: NextRequest) {
     }
 
     const actionType = action.action as EclipseMessageActionType;
+    // Legacy notifications used a bulk-action label. A login notification must
+    // always terminate only the device which generated that notification.
+    if (payload.eventType === "new_login" && ["not_me", "terminate_session", "terminate_sessions", "terminate_other_sessions"].includes(actionType)) {
+      if (!payload.metadata?.sessionId) throw new HttpError(400, "Устройство не указано");
+      const result = await reviewLoginSession(user.id, currentSessionId, publicSessionId(payload.metadata.sessionId), actionType === "not_me" ? "reject" : "terminate");
+      const res = jsonOk({ ...result, handled: true, action: "terminate_session" });
+      ensureCsrfCookie(req, res); return applyCors(req, res);
+    }
     let handled = false;
     let redirectTo: string | undefined;
 
     if (actionType === "not_me") {
-      const foreignSessionId = payload.metadata?.sessionId;
-      if (foreignSessionId && foreignSessionId !== currentSessionId) {
-        await destroySessionById(foreignSessionId);
-      }
-      await restrictAccountLoginsForSecurity(user.id);
-      await notifyEclipseSecurityRecommendation(user.id);
-      handled = true;
-      redirectTo = "/app?settings=security&section=2fa";
+      throw new HttpError(400, "Действие недоступно");
     } else if (actionType === "terminate_sessions" || actionType === "terminate_other_sessions") {
-      const sessions = await listSessionsForUser(user.id);
-      await Promise.all(
-        sessions
-          .filter((item) => item.sessionId !== currentSessionId)
-          .map((item) => destroySessionById(item.sessionId)),
-      );
+      await withAccountSecurityWrite(user.id, currentSessionId, async () => {
+        const sessions = await listSessionsForUser(user.id);
+        await Promise.all(sessions.filter(item => item.sessionId !== currentSessionId).map(item => destroySessionById(item.sessionId)));
+      }, true);
       await sendEclipseSystemMessage({
         userId: user.id,
         payload: {
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
     }
 
     const updatedPayload: EclipseSystemPayload = {
-      ...payload,
+      ...publicSystemPayload(payload),
       actions: [],
     };
 
@@ -115,7 +116,7 @@ export async function POST(req: NextRequest) {
         fromLink: ECLIPSE_DIALOG_LINK,
         fromDisplayName: ECLIPSE_DIALOG_TITLE,
         systemPayload: updatedPayload,
-        createdAt: new Date().toISOString(),
+        createdAt: message.createdAt.toISOString(),
       },
     }).catch(() => {});
 

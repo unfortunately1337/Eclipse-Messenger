@@ -1,4 +1,4 @@
-export const GROUP_CALL_MAIN_LIMIT = 8;
+export const GROUP_CALL_MAIN_LIMIT = 12;
 export const GROUP_CALL_OVERFLOW_ROW = 72;
 
 export function orderedGroupCallIds(ids: string[], previous: string[]) {

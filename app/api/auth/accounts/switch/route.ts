@@ -1,3 +1,4 @@
+import { otherSessions } from "@/lib/server/connected-accounts";
 import { readJsonBody } from "@/lib/server/request-body";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -6,7 +7,6 @@ import { applyCors, handleOptions, HttpError, jsonError, jsonOk } from "@/lib/se
 import { prisma } from "@/lib/server/prisma";
 import {
   getSessionFromRequest,
-  getSecondarySessionFromRequest,
   swapAccountSessions,
 } from "@/lib/server/session";
 
@@ -20,14 +20,12 @@ export async function POST(req: NextRequest) {
     const body = await readJsonBody(req).catch(() => ({}));
     const { targetUserId } = switchSchema.parse(body);
 
-    const primarySession = await getSessionFromRequest(req);
+    const [primarySession, linked] = await Promise.all([
+      getSessionFromRequest(req),
+      otherSessions(req),
+    ]);
     if (!primarySession) {
       throw new HttpError(401, "Требуется авторизация");
-    }
-
-    const secondarySession = await getSecondarySessionFromRequest(req);
-    if (!secondarySession) {
-      throw new HttpError(400, "Второй аккаунт не подключен");
     }
 
     if (targetUserId && primarySession.data.userId === targetUserId) {
@@ -36,7 +34,8 @@ export async function POST(req: NextRequest) {
       return applyCors(req, res);
     }
 
-    if (targetUserId && targetUserId !== secondarySession.data.userId) {
+    const secondarySession = linked.find(s => s.data.userId !== primarySession.data.userId && (!targetUserId || s.data.userId === targetUserId));
+    if (!secondarySession) {
       throw new HttpError(400, "Указанный аккаунт не найден среди подключенных");
     }
 
@@ -45,7 +44,7 @@ export async function POST(req: NextRequest) {
       select: { id: true },
     });
     if (!targetUser) {
-      throw new HttpError(404, "Второй аккаунт не найден");
+      throw new HttpError(404, "Аккаунт не найден");
     }
 
     const res = jsonOk({
@@ -54,7 +53,7 @@ export async function POST(req: NextRequest) {
     });
 
     ensureCsrfCookie(req, res);
-    swapAccountSessions(res, secondarySession.sessionId, primarySession.sessionId, secondarySession.data.userId);
+    swapAccountSessions(res, secondarySession.sessionId, primarySession.sessionId, secondarySession.data.userId, secondarySession.slot);
     return applyCors(req, res);
   } catch (error) {
     return applyCors(req, jsonError(error));

@@ -13,20 +13,17 @@ export function useChatSelectionState(requestedChatLink: string | null) {
   const selectedLinkRef = useRef<string | null>(requestedChatLink);
   const selectedSearchTargetRef = useRef<{ link: string; chatType: ConversationChatType; isBot?: boolean } | null>(null);
   const selectedLinkChangedAtRef = useRef(0);
-  const [messageText, setMessageText] = useState("");
   return {
     selectedLink,
     setSelectedLink,
     selectedLinkRef,
     selectedSearchTargetRef,
     selectedLinkChangedAtRef,
-    messageText,
-    setMessageText
   };
 }
 
 export function useConversationState() {
-  const [composerPickerTab, setComposerPickerTab] = useState<"emoji" | "stickers" | "gif">("emoji");
+  const [composerPickerTab, setComposerPickerTab] = useState<"emoji" | "stickers">("emoji");
   const [stickerPickerPackId, setStickerPickerPackId] = useState<string>("all");
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -285,7 +282,7 @@ export function useConversationElementRefs() {
   const activeVideoDeviceIdRef = useRef<string | null>(null);
   const videoCameraSwitchInProgressRef = useRef(false);
   const skipMicTapRef = useRef(false);
-  const pusherRef = useRef<{ disconnect: () => void } | null>(null);
+  const realtimeRef = useRef<{ disconnect: () => void } | null>(null);
   const realtimeSelfIdRef = useRef<string | null>(null);
   const decryptedPreviewFingerprintRef = useRef<Record<string, string>>({});
   const peerPublicKeyByLinkRef = useRef<Record<string, string>>({});
@@ -325,7 +322,7 @@ export function useConversationElementRefs() {
     activeVideoDeviceIdRef,
     videoCameraSwitchInProgressRef,
     skipMicTapRef,
-    pusherRef,
+    realtimeRef,
     realtimeSelfIdRef,
     decryptedPreviewFingerprintRef,
     peerPublicKeyByLinkRef,
@@ -405,12 +402,12 @@ export function useConversationRequestRefs() {
   const conversationRequestSeqRef = useRef(0);
   const listCacheHydratedRef = useRef(false);
   const inflightHydrationRef = useRef<Set<string>>(new Set());
-  const inflightChatListRequestKeyRef = useRef<string | null>(null);
+  const inflightChatListRequestsRef = useRef(new Map<string, Promise<void>>());
   const loadingMoreChatsRef = useRef(false);
   const openConversationInFlightRef = useRef<Map<string, number>>(new Map());
   const lastHandledSelectedLinkRef = useRef<string | null>(null);
   const openConversationRef = useRef<
-    (link: string, options?: { force?: boolean; revalidate?: boolean; chatType?: ConversationChatType }) => Promise<void>
+    (link: string, options?: import("../open-conversation").OpenConversationOptions) => Promise<void>
   >(async () => { });
   const loadOlderMessagesRef = useRef<(() => Promise<void>) | null>(null);
   const preservingHistoryScrollRef = useRef(false);
@@ -431,7 +428,7 @@ export function useConversationRequestRefs() {
     conversationRequestSeqRef,
     listCacheHydratedRef,
     inflightHydrationRef,
-    inflightChatListRequestKeyRef,
+    inflightChatListRequestsRef,
     loadingMoreChatsRef,
     openConversationInFlightRef,
     lastHandledSelectedLinkRef,
@@ -454,7 +451,7 @@ export function useConversationRequestRefs() {
   };
 }
 
-export function useRealtimeHandlerRefs(decryptMessageWithRecovery: (params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; }) => Promise<string>, ensureOwnE2EReady: (options?: { allowPrompt?: boolean | undefined; } | undefined) => Promise<{ privateKey: CryptoKey; publicKeyBase64: string; privateKeyBase64: string | null; }>, ensureProfilesBatch: (userIds: string[]) => Promise<void>, ensureSharedKeyForMembers: (chatType: "group" | "channel", link: string, chatId: string, targetUserIds?: string[] | undefined) => Promise<{ version: number; added: number; failedVersions: number[]; } | null>, rotateSharedKey: (chatType: "group" | "channel", link: string, chatId: string) => Promise<{ version: number; keyBase64: string; createdAt: number; }>, readProfileFromCache: (userId: string) => import("@/app/app/(chats)/types").ProfileBatchItem | null, animateDeleteMessage: (messageId: string, link: string, chatType?: import("@/app/app/(chats)/types").ConversationChatType) => void, handleSecretChatExpired: (expiredChatId?: string | undefined) => void) {
+export function useRealtimeHandlerRefs(decryptMessageWithRecovery: (params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext; }) => Promise<string>, ensureOwnE2EReady: (options?: { allowPrompt?: boolean | undefined; } | undefined) => Promise<{ privateKey: CryptoKey; publicKeyBase64: string; privateKeyBase64: string | null; }>, ensureProfilesBatch: (userIds: string[]) => Promise<void>, ensureSharedKeyForMembers: (chatType: "group" | "channel", link: string, chatId: string, targetUserIds?: string[] | undefined) => Promise<{ version: number; added: number; failedVersions: number[]; } | null>, rotateSharedKey: (chatType: "group" | "channel", link: string, chatId: string) => Promise<{ version: number; keyBase64: string; createdAt: number; }>, readProfileFromCache: (userId: string) => import("@/app/app/(chats)/types").ProfileBatchItem | null, animateDeleteMessage: (messageId: string, link: string, chatType?: import("@/app/app/(chats)/types").ConversationChatType) => void, handleSecretChatExpired: (expiredChatId?: string | undefined) => void) {
   const decryptMessageWithRecoveryRef = useRef(decryptMessageWithRecovery);
   const ensureOwnE2EReadyRef = useRef(ensureOwnE2EReady);
   const ensureProfilesBatchRef = useRef(ensureProfilesBatch);

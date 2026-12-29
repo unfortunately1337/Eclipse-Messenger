@@ -78,7 +78,7 @@ export function createSecretChatCallbacks(sources: SecretChatCallbackSources): P
     void ensureCreateChatContacts(true);
   }
 
-  async function submitCreateSecretChat(): ReturnType<ChatPageCallbacks["submitCreateSecretChat"]> {
+  async function submitCreateSecretChat(options?: { codeword?: string }): ReturnType<ChatPageCallbacks["submitCreateSecretChat"]> {
     const { setErrorText, t, setProfileModalOpen } = sources.page;
     const { secretChatCreating, secretChatSelectedUserIds, secretChatLifetimeDays, secretChatLifetimeHours, secretChatLifetimeMinutes, setSecretChatCreating, secretChatTitle, secretChatCodeword, setSecretChatCodeword, setSecretChatExpiresAt, setSecretChatCreateOpen } = sources.page.secretChatDraft;
     const { chats, setChats, setActiveConversation, setMessages } = sources.page.conversation;
@@ -87,7 +87,7 @@ export function createSecretChatCallbacks(sources: SecretChatCallbackSources): P
     const { setDesktopDetailsPanelOpen } = sources.page.panels;
     const { setSelectedLink } = sources.page.selection;
 
-    return submitCreateSecretChatAction({ secretChatCreating, secretChatSelectedUserIds, setErrorText, t, chats, secretChatLifetimeDays, secretChatLifetimeHours, secretChatLifetimeMinutes, setSecretChatCreating, selfId, secretChatTitle, secretChatCodeword, setSecretChatCodeword, setChats, setSecretChatExpiresAt, setSecretChatCreateOpen, setProfileSubView, setProfileModalOpen, setDesktopDetailsPanelOpen, setSelectedLink, setActiveConversation, setMessages });
+    return submitCreateSecretChatAction({ secretChatCreating, secretChatSelectedUserIds, setErrorText, t, chats, secretChatLifetimeDays, secretChatLifetimeHours, secretChatLifetimeMinutes, setSecretChatCreating, selfId, secretChatTitle, secretChatCodeword: options?.codeword ?? secretChatCodeword, setSecretChatCodeword, setChats, setSecretChatExpiresAt, setSecretChatCreateOpen, setProfileSubView, setProfileModalOpen, setDesktopDetailsPanelOpen, setSelectedLink, setActiveConversation, setMessages });
   }
 
   return { savePublicLinkChange, acceptSecretChat, declineSecretChat, openSecretChatFromProfile, openSecretChatCreate, submitCreateSecretChat };

@@ -1,5 +1,8 @@
 "use client";
 
+import { DesktopDetailsPanel } from "./profile-surface-loaders";
+import { DeferredProfileSurface, ProfileChunkPending } from "./DeferredProfileSurface";
+
 import { customThemeChatBackground } from "@/lib/client/custom-chat-theme";
 import { NAVIGATION_TRANSITION } from "@/lib/client/panel-motion";
 
@@ -13,8 +16,6 @@ import { TelegramDoodleWallpaper } from "../../components/common/TelegramDoodleW
 
 import { ChatSidebar } from "../ChatSidebar";
 
-import { DesktopDetailsPanel } from "../DesktopDetailsPanel";
-
 import type { ChatPageStateModel } from "../controllers/useChatPageState";
 import type { ConversationActionsModel } from "../controllers/useConversationActions";
 import type { ActiveConversationModel } from "../controllers/useActiveConversation";
@@ -24,8 +25,10 @@ import { bindChatSidebar, type ChatSidebarSources } from "../bindings/ChatSideba
 import { ConversationScene, type ConversationSceneSources } from "./ConversationScene";
 import { bindDesktopDetailsPanel, type DesktopDetailsPanelSources } from "../bindings/DesktopDetailsPanel";
 
+import { bindOwnDesktopProfile } from "../bindings/OwnProfileSurface";
+
 export interface ChatWorkspaceOwnSources {
-  readonly page: Pick<ChatPageStateModel, "activeCustomTheme" | "liveBgPresetColors" | "transparentVisual" | "t"> & {
+  readonly page: Pick<ChatPageStateModel, "activeCustomTheme" | "liveBgPresetColors" | "transparentVisual" | "ownProfileSurface" | "t"> & {
     notificationAndContacts: Pick<ChatPageStateModel["notificationAndContacts"], "liveBackgroundPreset" | "liveBackgroundOpacity">;
     messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "forwardPickerMessages" | "forwardPickerMode" | "setForwardPickerMessages">;
     panels: Pick<ChatPageStateModel["panels"], "isDesktop" | "desktopDetailsPanelOpen">;
@@ -40,7 +43,7 @@ export interface ChatWorkspaceOwnSources {
 export type ChatWorkspaceSources = ChatWorkspaceOwnSources & ChatSidebarSources & ConversationSceneSources & DesktopDetailsPanelSources;
 
 export function ChatWorkspace({ sources }: { sources: ChatWorkspaceSources }) {
-  const { activeCustomTheme, liveBgPresetColors, transparentVisual, t } = sources.page;
+  const { activeCustomTheme, liveBgPresetColors, transparentVisual, ownProfileSurface, t } = sources.page;
   const { liveBackgroundPreset, liveBackgroundOpacity } = sources.page.notificationAndContacts;
   const { forwardPickerMessages, forwardPickerMode, setForwardPickerMessages } = sources.page.messageInteraction;
   const { isDesktop, desktopDetailsPanelOpen } = sources.page.panels;
@@ -48,8 +51,16 @@ export function ChatWorkspace({ sources }: { sources: ChatWorkspaceSources }) {
   const { chooseForwardRecipient } = sources.callbacks;
   const { currentChatWallpaper, currentChatWallpaperPosY } = sources.active;
   const { canUseDesktopDetailsPanel } = sources.presentation;
+  const detailsOpen = canUseDesktopDetailsPanel && desktopDetailsPanelOpen;
+  const { selfId, selfProfile } = sources.page.account;
+  const target = sources.page.panels.inspectedDetailsEntity;
+  // The target link is available before the profile request finishes.
+  const ownProfile = detailsOpen && target?.type === "direct" && Boolean(
+    selfProfile?.link && selfId && target.link.toLowerCase() === selfProfile.link.toLowerCase()
+  );
+  const ownDetailsOpen = isDesktop && ownProfileSurface.open && !ownProfile;
   return (
-    <div className="relative h-full min-h-0 w-full max-w-full overflow-hidden bg-[#0e0e10] dark:bg-[#0e0e10]">
+    <div data-chat-has-wallpaper={Boolean(currentChatWallpaper || activeCustomTheme?.backgroundMode === "image") || undefined} className="relative h-full min-h-0 w-full max-w-full overflow-hidden bg-[#0e0e10] dark:bg-[#0e0e10]">
       <TelegramDoodleWallpaper patternEnabled={activeCustomTheme?.backgroundMode !== "image"} backgroundOverride={activeCustomTheme ? customThemeChatBackground(activeCustomTheme) : undefined} presetColors={liveBgPresetColors} presetId={activeCustomTheme ? "none" : liveBackgroundPreset} opacity={liveBackgroundOpacity} />
       <AnimatePresence>{forwardPickerMessages && <ForwardRecipientPicker desktop={isDesktop} transparentVisual={transparentVisual} title={forwardPickerMode === "share" ? t("Отправить") : t("Переслать")} recipients={forwardRecipients} onClose={() => setForwardPickerMessages(null)} onSelect={chooseForwardRecipient} />}</AnimatePresence>
       {/* Full-screen Custom Chat Wallpaper Layer replacing doodle for the active chat */}
@@ -75,11 +86,16 @@ export function ChatWorkspace({ sources }: { sources: ChatWorkspaceSources }) {
           </motion.div>
         ) : null}
       </AnimatePresence>
-      <AnimatedChatLayout detailsOpen={canUseDesktopDetailsPanel && desktopDetailsPanelOpen}>
-        <ChatSidebar {...bindChatSidebar(sources)} />
+      <AnimatedChatLayout detailsOpen={detailsOpen && !ownProfile}>
+        <ChatSidebar {...bindChatSidebar(sources)} ownProfileOpen={ownProfile || ownProfileSurface.open} />
 
         <ConversationScene sources={sources} />
-        <DesktopDetailsPanel {...bindDesktopDetailsPanel(sources)} desktopDetailsPanelOpen={canUseDesktopDetailsPanel && desktopDetailsPanelOpen} />
+        <DeferredProfileSurface open={detailsOpen} pending={() => <ProfileChunkPending desktop own={ownProfile} label={t("Загрузка...")} closeLabel={t(ownProfile ? "Назад" : "Закрыть")} onClose={() => sources.page.panels.setDesktopDetailsPanelOpen(false)} />}>
+          {() => <DesktopDetailsPanel details={detailsOpen ? { ...bindDesktopDetailsPanel(sources), ownProfile } : null} />}
+        </DeferredProfileSurface>
+        <DeferredProfileSurface key={ownProfileSurface.scopeKey} open={ownDetailsOpen} pending={() => <ProfileChunkPending desktop own label={t("Загрузка...")} closeLabel={t("Назад")} onClose={ownProfileSurface.closeSurface} />}>
+          {() => <DesktopDetailsPanel details={ownDetailsOpen ? bindOwnDesktopProfile(bindDesktopDetailsPanel(sources), ownProfileSurface) : null} />}
+        </DeferredProfileSurface>
       </AnimatedChatLayout>
     </div>
   );

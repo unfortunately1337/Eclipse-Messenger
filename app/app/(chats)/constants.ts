@@ -36,11 +36,12 @@ export const DEFAULT_SETTINGS_PRIVACY: SettingsPrivacyState = {
   showInGlobalSearch: true,
   allowProfileLink: true,
   allowGroupAdd: true,
+  showNewGifts: true,
+  showMoonBalance: false,
   firstMessagePolicy: "all",
   callPolicy: "all",
   callAllowUserIds: [],
   callDenyUserIds: [],
-  newChatAutoDeleteDays: null,
   autoDeleteReadMessages: false,
   hideUsername: false,
   presenceExceptionUserIds: [],
@@ -59,7 +60,6 @@ export const SETTINGS_PRIVACY_DETAIL_TITLES: Record<string, string> = {
   allowGroupAdd: "Добавление в группы",
   firstMessagePolicy: "Новые сообщения",
   callPolicy: "Звонки",
-  newChatAutoDeleteDays: "Удаление новых чатов",
   autoDeleteReadMessages: "Удаление прочитанного",
 };
 
@@ -70,8 +70,7 @@ export const DEFAULT_CHAT_UI_SETTINGS: ChatUiSettings = {
 };
 
 export const SETTINGS_LIVE_PRESETS: Array<{ id: LiveBackgroundNeatPreset; label: string; colors: string; icon: string }> = [
-  { id: "none", label: "Стандарт", colors: "linear-gradient(135deg,#ffffff,#e4e4e7)", icon: "🌗" },
-  { id: "neon", label: "Неон", colors: "linear-gradient(135deg,#8b5cf6,#a855f7)", icon: "🔮" },
+  { id: "none", label: "Стандарт", colors: "var(--default-message-gradient, linear-gradient(135deg,#a78bfa,#7c4edc))", icon: "🌗" },
   { id: "emerald", label: "Изумруд", colors: "linear-gradient(135deg,#22c55e,#16a34a)", icon: "🌿" },
   { id: "ocean", label: "Океан", colors: "linear-gradient(135deg,#38bdf8,#0284c7)", icon: "🌊" },
   { id: "midnight", label: "Полночь", colors: "linear-gradient(135deg,#6366f1,#4f46e5)", icon: "🌙" },
@@ -94,6 +93,7 @@ export const REACTION_EMOJIS = [
 
 export const QUICK_HOVER_REACTIONS = [
   "\u2764\uFE0F",
+  "🤡",
   "\u{1F621}",
   "\u{1F602}",
   "\u{1F62D}",

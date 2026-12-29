@@ -197,7 +197,8 @@ export async function POST(req: NextRequest, { params }: Params) {
       const currentMembers = await tx.groupMember.findMany({ where: { groupId: group.id }, select: { userId: true, role: true } });
       const currentIds = new Set(currentMembers.map(m => m.userId));
       currentIds.add(group.ownerId);
-      if (!currentIds.has(user.id) || (hasExistingKey && !(currentMembers.some(m => m.userId === user.id && (m.role === "owner" || m.role === "admin"))))) throw new HttpError(403, "Недостаточно прав для ротации ключей");
+      const txHasExistingKey = Boolean(await tx.groupE2EKey.findFirst({ where: { groupId: group.id }, select: { id: true } }));
+      if (!currentIds.has(user.id) || (txHasExistingKey && !(currentMembers.some(m => m.userId === user.id && (m.role === "owner" || m.role === "admin"))))) throw new HttpError(403, "Недостаточно прав для ротации ключей");
       // Reject a stale recipient snapshot; do not publish an epoch already known to a removed member.
       if (payload.keys.some(k => !currentIds.has(k.userId))) throw new HttpError(409, "Состав чата изменился. Повторите отправку.");
       const latest = await tx.groupE2EKey.findFirst({

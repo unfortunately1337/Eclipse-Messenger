@@ -25,6 +25,7 @@ export type ChatSummary = {
   contactAlias?: string | null;
   canSendMessages?: boolean;
   isBot?: boolean;
+  isUnavailable?: boolean;
   secondaryLinks?: string[];
   chatType?: ConversationChatType;
   conversationId: string;
@@ -130,6 +131,7 @@ export type MessageReadViewer = {
 };
 
 export type EncryptedMessage = {
+  systemPayload?: EclipseSystemPayload | null;
   botReplyMarkup?: BotReplyMarkup;
   id: string;
   senderId: string;
@@ -184,7 +186,7 @@ export type DecryptedMessage = {
   reactions?: ReactionSummary[];
   readBy?: MessageReadViewer[];
   pending?: boolean;
-  sendFailure?: { kind: "rate_limit"; retryAt: number };
+  sendFailure?: { kind: "rate_limit" | "delivery"; retryAt: number };
 };
 
 export type SelfProfile = {
@@ -206,7 +208,7 @@ export type SelfProfile = {
   secondaryLinks?: string[];
 };
 
-export type SettingsPanelView = "main" | "edit" | "privacy" | "security" | "security-totp" | "security-totp-disable" | "security-password" | "chats" | "sessions" | "qr" | "scan-qr" | "storage" | "custom-theme" | "language";
+export type SettingsPanelView = "folders" | "main" | "edit" | "privacy" | "security" | "security-totp" | "security-totp-disable" | "security-password" | "security-email" | "chats" | "sessions" | "qr" | "scan-qr" | "storage" | "custom-theme" | "language" | "moons";
 
 export type SettingsProfileDetails = SelfProfile & {
   description?: string | null;
@@ -246,12 +248,13 @@ export type SettingsPrivacyState = {
   showInGlobalSearch: boolean;
   allowProfileLink: boolean;
   allowGroupAdd: boolean;
+  showNewGifts: boolean;
+  showMoonBalance: boolean;
   firstMessagePolicy: "all" | "contacts" | "none";
   callPolicy: "all" | "contacts" | "none";
   callAllowUserIds: string[];
   callDenyUserIds: string[];
   callExceptionUsers?: SettingsPrivacyUser[];
-  newChatAutoDeleteDays: 1 | 7 | 30 | null;
   autoDeleteReadMessages: boolean;
   hideUsername: boolean;
   presenceExceptionUserIds: string[];
@@ -271,7 +274,6 @@ export type SettingsPrivacyDetail =
   | "allowGroupAdd"
   | "callPolicy"
   | "firstMessagePolicy"
-  | "newChatAutoDeleteDays"
   | "autoDeleteReadMessages";
 
 export type SettingsSessionItem = {
@@ -314,14 +316,16 @@ export type StoryViewerItem = {
   link: string;
   displayName: string;
   avatarUrl?: string | null;
-  viewedAt: string;
+  viewedAt: string | null;
   liked?: boolean;
+  onlineUntil?: number;
 };
 
 export type StoryViewerStats = {
   storyId: string;
   viewsCount: number;
   viewers: StoryViewerItem[];
+  recentViewers: StoryViewerItem[];
 };
 
 export type StoryReplyTarget = {
@@ -365,6 +369,8 @@ export type EclipseSystemMessagePayload = {
 };
 
 export type ConversationResponse = {
+  /** Client-only pin observed when this snapshot was loaded; never trust a wire value. */
+  clientTrustedPeerFingerprint?: string;
   secretCrypto?: { version: number; ownKeyId: string | null; ownPublicKey: string | null };
   chatType?: ConversationChatType;
   conversationId: string | null;
@@ -410,6 +416,7 @@ export type ConversationResponse = {
     myRole?: string;
     myCanChangeReactions?: boolean;
     myCanPinMessages?: boolean;
+    myCanDeleteForeignMessages?: boolean;
     myCanStartVideoChat?: boolean;
     createdAt?: string;
     myJoinedAt?: string;
@@ -521,6 +528,8 @@ export type ChannelModalData = {
   subscribers?: any[];
 };
 
+export type ProfileTab = "gifts" | "members" | "media" | "files" | "voice" | "links" | "music";
+
 export type ProfilePreview = {
   isBot?: boolean;
   id: string;
@@ -611,6 +620,8 @@ export type ContactResponse = {
 
 export type RealtimeMessagePayload = {
   chatType?: ConversationChatType;
+  conversationId?: string;
+  fromAvatarUrl?: string | null;
   id: string;
   senderId: string;
   fromLink: string;
@@ -740,7 +751,7 @@ export type RealtimeReactionPayload = {
 };
 
 export type RealtimeChatDeletedPayload = {
-  chatType?: "direct";
+  chatType?: "direct" | "saved" | "eclipse";
   fromUserId: string;
   fromLink: string;
 };
@@ -776,23 +787,11 @@ export type EditTarget = {
   mimeType?: string;
 };
 
-export type PusherFactory = new (
-  key: string,
-  options: Record<string, unknown>,
-) => {
-  subscribe: (name: string) => {
-    bind: (eventName: string, callback: (payload: unknown) => void) => void;
-    members?: { each: (fn: (member: { id: string }) => void) => void };
-  };
-  disconnect: () => void;
-  connection?: { state?: string; bind: (eventName: string, callback: () => void) => void };
-};
-
 export type ParsedMessageContent =
   | { kind: "text"; text: string; isSingleEmoji?: boolean; isOnlyEmojis?: boolean; emojiCount?: number }
   | { kind: "story_reply"; text: string; authorName: string; storyId?: string; previewText?: string; isOwn?: boolean }
   | { kind: "image"; src: string; caption: string; preview?: string; aspectRatio?: number }
-  | { kind: "poll"; question: string; options: string[]; quizMode: boolean; correctOptionIndex: number | null; expiresAt: string | null }
+  | { kind: "poll"; items: import("@/lib/poll").PollAttachment[]; correctIndices: number[]; multiple: boolean; allowChange: boolean; question: string; options: string[]; quizMode: boolean; correctOptionIndex: number | null; expiresAt: string | null }
   | { kind: "album"; items: Array<{ src: string; kind: "image" | "video"; durationMs?: number; mode?: string; preview?: string }>; caption: string }
   | { kind: "sticker"; src: string; source?: "greeting_button" | "picker"; emoji?: string }
   | { kind: "voice"; src: string; durationMs: number; waveform?: number[] }
@@ -823,7 +822,6 @@ export type LottiePlayerApi = {
 };
 
 export interface Window {
-  Pusher?: PusherFactory;
   stickerLottieInstances?: Record<string, LottiePlayerApi>;
   isLottieScriptLoading?: boolean;
 }
@@ -864,10 +862,10 @@ export type StoryFeedCacheSnapshot = {
   stories: StoryFeedGroup[];
 };
 
-export type BooleanPrivacyDetail = Exclude<SettingsPrivacyDetail, "callPolicy" | "onlineVisibility" | "lastSeenVisibility" | "firstMessagePolicy" | "newChatAutoDeleteDays">;
+export type BooleanPrivacyDetail = Exclude<SettingsPrivacyDetail, "callPolicy" | "onlineVisibility" | "lastSeenVisibility" | "firstMessagePolicy">;
 export type BooleanPrivacyField = keyof Pick<SettingsPrivacyState, "showTyping" | "showMediaActivity" | "showReadReceipts" | "allowUsernameSearch" | "showInGlobalSearch" | "allowProfileLink" | "allowGroupAdd" | "autoDeleteReadMessages">;
 
-export type ActivityIndicatorKind = "typing" | "pulse";
+export type ActivityIndicatorKind = "typing" | "recording" | "pulse";
 export type ChatActionPanelIcon = "copy" | "error" | "trash" | "success";
 export type ChatActionPanelState = {
   id: number;

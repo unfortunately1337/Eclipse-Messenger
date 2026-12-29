@@ -1,3 +1,4 @@
+import { accountSlot } from "@/lib/server/connected-accounts";
 import { readJsonBody } from "@/lib/server/request-body";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (isAddingAccount && existingSession && (!data.userId || existingSession.data.userId !== data.userId)) {
-        setSecondarySessionCookie(res, existingSession.sessionId);
+        setSecondarySessionCookie(res, existingSession.sessionId, await accountSlot(req, existingSession.data.userId, data.userId));
         clearAddAccountCookie(res);
       }
       return applyCors(req, res);

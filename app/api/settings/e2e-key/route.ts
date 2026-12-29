@@ -5,6 +5,8 @@ import { requireUserFromRequest } from "@/lib/server/auth";
 import { ensureCsrfCookie, verifyCsrf } from "@/lib/server/csrf";
 import { HttpError, applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
 import { getUserPublicKey, setUserPrivateKeyBackup, setUserPublicKey } from "@/lib/server/e2e-key";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { assertSessionCanUseSensitiveSettings } from "@/lib/server/session";
 import {
   isValidBase64Canonical,
   isValidPublicKeyBase64,
@@ -44,7 +46,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     verifyCsrf(req);
-    const { user } = await requireUserFromRequest(req);
+    const { user, sessionData } = await requireUserFromRequest(req);
+    assertSessionCanUseSensitiveSettings(sessionData);
+    await enforceRateLimit({ key: `e2e-key:write:${user.id}`, limit: 30, windowSeconds: 60 });
     const rawBody = new TextDecoder().decode(await readRequestBody(req, 128 * 1024));
     if (!rawBody.trim()) {
       throw new HttpError(400, "Некорректное тело запроса");

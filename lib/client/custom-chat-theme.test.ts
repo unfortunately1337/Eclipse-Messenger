@@ -193,3 +193,15 @@ it("retains the previous theme and backup if the authoritative write fails", () 
     expect(browser.dispatchEvent).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); }
 });
+
+it("keeps glass messages opt-in and preserves them across appearance edits", () => {
+  themeStorageFixture();
+  try {
+    expect(loadLiveBackgroundSettings().glassMessages).toBe(false);
+    updateLiveBackgroundSettings({ glassMessages: true });
+    updateLiveBackgroundSettings({ transparentVisual: false });
+    expect(loadLiveBackgroundSettings()).toMatchObject({glassMessages: true, transparentVisual: false});
+    updateLiveBackgroundSettings({ glassMessages: false });
+    expect(loadLiveBackgroundSettings().glassMessages).toBe(false);
+  } finally { vi.unstubAllGlobals(); }
+});

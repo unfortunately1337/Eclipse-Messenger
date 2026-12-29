@@ -1,3 +1,6 @@
+import { visibleMessageSql } from "@/lib/server/message-visibility";
+import { readSavedGiftReceipt, SAVED_GIFT_RECEIPT_TITLE } from "./saved-gift-receipt";
+import { isOwnLogin } from "./session-identifiers";
 import { readBotContent } from "./bot-content";
 import { importerNoticePayload } from "@/lib/importer-notice";
 import { Prisma } from "@prisma/client";
@@ -12,9 +15,9 @@ import {
   SAVED_DIALOG_TITLE,
 } from "@/lib/server/chat";
 import { ECLIPSE_LIST_STATUS, type EclipseSystemPayload } from "@/lib/eclipse-system";
-import { getChannelReadMarkers, getGroupReadMarkers } from "@/lib/server/chat-read-state";
+import { getChannelReadMarkers, getPublishedReadReceipts } from "@/lib/server/chat-read-state";
 import { generateDefaultAvatarDataUrl } from "@/lib/server/default-avatar";
-import { getPrivacyDisplayName, getPrivacySettingsBatch, getAutoDeletedDirectChatIds } from "@/lib/server/privacy-settings";
+import { getPrivacyDisplayName, getPrivacySettingsBatch } from "@/lib/server/privacy-settings";
 
 export type DirectChat = {
   isBot?: boolean;
@@ -65,6 +68,7 @@ export type EclipseChat = {
 
 export type SavedChat = {
   chatType: "saved";
+  systemPayload?: Prisma.JsonValue;
   conversationId: string;
   peerId: string;
   link: string;
@@ -142,7 +146,7 @@ export type ChatListPayload = {
 
 const DIRECT_PREVIEW_MAX_CIPHERTEXT_CHARS = 12_000;
 const DIRECT_PREVIEW_MAX_ENCRYPTED_KEY_CHARS = 8_000;
-const CHAT_LIST_CACHE_INDEX_PREFIX = "chats:list:v3:index:";
+const CHAT_LIST_CACHE_INDEX_PREFIX = "chats:list:v5:index:";
 
 function getChatListCacheIndexKey(userId: string) {
   return `${CHAT_LIST_CACHE_INDEX_PREFIX}${userId}`;
@@ -171,12 +175,72 @@ export async function invalidateChatListPayloadCache(userIds: string | string[])
   await Promise.allSettled(deletions);
 }
 
+async function loadDirectChatListUnread(userId: string, directConversationIds: string[]) {
+  if (!directConversationIds.length) return new Map<string, number>();
+  const rows = await prisma.$queryRaw<Array<{ conversationId: string; unreadCount: bigint | number }>>`
+    SELECT m."conversationId", COUNT(*)::bigint AS "unreadCount"
+    FROM "Message" m
+    LEFT JOIN "ConversationParticipant" cp
+      ON cp."conversationId" = m."conversationId"
+     AND cp."userId" = ${userId}
+    LEFT JOIN "HiddenChatMessage" h
+      ON h."userId" = ${userId}
+     AND h."chatType" = 'direct'
+     AND h."messageId" = m."id"
+    WHERE m."conversationId" IN (${Prisma.join(directConversationIds)})
+      AND m."senderId" <> ${userId}
+      AND h."id" IS NULL
+      AND (cp."lastReadAt" IS NULL OR m."createdAt" > cp."lastReadAt")
+    GROUP BY m."conversationId"
+  `;
+  return new Map(rows.map(row => [row.conversationId, Math.max(0, Number(row.unreadCount) || 0)]));
+}
+
+async function loadChannelChatListUnread(userId: string, channelIds: string[]) {
+  const markers = await getChannelReadMarkers(userId, channelIds);
+  const channelMarkerValuesSql = buildUnreadMarkerValuesSql(markers);
+  const unreadChannelRows =
+    channelMarkerValuesSql
+      ? await prisma.$queryRaw<Array<{ channelId: string; unreadCount: bigint | number }>>`
+          SELECT
+            cp."channelId",
+            COUNT(*)::bigint AS "unreadCount"
+          FROM "ChannelPost" cp
+          JOIN (
+            VALUES ${channelMarkerValuesSql}
+          ) AS markers("channelId", "lastReadAt")
+            ON markers."channelId" = cp."channelId"
+          LEFT JOIN "HiddenChatMessage" h
+            ON h."userId" = ${userId}
+           AND h."chatType" = 'channel'
+           AND h."messageId" = cp."id"
+          WHERE cp."authorId" <> ${userId}
+            AND h."id" IS NULL
+            AND (markers."lastReadAt" IS NULL OR cp."createdAt" > markers."lastReadAt")
+          GROUP BY cp."channelId"
+        `
+      : [];
+  return new Map(unreadChannelRows.map(row => [row.channelId, Math.max(0, Number(row.unreadCount) || 0)]));
+}
+
 export async function getChatListPayload(userId: string, limit: number, cursor: string | null, sessionId?: string | null): Promise<ChatListPayload> {
-  const cacheKey = `chats:list:v3:${userId}:${limit}:${cursor ?? "root"}:${sessionId ?? "null"}`;
+  // v4 payloads could omit inactive direct chats. Do not reuse them.
+  const cacheKey = `chats:list:v5:${userId}:${limit}:${cursor ?? "root"}:${sessionId ?? "null"}`;
   try {
     const cached = await redis.get(cacheKey);
     if (cached) {
-      return JSON.parse(cached) as ChatListPayload;
+      const payload = JSON.parse(cached) as ChatListPayload;
+      const announced = payload.chats.filter((chat): chat is DirectChat => chat.chatType === "direct" && Boolean(chat.peerReadAt));
+      if (!announced.length) return payload;
+      // Recheck the audience even if privacy invalidation missed this entry.
+      const privacyByReader = await getPrivacySettingsBatch(announced.map(chat => chat.peerId)).catch(() => new Map());
+      const published = await getPublishedReadReceipts("direct", announced.map(chat => ({
+        chatId: chat.conversationId, readerId: chat.peerId, enabled: privacyByReader.get(chat.peerId)?.showReadReceipts === true,
+      })));
+      const current = new Map(announced.map((chat, index) => [chat.conversationId, published[index] ?? null]));
+      return { ...payload, chats: payload.chats.map(chat =>
+        chat.chatType === "direct" && chat.peerReadAt
+          ? { ...chat, peerReadAt: current.get(chat.conversationId) ?? null } : chat) };
     }
   } catch {
     // cache is best-effort
@@ -207,6 +271,8 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
                 cipherText: true,
                 iv: true,
                 encryptedKeyForSender: true,
+                isSystemMessage: true,
+                systemPayload: true,
               },
             },
           },
@@ -216,21 +282,9 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
       where: { id: eclipseConversationId },
       select: {
         id: true,
-        updatedAt: true,
         participants: {
           where: { userId },
           select: { lastReadAt: true },
-        },
-        messages: {
-          take: 1,
-          orderBy: { createdAt: "desc" },
-          where: { isSystemMessage: true },
-          select: {
-            id: true,
-            createdAt: true,
-            systemPayload: true,
-            botContentEnc: true,
-          },
         },
       },
     }),
@@ -252,6 +306,9 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
         participants: {
           select: {
             userId: true,
+            lastReadAt: true,
+            wallpaperUrl: true,
+            wallpaperPosY: true,
             user: {
               select: {
                 id: true,
@@ -262,22 +319,6 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
                 isSystemAccount: true,
               },
             },
-          },
-        },
-        messages: {
-          take: 1,
-          orderBy: { createdAt: "desc" },
-          select: {
-            id: true,
-            createdAt: true,
-            senderId: true,
-            cipherText: true,
-            iv: true,
-            encryptedKeyForSender: true,
-            encryptedKeyForRecipient: true,
-            isSystemMessage: true,
-            systemPayload: true,
-            botContentEnc: true,
           },
         },
       },
@@ -327,6 +368,7 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
         SELECT gm."systemPayload", gm."createdAt", gm."text", gm."cipherText", gm."iv", gm."keyVersion", gm."senderId"
         FROM "GroupMessage" gm
         WHERE gm."groupId" = g."id"
+        ${visibleMessageSql(userId, "group", Prisma.sql`gm."id"`)}
         ORDER BY gm."createdAt" DESC
         LIMIT 1
       ) lm ON TRUE
@@ -368,13 +410,14 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
           SELECT COUNT(*)::bigint
           FROM "ChannelSubscriber" cs_count
           WHERE cs_count."channelId" = c."id"
-        ) AS "subscribersCount"
+        ) + c."subscriberCountOffset" AS "subscribersCount"
       FROM "ChannelSubscriber" cs
       JOIN "Channel" c ON c."id" = cs."channelId"
       LEFT JOIN LATERAL (
         SELECT cp."createdAt", cp."text", cp."cipherText", cp."iv", cp."keyVersion"
         FROM "ChannelPost" cp
         WHERE cp."channelId" = c."id"
+        ${visibleMessageSql(userId, "channel", Prisma.sql`cp."id"`)}
         ORDER BY cp."createdAt" DESC
         LIMIT 1
       ) lp ON TRUE
@@ -383,93 +426,6 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
       LIMIT ${perTypeLimit}
     `,
   ]);
-
-  const directConversationIds = conversations.map((conversation) => conversation.id);
-  const participantReadRows =
-    directConversationIds.length > 0
-      ? await prisma.$queryRaw<Array<{ conversationId: string; userId: string; lastReadAt: Date | null; wallpaperUrl: string | null; wallpaperPosY: number | null }>>`
-          SELECT cp."conversationId", cp."userId", cp."lastReadAt", cp."wallpaperUrl", cp."wallpaperPosY"
-          FROM "ConversationParticipant" cp
-          WHERE cp."conversationId" IN (${Prisma.join(directConversationIds)})
-        `
-      : [];
-  const peerReadAtByConversationId = new Map<string, string | null>();
-  const wallpaperByConversationId = new Map<string, { wallpaperUrl: string | null; wallpaperPosY: number | null }>();
-  for (const row of participantReadRows) {
-    if (row.userId !== userId) {
-      peerReadAtByConversationId.set(row.conversationId, row.lastReadAt?.toISOString() ?? null);
-    } else {
-      wallpaperByConversationId.set(row.conversationId, {
-        wallpaperUrl: row.wallpaperUrl ?? null,
-        wallpaperPosY: row.wallpaperPosY ?? null,
-      });
-    }
-  }
-  const unreadDirectRows =
-    directConversationIds.length > 0
-      ? await prisma.$queryRaw<Array<{ conversationId: string; unreadCount: bigint | number }>>`
-          SELECT
-            m."conversationId",
-            COUNT(*)::bigint AS "unreadCount"
-          FROM "Message" m
-          LEFT JOIN "ConversationParticipant" cp
-            ON cp."conversationId" = m."conversationId"
-           AND cp."userId" = ${userId}
-          WHERE m."conversationId" IN (${Prisma.join(directConversationIds)})
-            AND m."senderId" <> ${userId}
-            AND (cp."lastReadAt" IS NULL OR m."createdAt" > cp."lastReadAt")
-          GROUP BY m."conversationId"
-        `
-      : [];
-  const unreadCountByConversationId = new Map(
-    unreadDirectRows.map((row) => [row.conversationId, Math.max(0, Number(row.unreadCount) || 0)]),
-  );
-  const groupIds = groups.map((group) => group.id);
-  const channelIds = channels.map((channel) => channel.id);
-  const [groupReadMarkers, channelReadMarkers] = await Promise.all([
-    getGroupReadMarkers(userId, groupIds),
-    getChannelReadMarkers(userId, channelIds),
-  ]);
-  const groupMarkerValuesSql = buildUnreadMarkerValuesSql(groupReadMarkers);
-  const channelMarkerValuesSql = buildUnreadMarkerValuesSql(channelReadMarkers);
-  const unreadGroupRows =
-    groupMarkerValuesSql
-      ? await prisma.$queryRaw<Array<{ groupId: string; unreadCount: bigint | number }>>`
-          SELECT
-            gm."groupId",
-            COUNT(*)::bigint AS "unreadCount"
-          FROM "GroupMessage" gm
-          JOIN (
-            VALUES ${groupMarkerValuesSql}
-          ) AS markers("groupId", "lastReadAt")
-            ON markers."groupId" = gm."groupId"
-          WHERE gm."senderId" <> ${userId}
-            AND (markers."lastReadAt" IS NULL OR gm."createdAt" > markers."lastReadAt")
-          GROUP BY gm."groupId"
-        `
-      : [];
-  const unreadChannelRows =
-    channelMarkerValuesSql
-      ? await prisma.$queryRaw<Array<{ channelId: string; unreadCount: bigint | number }>>`
-          SELECT
-            cp."channelId",
-            COUNT(*)::bigint AS "unreadCount"
-          FROM "ChannelPost" cp
-          JOIN (
-            VALUES ${channelMarkerValuesSql}
-          ) AS markers("channelId", "lastReadAt")
-            ON markers."channelId" = cp."channelId"
-          WHERE cp."authorId" <> ${userId}
-            AND (markers."lastReadAt" IS NULL OR cp."createdAt" > markers."lastReadAt")
-          GROUP BY cp."channelId"
-        `
-      : [];
-  const unreadCountByGroupId = new Map(
-    unreadGroupRows.map((row) => [row.groupId, Math.max(0, Number(row.unreadCount) || 0)]),
-  );
-  const unreadCountByChannelId = new Map(
-    unreadChannelRows.map((row) => [row.channelId, Math.max(0, Number(row.unreadCount) || 0)]),
-  );
 
   let eclipseChat: EclipseChat | null = null;
   try {
@@ -494,7 +450,7 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
     `;
     const eclipseLastMessage = eclipseVisibleMessages.find((msg) => {
       const payload = msg.systemPayload as EclipseSystemPayload | null;
-      if (payload?.eventType === "new_login" && payload?.metadata?.sessionId === sessionId) {
+      if (isOwnLogin(payload, sessionId)) {
         return false;
       }
       return true;
@@ -522,7 +478,7 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
     `;
     const eclipseUnreadCount = unreadEclipseMessages.filter((msg) => {
       const payload = msg.systemPayload as EclipseSystemPayload | null;
-      if (payload?.eventType === "new_login" && payload?.metadata?.sessionId === sessionId) {
+      if (isOwnLogin(payload, sessionId)) {
         return false;
       }
       return true;
@@ -555,8 +511,12 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
     console.warn("Failed to load eclipse dialog payload:", err);
   }
 
-  const savedChat: SavedChat = (() => {
-        const lastMessage = savedConversation?.messages[0] ?? null;
+  const savedChat: SavedChat | null = (() => {
+        const lastMessage = savedConversation?.messages[0];
+        if (!savedConversation || !lastMessage) return null;
+        const systemPayload = lastMessage?.isSystemMessage
+          ? readSavedGiftReceipt(lastMessage.systemPayload, lastMessage.id, lastMessage.senderId, userId)
+          : null;
         const includeEncryptedPreview = Boolean(
           lastMessage &&
             (lastMessage.cipherText?.length ?? 0) <= DIRECT_PREVIEW_MAX_CIPHERTEXT_CHARS &&
@@ -564,15 +524,16 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
         );
         return {
           chatType: "saved",
-          conversationId: savedConversation?.id ?? `saved:${userId}`,
+          conversationId: savedConversation.id,
           peerId: userId,
           link: SAVED_DIALOG_LINK,
           displayName: SAVED_DIALOG_TITLE,
           avatarUrl: null,
           contactTag: null,
           contactTagVariant: "outline",
-          lastMessage: lastMessage ? "" : "Добро пожаловать в Eclipse",
-          lastMessageAt: (lastMessage?.createdAt ?? savedConversation?.updatedAt ?? new Date(0)).toISOString(),
+          ...(systemPayload && { systemPayload }),
+          lastMessage: systemPayload ? SAVED_GIFT_RECEIPT_TITLE : "",
+          lastMessageAt: lastMessage.createdAt.toISOString(),
           lastMessageMine: true,
           lastMessageCipherText: includeEncryptedPreview ? lastMessage?.cipherText ?? null : null,
           lastMessageIv: includeEncryptedPreview ? lastMessage?.iv ?? null : null,
@@ -583,15 +544,72 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
         };
       })();
 
-  const autoDeletedIds = await getAutoDeletedDirectChatIds(userId, conversations);
+  const latestVisibleDirectByConversation = new Map<
+    string,
+    {
+      id: string;
+      createdAt: Date;
+      senderId: string;
+      cipherText: string | null;
+      iv: string | null;
+      encryptedKeyForSender: string | null;
+      encryptedKeyForRecipient: string | null;
+      isSystemMessage: boolean;
+      systemPayload: Prisma.JsonValue | null;
+      botContentEnc: string | null;
+    }
+  >();
+  if (conversations.length > 0) {
+    const convIds = conversations.map((item) => item.id);
+    const visibleRows = await prisma.$queryRaw<
+      Array<{
+        conversationId: string;
+        id: string;
+        createdAt: Date;
+        senderId: string;
+        cipherText: string | null;
+        iv: string | null;
+        encryptedKeyForSender: string | null;
+        encryptedKeyForRecipient: string | null;
+        isSystemMessage: boolean;
+        systemPayload: Prisma.JsonValue | null;
+        botContentEnc: string | null;
+      }>
+    >`
+      SELECT DISTINCT ON (m."conversationId")
+        m."conversationId",
+        m."id",
+        m."createdAt",
+        m."senderId",
+        m."cipherText",
+        m."iv",
+        m."encryptedKeyForSender",
+        m."encryptedKeyForRecipient",
+        m."isSystemMessage",
+        m."systemPayload",
+        m."botContentEnc"
+      FROM "Message" m
+      LEFT JOIN "HiddenChatMessage" h
+        ON h."userId" = ${userId}
+        AND h."chatType" = 'direct'
+        AND h."messageId" = m."id"
+      WHERE m."conversationId" IN (${Prisma.join(convIds)})
+        AND h."id" IS NULL
+      ORDER BY m."conversationId", m."createdAt" DESC
+    `;
+    for (const row of visibleRows) {
+      latestVisibleDirectByConversation.set(row.conversationId, row);
+    }
+  }
+
   const directChats = (
     await Promise.all(
       conversations.map(async (conversation): Promise<DirectChat | null> => {
-      if (autoDeletedIds.has(conversation.id)) return null;
       const peerParticipant = conversation.participants.find((item) => item.user.id !== userId);
+      const ownParticipant = conversation.participants.find((item) => item.userId === userId);
       const peer = peerParticipant?.user;
       if (!peer || (peer.isBot && peer.isSystemAccount && peer.link !== "importbot")) return null;
-      const lastMessage = conversation.messages[0] ?? null;
+      const lastMessage = latestVisibleDirectByConversation.get(conversation.id) ?? null;
       if (!lastMessage) return null;
       const botText = readBotContent(lastMessage.botContentEnc)?.text ?? "";
       const previewPayload = lastMessage.isSystemMessage ? lastMessage.systemPayload : peer.id === "system:importbot" && lastMessage.senderId === peer.id ? importerNoticePayload(botText) : null;
@@ -618,11 +636,10 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
         lastMessageCipherText: includeEncryptedPreview ? lastMessage?.cipherText ?? null : null,
         lastMessageIv: includeEncryptedPreview ? lastMessage?.iv ?? null : null,
         lastMessageEncryptedKey: includeEncryptedPreview && lastMessage ? previewEncryptedKey : null,
-        peerReadAt: peerReadAtByConversationId.get(conversation.id) ?? null,
-        unreadCount: unreadCountByConversationId.get(conversation.id) ?? 0,
+        peerReadAt: null,
         systemPayload: previewPayload,
-        wallpaperUrl: wallpaperByConversationId.get(conversation.id)?.wallpaperUrl ?? null,
-        wallpaperPosY: wallpaperByConversationId.get(conversation.id)?.wallpaperPosY ?? null,
+        wallpaperUrl: ownParticipant?.wallpaperUrl ?? null,
+        wallpaperPosY: ownParticipant?.wallpaperPosY ?? null,
       };
     }),
     )
@@ -655,7 +672,6 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
       lastMessageAt: (group.lastMessageAt ?? group.updatedAt).toISOString(),
       lastMessageMine: group.lastMessageSenderId === userId,
       lastMessageEncryptedKey: null,
-      unreadCount: unreadCountByGroupId.get(group.id) ?? 0,
       isGroupOwner: group.ownerId === userId,
     }),
   );
@@ -682,7 +698,6 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
       lastMessageAt: (channel.lastPostAt ?? channel.updatedAt).toISOString(),
       lastMessageMine: channel.ownerId === userId,
       lastMessageEncryptedKey: null,
-      unreadCount: unreadCountByChannelId.get(channel.id) ?? 0,
       isGroupOwner: false,
       ownerId: channel.ownerId,
       isChannelOwner: channel.ownerId === userId,
@@ -690,7 +705,7 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
   );
 
   const chats: Array<DirectChat | SavedChat | EclipseChat | GroupChatBase | ChannelChat> = [
-    savedChat,
+    ...(savedChat ? [savedChat] : []),
     ...(eclipseChat ? [eclipseChat] : []),
     ...directChats,
     ...groupChats,
@@ -714,13 +729,22 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
       }),
     ),
   );
-  const [contactRows, directPrivacyByPeerId] = await Promise.all([
+  const directPage = page.filter((chat): chat is DirectChat => chat.chatType === "direct");
+  const channelPage = page.filter((chat): chat is ChannelChat => chat.chatType === "channel");
+  // Counts cannot affect the page order, so only query chats that will be returned.
+  const [contactRows, directPrivacyByPeerId, directUnread, channelUnread] = await Promise.all([
     contactIds.length ? prisma.contact.findMany({
       where: { ownerId: userId, peerId: { in: contactIds } }, select: { peerId: true, alias: true },
     }) : [],
-    getPrivacySettingsBatch(page.filter((chat): chat is DirectChat => chat.chatType === "direct").map(chat => chat.peerId)),
+    getPrivacySettingsBatch(directPage.map(chat => chat.peerId)),
+    loadDirectChatListUnread(userId, directPage.map(chat => chat.conversationId)),
+    loadChannelChatListUnread(userId, channelPage.map(chat => chat.peerId)),
   ]);
   const contactsMap = new Map(contactRows.map(row => [row.peerId, { alias: row.alias }]));
+  const publishedDirectReceipts = await getPublishedReadReceipts("direct", directPage.map(chat => ({
+    chatId: chat.conversationId, readerId: chat.peerId, enabled: directPrivacyByPeerId.get(chat.peerId)?.showReadReceipts === true,
+  })));
+  const receiptByConversation = new Map(directPage.map((chat, index) => [chat.conversationId, publishedDirectReceipts[index] ?? null]));
 
   const pageWithContacts = page.map((chat) => {
     if (chat.chatType === "direct") {
@@ -728,6 +752,8 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
       const privacy = directPrivacyByPeerId.get(chat.peerId);
       return {
         ...chat,
+        peerReadAt: receiptByConversation.get(chat.conversationId) ?? null,
+        unreadCount: directUnread.get(chat.conversationId) ?? 0,
         contactAlias: saved?.alias ?? null,
         displayName: saved?.alias || (privacy ? getPrivacyDisplayName(userId, chat.peerId, chat.displayName, privacy) : chat.displayName),
         contactTag: null,
@@ -764,7 +790,7 @@ export async function getChatListPayload(userId: string, limit: number, cursor: 
         isGroupOwner: chat.isGroupOwner,
       };
     }
-    return chat;
+    return { ...chat, unreadCount: channelUnread.get(chat.peerId) ?? 0 };
   });
 
   const hasMore = filtered.length > page.length;

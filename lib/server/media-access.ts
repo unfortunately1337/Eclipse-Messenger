@@ -1,3 +1,4 @@
+import { hasVisibleMediaMessage } from "./message-media";
 import { NextRequest } from "next/server";
 import { requireUserFromRequest } from "./auth";
 import { prisma } from "./prisma";
@@ -11,6 +12,9 @@ export async function requireMediaAccess(req: NextRequest, objectKey: string) {
   if (asset.scopeType !== "legacy" && asset.scopeType !== "public") {
     const { user, sessionId } = await requireUserFromRequest(req);
     await requireMediaScope(asset, user.id, sessionId);
+    if (asset.clientEncrypted && asset.scopeType !== "secret" && !await hasVisibleMediaMessage(asset.id, asset.scopeType, user.id)) {
+      throw new HttpError(404, "Файл недоступен");
+    }
     return asset;
   }
   const urls = candidates.flatMap(key => [`/media/${key}`, ...(key.startsWith("uploads/") ? [`/${key}`] : [])]);

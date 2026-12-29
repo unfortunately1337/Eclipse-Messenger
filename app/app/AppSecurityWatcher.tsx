@@ -1,111 +1,48 @@
 "use client";
-import { translate as t } from "@/lib/i18n/translate";
-import { useTranslation } from "@/components/LocaleProvider";
+import { useEffect } from "react";
+import { beginAccountHandoff, forceLogoutAndRedirect } from "@/lib/client/http";
+import { acquireRealtime } from "@/lib/client/realtime/connection";
 
-
-import { useEffect, useRef } from "react";
-import { apiRequest, forceLogoutAndRedirect } from "@/lib/client/http";
-
-type MePayload = {
-  id: string;
-};
-
-type RealtimeSessionDestroyedPayload = {
-  sessionId: string;
-  userId?: string;
-  reason?: "destroyed" | "expired" | "invalid" | string;
-};
-
-type PusherFactory = new (
-  key: string,
-  options: Record<string, unknown>,
-) => {
-  subscribe: (name: string) => {
-    bind: (eventName: string, callback: (payload: unknown) => void) => void;
-  };
-  disconnect: () => void;
-};
-
-async function ensurePusherScript() {
-  const existing = (window as Window & { Pusher?: PusherFactory }).Pusher;
-  if (existing) return existing;
-
-  await new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://js.pusher.com/8.4.0/pusher.min.js";
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error(t("Не удалось загрузить realtime SDK")));
-    document.head.appendChild(script);
-  });
-
-  const loaded = (window as Window & { Pusher?: PusherFactory }).Pusher;
-  if (!loaded) throw new Error(t("Realtime SDK не инициализирован"));
-  return loaded;
-}
-
-export default function AppSecurityWatcher() {
-  const t = useTranslation();
-  const currentSessionIdRef = useRef<string | null>(null);
-  const pusherRef = useRef<{ disconnect: () => void } | null>(null);
-
+export default function AppSecurityWatcher({ userId, deviceId }: { userId: string; deviceId: string }) {
   useEffect(() => {
-    let mounted = true;
-
-    async function bootstrap() {
-      try {
-        const me = await apiRequest<MePayload>("/api/auth/me", { method: "GET" });
-        if (!mounted) return;
-
-        const Pusher = await ensurePusherScript();
-        if (!mounted) return;
-        const key = process.env.NEXT_PUBLIC_PUSHER_KEY;
-        const cluster = process.env.NEXT_PUBLIC_PUSHER_CLUSTER;
-        if (!key || !cluster) return;
-
-        const pusher = new Pusher(key, {
-          cluster,
-          authEndpoint: "/api/realtime/auth",
-          auth: {
-            headers: {
-              "X-Requested-With": "XMLHttpRequest",
-            },
-          },
-        });
-        pusherRef.current = pusher;
-
-        const userChannel = pusher.subscribe(`private-user-${me.id}`);
-        userChannel.bind("session:destroyed", (rawPayload: unknown) => {
-          if (!mounted || window.localStorage.getItem("eclipse:active-user-id") !== me.id) return;
-          const payload = rawPayload as RealtimeSessionDestroyedPayload;
-          if (!payload?.sessionId) return;
-          if (currentSessionIdRef.current && payload.sessionId === currentSessionIdRef.current) {
-            void forceLogoutAndRedirect();
-          }
-        });
-      } catch {
-        // security watcher is best-effort
-      }
+    let leaving = false;
+    // Cookies are shared across tabs. Never continue in an old conversation
+    // after a switch elsewhere, including pages restored by the Back button.
+    function syncAccount() {
+      if (leaving) return;
+      const active = document.cookie.match(/(?:^|;\s*)eclipse\.active_user_id=([^;]+)/)?.[1];
+      if (!active || active === encodeURIComponent(userId)) return;
+      leaving = true;
+      beginAccountHandoff();
+      window.location.replace("/app");
     }
-
-    void bootstrap();
-
-    return () => {
-      mounted = false;
-      pusherRef.current?.disconnect();
-      pusherRef.current = null;
+    function onStorage(event: StorageEvent) {
+      if (event.key === "eclipse:active-user-id") syncAccount();
+    }
+    function onShow(event: PageTransitionEvent) {
+      if (event.persisted) syncAccount();
+    }
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", onShow);
+    const connection = acquireRealtime(userId);
+    const logout = () => {
+      syncAccount();
+      if (!leaving && localStorage.getItem("eclipse:active-user-id") === userId) void forceLogoutAndRedirect();
     };
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void apiRequest<{ currentSessionId: string | null }>("/api/settings/sessions", { method: "GET", signal: controller.signal })
-      .then((data) => {
-        currentSessionIdRef.current = data.currentSessionId;
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, []);
-
+    const changed = () => { window.dispatchEvent(new Event("eclipse:sessions-changed")); };
+    connection.bind("revoked", logout);
+    connection.bind("session:destroyed", raw => {
+      if ((raw as { sessionId?: string })?.sessionId === deviceId) logout();
+      changed();
+    });
+    connection.bind("session:created", changed);
+    connection.bind("security:login-reviewed", changed);
+    return () => {
+      leaving = true;
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", onShow);
+      connection.disconnect();
+    };
+  }, [userId, deviceId]);
   return null;
 }

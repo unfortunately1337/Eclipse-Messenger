@@ -1,24 +1,27 @@
 "use client";
+import type { PanelOverlayMotion } from "@/lib/client/panel-motion";
+import { ProfileVerificationNotice } from "../components/common/ProfileVerificationNotice";
 import { panelPropsEquality } from "@/lib/client/panel-props-equality";
 import type { GroupMember } from "../types";
 
 import { type TranslationValues, translate as t } from "@/lib/i18n/translate";
 import { type GroupModalData, type ProfileBatchItem } from "../types";
 import { VerifiedTitle } from "../components/common/VerifiedTitle";
-import { CommunityDescription } from "../components/common/CommunitySettingsPanel";
 import { PanelNavigation } from "../components/common/PanelNavigation";
 import { CSSProperties, Fragment, memo } from "react";
-import { ArrowLeft, AtSign, Check, ChevronRight, Plus, Search, X, Users } from "lucide-react";
-import { PiQrCodeBold as QrCode } from "react-icons/pi";
+import { ArrowLeft, Check, Plus, Search } from "lucide-react";
+import { MobileCommunityProfileHeader } from "../components/common/CollapsingProfileTitle";
+import { formatSearchCount } from "./virtualization";
 import { AnimatePresence, motion } from "framer-motion";
 import { MediaAvatar, isRealMediaAvatar } from "@/components/ui/media";
 import { OnlineStatusDot } from "@/components/ui/online-status-dot";
 import { Spinner } from "@/components/ui/spinner";
 import { getPresenceStatusText } from "@/lib/client/presence-status";
 import { cn } from "@/lib/utils";
-import { appToast as toast } from "@/lib/client/app-toast";
 import ChatQrPanel, { preloadChatQrPanel } from "@/components/ChatQrPanel";
-import { CommunityDetailsSkeleton } from "./profile-primitives";
+import { ProfileDescriptionField, ProfileUsernameField } from "../components/common/ProfileInfoFields";
+import { ProfilePendingControls } from "../components/common/ProfilePendingControls";
+import { usePanelEscape } from "@/lib/client/use-panel-escape";
 import { telegramSubViewVariants } from "./config";
 
 export interface MobileGroupProfileProps {
@@ -27,7 +30,8 @@ export interface MobileGroupProfileProps {
   setGroupModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   t: (source: string, values?: TranslationValues | undefined) => string;
   desktopDetailsPanelThemeStyle: React.CSSProperties | undefined;
-  detailsPanelMotion: { initial: { opacity: number; y: string | number; x?: undefined; } | { opacity: number; x: string | number; y?: undefined; }; onAnimationStart: (() => void) | undefined; animate: { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; y: string | number; x?: undefined; } | { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; x: string | number; y?: undefined; }; exit: { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; y: string | number; x?: undefined; } | { opacity: number; transition: { duration: number; ease: readonly [0.2, 0.72, 0.25, 1]; }; x: string | number; y?: undefined; }; };
+  detailsPanelMotion: PanelOverlayMotion;
+  profileMediaSummary?: string;
   groupModalLoading: boolean;
   groupModalError: string | null;
   groupModalData: GroupModalData | null;
@@ -65,11 +69,11 @@ export interface MobileGroupProfileProps {
   groupAvatarDraft: string | null;
   openAvatarViewer: (params: { mediaUrl?: string | null | undefined; title: string; subtitle?: string | undefined; timestamp?: string | number | Date | null | undefined; showUploadTimestamp?: boolean | undefined; fallbackText?: string | undefined; }) => void;
   renderCommunityProfileActions: (kind: "group" | "channel") => React.JSX.Element | null;
-  chatProfileSectionThemeStyle: React.CSSProperties | undefined;
-  renderCommunitySharedTabs: (includeVoice?: boolean) => React.JSX.Element;
+  renderCommunitySharedTabs: (includeVoice?: boolean, includeMembers?: boolean) => React.JSX.Element;
 }
 
-export const MobileGroupProfile = memo(function MobileGroupProfile({ isDesktop, groupModalOpen, setGroupModalOpen, t, desktopDetailsPanelThemeStyle, detailsPanelMotion, groupModalLoading, groupModalError, groupModalData, groupNavDirection, groupSubView, setGroupSubView, groupMembersReturnViewRef, canManageGroup, openAddMembersModal, memberSearchQuery, setMemberSearchQuery, memberLongPress, openCommunityProfile, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, readProfileFromCache, renderCommunityReactions, renderCommunityType, isGroupDirty, saveGroupSettings, groupSaving, renderCommunitySettings, closeAddMembersView, submitAddCommunityMembers, addingMembers, selectedContactIds, addMembersContactQuery, setAddMembersContactQuery, addMembersContactsLoading, contactsForAdd, setSelectedContactIds, groupNameDraft, groupAvatarDraft, openAvatarViewer, renderCommunityProfileActions, chatProfileSectionThemeStyle, renderCommunitySharedTabs }: MobileGroupProfileProps) {
+export const MobileGroupProfile = memo(function MobileGroupProfile({ isDesktop, groupModalOpen, setGroupModalOpen, t, desktopDetailsPanelThemeStyle, detailsPanelMotion, profileMediaSummary, groupModalLoading, groupModalData, groupNavDirection, groupSubView, setGroupSubView, groupMembersReturnViewRef, canManageGroup, openAddMembersModal, memberSearchQuery, setMemberSearchQuery, memberLongPress, openCommunityProfile, onlineUserIds, lastOfflineAtByUserId, presenceNowTs, selfId, readProfileFromCache, renderCommunityReactions, renderCommunityType, isGroupDirty, saveGroupSettings, groupSaving, renderCommunitySettings, closeAddMembersView, submitAddCommunityMembers, addingMembers, selectedContactIds, addMembersContactQuery, setAddMembersContactQuery, addMembersContactsLoading, contactsForAdd, setSelectedContactIds, groupNameDraft, groupAvatarDraft, openAvatarViewer, renderCommunityProfileActions, renderCommunitySharedTabs }: MobileGroupProfileProps) {
+  usePanelEscape(!isDesktop && groupModalOpen && groupModalLoading, () => setGroupModalOpen(false), "[data-own-profile-panel], [data-settings-drawer]");
   return (
     <AnimatePresence>
       {!isDesktop && groupModalOpen ? (
@@ -78,7 +82,8 @@ export const MobileGroupProfile = memo(function MobileGroupProfile({ isDesktop, 
         >
           <motion.button
             type="button"
-            className="absolute inset-0 bg-black/35"
+            className="absolute inset-0"
+            tabIndex={-1} aria-hidden
             onClick={() => setGroupModalOpen(false)}
             aria-label={t("Закрыть")}
             initial={{ opacity: 0 }}
@@ -89,17 +94,14 @@ export const MobileGroupProfile = memo(function MobileGroupProfile({ isDesktop, 
 
           <motion.div
             className="relative flex h-full w-full flex-col overflow-hidden bg-[#171719] text-zinc-100 shadow-[-18px_0_42px_rgba(0,0,0,0.36)]"
-            data-app-panel style={desktopDetailsPanelThemeStyle}
+            data-app-panel data-profile-awaiting-data={groupModalLoading || undefined}
+            data-profile-surface={groupModalLoading || undefined} style={desktopDetailsPanelThemeStyle}
             {...detailsPanelMotion}
           >
             <AnimatePresence initial={false}><Fragment key="profile-content">
 
             {groupModalLoading ? (
-              <div className="relative z-[1] h-full">
-                <CommunityDetailsSkeleton withMembers />
-              </div>
-            ) : groupModalError ? (
-              <div className="relative z-[1] p-6 text-sm text-red-500">{t(groupModalError ?? "")}</div>
+              <ProfilePendingControls inset label={t("Загрузка...")} closeLabel={t("Закрыть")} onClose={() => setGroupModalOpen(false)} />
             ) : groupModalData?.group ? (
               <div className="relative z-[1] flex h-full min-h-0 flex-col">
                 <PanelNavigation direction={groupNavDirection} className="min-h-0 flex-1 h-full grid-rows-[minmax(0,1fr)]">
@@ -548,116 +550,70 @@ export const MobileGroupProfile = memo(function MobileGroupProfile({ isDesktop, 
                       initial="initial"
                       animate="animate"
                       exit="exit"
-                      className="relative flex min-h-0 flex-1 flex-col pb-6 overflow-y-auto no-scrollbar"
+                      data-profile-surface
+                      className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
                     >
-                      <div className="flex h-14 shrink-0 items-center gap-3 px-4">
-                        <button
-                          type="button"
-                          onClick={() => setGroupModalOpen(false)}
-                          className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-zinc-300 transition-colors hover:bg-white/8 hover:text-white"
-                          aria-label={t("Закрыть")}
-                        >
-                          <X size={22} />
-                        </button>
-                        <h2 className="min-w-0 flex-1 truncate text-[20px] font-semibold leading-none">{t("Информация о группе")}</h2>
-
-                      </div>
-                      <div className="flex flex-col px-4 pt-2">
-                        <div className="flex flex-col items-center text-center">
-                          <div
-                            onClick={() => {
-                              const avatar = groupAvatarDraft || groupModalData.group.avatarUrl;
-                              if (isRealMediaAvatar(avatar)) {
-                                openAvatarViewer({
-                                  mediaUrl: avatar,
-                                  title: groupNameDraft || groupModalData.group.name,
-                                  timestamp: groupAvatarDraft ? new Date() : (groupModalData.group.avatarUploadedAt || groupModalData.group.updatedAt || groupModalData.group.createdAt),
-                                  fallbackText: (groupNameDraft || t("Г")).slice(0, 1),
-                                });
-                              }
-                            }}
-                            className={cn(
-                              "rounded-full",
-                              isRealMediaAvatar(groupAvatarDraft || groupModalData.group.avatarUrl) &&
-                              "cursor-pointer active:scale-[0.97] transition-transform"
-                            )}
-                          >
-                            <MediaAvatar
-                              src={(groupAvatarDraft || groupModalData.group.avatarUrl) ?? undefined}
-                              alt={groupNameDraft || t("Группа")}
-                              className="h-[92px] w-[92px] shadow-[0_14px_34px_rgba(0,0,0,0.24)]"
-                              fallbackText={(groupNameDraft || t("Г")).slice(0, 1)}
-                              autoPlay
-                            />
-                          </div>
-                          <p className="mt-4 max-w-full truncate text-[19px] font-semibold text-zinc-100"><VerifiedTitle showDetails kind="group" link={groupModalData!.group.link}>{groupNameDraft}</VerifiedTitle></p>
-                          <p className="mt-1 text-sm text-zinc-400">{groupModalData.members.length} {t(" участников")}</p>
-                        </div>
-
-                        {/* Profile actions and community information */}
-                        {renderCommunityProfileActions("group")}
-                        {(groupModalData.group.description?.trim() || groupModalData.group.isPublic) ? (<div className="mt-5 overflow-hidden rounded-[24px] bg-white/[0.04] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.12)]">
-
-                          {groupModalData.group.isPublic && groupModalData.group.link ? (
+                      <MobileCommunityProfileHeader
+                        key={"header:" + groupModalData.group.link}
+                        title={groupNameDraft || groupModalData.group.name}
+                        status={formatSearchCount(groupModalData.members.length, t("участник"), t("участника"), t("участников"))}
+                        label={t("Информация о группе")} closeLabel={t("Закрыть")}
+                        mediaSummary={profileMediaSummary} onClose={() => setGroupModalOpen(false)}
+                      />
+                      <div data-profile-scroll key={groupModalData.group.link} className="min-h-0 flex-1 overflow-y-auto no-scrollbar pb-6">
+                        <div className="flex flex-col px-4 pt-2">
+                          <div className="flex flex-col items-center text-center">
                             <div
                               onClick={() => {
-                                navigator.clipboard.writeText(`@${groupModalData.group.link.replace(/^@+/, "")}`);
-                                toast.success(t("Ссылка скопирована"));
+                                const avatar = groupAvatarDraft || groupModalData.group.avatarUrl;
+                                if (isRealMediaAvatar(avatar)) {
+                                  openAvatarViewer({
+                                    mediaUrl: avatar,
+                                    title: groupNameDraft || groupModalData.group.name,
+                                    timestamp: groupAvatarDraft ? new Date() : (groupModalData.group.avatarUploadedAt || groupModalData.group.updatedAt || groupModalData.group.createdAt),
+                                    fallbackText: (groupNameDraft || t("Г")).slice(0, 1),
+                                  });
+                                }
                               }}
-                              className="flex min-h-[52px] w-full items-center justify-between px-3.5 py-2 rounded-[18px] transition-colors hover:bg-white/[0.06] active:scale-[0.99] cursor-pointer"
-                            >
-                              <div className="flex items-center gap-3.5 min-w-0">
-                                <AtSign size={20} className="shrink-0 text-zinc-400" />
-                                <div className="min-w-0 flex-1">
-                                  <span className="block truncate text-[15px] font-semibold leading-5 text-zinc-100">
-                                    {`@${groupModalData.group.link.replace(/^@+/, "")}`}
-                                  </span>
-                                  <span className="mt-0.5 block text-[12.5px] leading-4 text-zinc-400">{t("Уникальное имя")}</span>
-                                </div>
-                              </div>
-                              {canManageGroup && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setGroupSubView("qrcode");
-                                  }}
-                                  className="grid h-8 w-8 place-items-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                                  aria-label={t("QR-код")} onPointerEnter={preloadChatQrPanel} onFocus={preloadChatQrPanel}
-                                >
-                                  <QrCode size={18} />
-                                </button>
+                              className={cn(
+                                "rounded-full",
+                                isRealMediaAvatar(groupAvatarDraft || groupModalData.group.avatarUrl) &&
+                                "cursor-pointer active:scale-[0.97] transition-transform"
                               )}
+                            >
+                              <MediaAvatar
+                                src={(groupAvatarDraft || groupModalData.group.avatarUrl) ?? undefined}
+                                alt={groupNameDraft || t("Группа")}
+                                className="h-[92px] w-[92px] shadow-[0_14px_34px_rgba(0,0,0,0.24)]"
+                                fallbackText={(groupNameDraft || t("Г")).slice(0, 1)}
+                                autoPlay
+                              />
                             </div>
-                          ) : null}
-                          <CommunityDescription description={groupModalData.group.description} />
+                            <p className="mt-4 max-w-full truncate text-[19px] font-semibold text-zinc-100"><VerifiedTitle showDetails kind="group" link={groupModalData!.group.link}>{groupNameDraft}</VerifiedTitle></p>
+                            <p className="mt-1 text-sm text-zinc-400">{groupModalData.members.length} {t(" участников")}</p>
+                          </div>
 
-                        </div>) : null}
+                          {/* Profile actions and community information */}
+                          {renderCommunityProfileActions("group")}
+                          {(groupModalData.group.description?.trim() || groupModalData.group.isPublic) ? (<div className="profile-info-card mt-5">
 
-                        {/* Action Panels: Members, Admins, Settings */}
-                        <div className="mt-4 overflow-hidden rounded-[24px] bg-white/[0.04] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.12)]" style={chatProfileSectionThemeStyle}>
-                          <button
-                            type="button"
-                            onClick={() => { groupMembersReturnViewRef.current = null; setGroupSubView("members"); }}
-                            className="flex min-h-14 w-full items-center justify-between px-4 py-3 text-left rounded-[18px] transition-all hover:bg-white/[0.06] active:scale-[0.99] cursor-pointer"
-                          >
-                            <div className="flex items-center gap-3">
-                              <Users size={20} className="shrink-0 text-zinc-400" />
-                              <span className="text-[15px] font-semibold text-zinc-100">{t("Участники")}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[14px] text-zinc-400 font-medium">
-                                {groupModalData.members.length}
-                              </span>
-                              <ChevronRight size={16} className="text-zinc-500" />
-                            </div>
-                          </button>
+                            {groupModalData.group.isPublic && (
+                              <ProfileUsernameField
+                                link={groupModalData.group.link}
+                                copyAsLink
+                                onOpenQr={canManageGroup ? () => setGroupSubView("qrcode") : undefined}
+                                preloadQr={preloadChatQrPanel}
+                              />
+                            )}
+                            <ProfileDescriptionField description={groupModalData.group.description} />
 
-                        </div>
+                          </div>) : null}
 
-                        {/* Group Community Shared Tabs */}
-                        <div className="mt-3">
-                          {renderCommunitySharedTabs(true)}
+                          <ProfileVerificationNotice kind="group" link={groupModalData.group.link} className="mx-0" />
+                          {/* Group Community Shared Tabs */}
+                          <div className="mt-3">
+                            {renderCommunitySharedTabs(true, true)}
+                          </div>
                         </div>
                       </div>
                     </motion.div>

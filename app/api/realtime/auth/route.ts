@@ -1,51 +1,28 @@
+import { randomBytes } from "node:crypto";
+import { NextRequest } from "next/server";
 import { z } from "zod";
-import { readJsonBody, readRequestBody } from "@/lib/server/request-body";
-import { NextRequest, NextResponse } from "next/server";
 import { requireUserFromRequest } from "@/lib/server/auth";
-import { HttpError, applyCors, handleOptions, jsonError } from "@/lib/server/http";
-import { buildPusherAuth } from "@/lib/server/realtime";
-
-type PusherAuthPayload = {
-  socket_id?: string;
-  channel_name?: string;
-};
-
-async function readPayload(req: NextRequest): Promise<PusherAuthPayload> {
-  const contentType = req.headers.get("content-type") ?? "";
-  if (contentType.includes("application/json")) {
-    return z.object({ socket_id: z.string().max(64).optional(), channel_name: z.string().max(160).optional() }).parse(await readJsonBody(req, 16 * 1024));
-  }
-  const form = new URLSearchParams(new TextDecoder().decode(await readRequestBody(req, 16 * 1024)));
-  return {
-    socket_id: form.get("socket_id")?.toString(),
-    channel_name: form.get("channel_name")?.toString(),
-  };
-}
+import { verifyCsrf } from "@/lib/server/csrf";
+import { jsonOk, jsonError, HttpError } from "@/lib/server/http";
+import { redis } from "@/lib/server/redis";
+import { readJsonBody } from "@/lib/server/request-body";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { otherSessions } from "@/lib/server/connected-accounts";
 
 export async function POST(req: NextRequest) {
   try {
-    const { user } = await requireUserFromRequest(req);
-    const payload = await readPayload(req);
-    const socketId = payload.socket_id?.trim();
-    const channelName = payload.channel_name?.trim();
-
-    if (!socketId || !/^\d+\.\d+$/.test(socketId) || !channelName || channelName.length > 160) {
-      return applyCors(req, NextResponse.json({ error: "Invalid realtime auth payload" }, { status: 400 }));
-    }
-
-    const allowedPrivateChannel = `private-user-${user.id}`;
-    if (channelName !== allowedPrivateChannel) {
-      throw new HttpError(403, "Realtime channel is not available for this account");
-    }
-
-    const auth = buildPusherAuth(socketId, channelName);
-
-    return applyCors(req, NextResponse.json(auth));
-  } catch (error) {
-    return applyCors(req, jsonError(error));
-  }
-}
-
-export function OPTIONS(req: NextRequest) {
-  return handleOptions(req);
+    verifyCsrf(req);
+    const { user, sessionId } = await requireUserFromRequest(req);
+    const { userId } = z.object({ userId: z.string().min(1).max(128) }).parse(await readJsonBody(req, 1024));
+    if (userId !== user.id) throw new HttpError(409, "Account changed");
+    await enforceRateLimit({ key: `realtime:ticket:${sessionId}`, limit: 120, windowSeconds: 60 });
+    const ticket = randomBytes(32).toString("base64url");
+    const [secondary, third] = (await otherSessions(req)).filter(s => s.data.userId !== userId)
+      .map(s => ({ userId: s.data.userId, sessionId: s.sessionId }));
+    await redis.set(`realtime:v1:ticket:${ticket}`, JSON.stringify({ userId, sessionId,
+      secondary, third }), "EX", 30);
+    const res = jsonOk({ ticket, sessionId, url: "/realtime/ws" });
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  } catch (error) { return jsonError(error); }
 }

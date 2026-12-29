@@ -1,8 +1,11 @@
 "use client";
+import { FaPlay } from "react-icons/fa";
 
 import { memo, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { getEncryptedMediaExpiresAt, getEncryptedMediaPreview, resolveEncryptedMediaUrl } from "@/lib/client/media-crypto";
+import { getEncryptedMediaExpiresAt, getEncryptedMediaPreview } from "@/lib/client/media-crypto";
+import { useResolvedMediaUrl } from "@/lib/client/use-resolved-media-url";
+
 import { getCachedMediaUrl, getDecodedMediaPreview } from "@/lib/client/media-cache";
 import { rememberDecodedMediaPreview } from "@/lib/client/media-preview";
 import { useAnimationVisibility } from "@/lib/client/use-animation-visibility";
@@ -13,7 +16,6 @@ export const ChatListMediaPreview = memo(function ChatListMediaPreview({ src, pr
   src: string; preview?: string; video?: boolean; round?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [resolved, setResolved] = useState<{ src: string; url: string } | null>(null);
   const [captured, setCaptured] = useState<{ src: string; preview: string } | null>(null);
   const [ready, setReady] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -25,8 +27,8 @@ export const ChatListMediaPreview = memo(function ChatListMediaPreview({ src, pr
     ?? (captured?.src === src ? captured.preview : undefined)
     ?? getDecodedMediaPreview(cached);
   const visible = useAnimationVisibility(ref, !poster);
-  const displayUrl = resolved?.src === src ? resolved.url : cached !== src || !src.includes("#eclipse-e2e=") ? cached : "";
-  const shownUrl = expired ? "" : poster ?? displayUrl;
+  const displayUrl = useResolvedMediaUrl(src, !expired && !poster && visible && !video);
+  const shownUrl = expired ? "" : poster ?? (!video || cached !== src ? displayUrl : "");
 
   useEffect(() => {
     if (expiresAt === undefined || expired) return;
@@ -34,19 +36,9 @@ export const ChatListMediaPreview = memo(function ChatListMediaPreview({ src, pr
     return () => clearTimeout(timer);
   }, [src, expiresAt, expired]);
 
-  useEffect(() => {
-    if (expired || poster || !visible) return;
-    const refresh = () => {
-      const url = resolveEncryptedMediaUrl(src);
-      setResolved(current => current?.src === src && current.url === url ? current : { src, url });
-    };
-    window.addEventListener("eclipse:media-ready", refresh);
-    refresh();
-    return () => window.removeEventListener("eclipse:media-ready", refresh);
-  }, [src, poster, visible, expired]);
-
   return <span ref={ref} data-chat-media-preview={video ? "video" : "image"} aria-hidden
     className={cn("relative inline-block h-[18px] w-[18px] shrink-0 overflow-hidden bg-white/10 ring-1 ring-white/10", round ? "rounded-full" : "rounded-[5px]")}>
+    {!shownUrl && video && <FaPlay size={10} className="absolute inset-0 m-auto opacity-60" />}
     {shownUrl && failed !== shownUrl && (poster || !video ? <img src={shownUrl} alt="" draggable={false} loading="lazy"
       className={cn("absolute inset-0 h-full w-full object-cover transition-opacity duration-150", ready === shownUrl ? "opacity-100" : "opacity-0")}
       onLoad={event => { if (!poster) rememberDecodedMediaPreview(displayUrl, event.currentTarget); setReady(shownUrl); }}

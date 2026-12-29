@@ -1,10 +1,12 @@
 "use client";
 
+import { useTheme } from "next-themes";
+
 import { customThemeMessageBackground, customThemeTextColor } from "@/lib/client/custom-chat-theme";
 
-import { type CSSProperties, useCallback, useMemo } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 
-import { getPanelVisualStyle, getChatHeaderVisualStyle, getComposerVisualStyle } from "@/lib/client/panel-visual";
+import { toastVisualStyle, getPanelVisualStyle, getChatHeaderVisualStyle, getComposerVisualStyle } from "@/lib/client/panel-visual";
 
 import { getReplyLineColor } from "@/lib/reply-colors";
 
@@ -48,11 +50,17 @@ export interface ChatAppearanceModel {
   renderCommunityBanners: () => React.JSX.Element | null;
   chatHeaderThemeStyle: React.CSSProperties;
   chatProfileSectionThemeStyle: React.CSSProperties | undefined;
-  themedModalBackdropClassName: "bg-black/75" | "bg-black/28 backdrop-blur-[2px]";
+  themedModalBackdropClassName: "bg-black/75" | "bg-black/45";
 }
 
 /** Owns this stage of the chat lifecycle; cleanup and hook order match the page. */
 export function useChatAppearance(sources: ChatAppearanceSources): ChatAppearanceModel {
+  const { resolvedTheme } = useTheme();
+  // Match the server's first render before applying the locally saved theme.
+  // React does not repair mismatched inline styles during hydration.
+  const [themeMounted, setThemeMounted] = useState(false);
+  useEffect(() => { setThemeMounted(true); }, []);
+  const light = themeMounted && resolvedTheme === "light";
   const { activeCustomTheme, transparentVisual, t } = sources.page;
   const { messageThemeEnabled, liveBackgroundPreset, liveBackgroundOpacity } = sources.page.notificationAndContacts;
   const { activeConversation } = sources.page.conversation;
@@ -61,19 +69,16 @@ export function useChatAppearance(sources: ChatAppearanceSources): ChatAppearanc
 
   const mineMessageGradientStyle = useMemo<CSSProperties | undefined>(() => {
     if (activeCustomTheme) return { background: customThemeMessageBackground(activeCustomTheme, messageThemeEnabled), color: customThemeTextColor(activeCustomTheme) };
-    if (liveBackgroundPreset === "none") {
-      return undefined;
-    }
     if (messageThemeEnabled) {
       const gradient = getMineMessageGradientByPreset(liveBackgroundPreset);
       if (gradient) {
         return {
-          backgroundImage: gradient,
+          backgroundImage: gradient, color: "#ffffff",
         };
       }
     }
-    return getMineMessageSolidSurfaceByPreset(liveBackgroundPreset);
-  }, [liveBackgroundPreset, messageThemeEnabled, activeCustomTheme]);
+    return { ...getMineMessageSolidSurfaceByPreset(liveBackgroundPreset), color: "#ffffff" };
+  }, [liveBackgroundPreset, messageThemeEnabled, activeCustomTheme, light]);
 
   const mineMessageClassName = activeCustomTheme || liveBackgroundPreset !== "none"
     ? "text-white shadow-[0_1px_2px_rgba(0,0,0,0.22)] ring-1 ring-white/[0.04]"
@@ -94,28 +99,26 @@ export function useChatAppearance(sources: ChatAppearanceSources): ChatAppearanc
   }, [liveBackgroundPreset]);
 
   const composerSendButtonStyle = useMemo<CSSProperties>(() => {
-    if (liveBackgroundPreset === "none") {
-      return {
-        boxShadow: "0 12px 28px rgba(0,0,0,0.22)",
-      };
-    }
+    if (light || liveBackgroundPreset === "none") return { backgroundColor: "var(--ui-accent-solid)", backgroundImage: "none", color: "var(--ui-accent-contrast)", boxShadow: "0 4px 14px var(--ui-accent-glow)" };
     return {
       ...getComposerSendSurfaceByPreset(liveBackgroundPreset, messageThemeEnabled),
       boxShadow: "0 12px 28px rgba(0,0,0,0.28)",
     };
-  }, [liveBackgroundPreset, messageThemeEnabled]);
+  }, [liveBackgroundPreset, messageThemeEnabled, light]);
 
-  const composerSendButtonToneClassName =
-    liveBackgroundPreset === "none"
-      ? "bg-white text-zinc-950 hover:!bg-[#e4e4e7] active:!bg-[#d4d4d8] shadow-[0_10px_24px_rgba(0,0,0,0.22)] transition-colors duration-150"
-      : "text-white hover:brightness-90 hover:saturate-110 active:brightness-75 shadow-[0_10px_24px_rgba(0,0,0,0.28)] transition-[filter,transform] duration-150";
+  const composerSendButtonToneClassName = "text-white hover:brightness-90 hover:saturate-110 active:brightness-75 shadow-[0_10px_24px_rgba(0,0,0,0.28)] transition-[filter,transform] duration-150";
 
   const uiAccentStyle = useMemo<CSSProperties>(() => {
-    const accent = getUiAccentTokensByPreset(liveBackgroundPreset);
+    const accent = getUiAccentTokensByPreset(liveBackgroundPreset, light, activeCustomTheme);
     const outgoingBackground = String(mineMessageGradientStyle?.backgroundImage || mineMessageGradientStyle?.background || mineMessageGradientStyle?.backgroundColor || "#ffffff");
+    const stops = outgoingBackground.match(/#[\da-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/gi);
+    const defaultTop = light ? "#45b77b" : "#a78bfa", defaultBottom = light ? "#228855" : "#7c4edc";
     return {
-      "--incoming-message-background": activeCustomTheme?.incoming || "#212121",
-      "--incoming-message-text": activeCustomTheme ? customThemeTextColor({ ...activeCustomTheme, outgoingTop: activeCustomTheme.incoming || "#212121", outgoingBottom: activeCustomTheme.incoming || "#212121" }) : "#fafafa",
+      "--message-glass-accent-top": activeCustomTheme?.outgoingTop || (liveBackgroundPreset === "none" ? defaultTop : stops?.[0] || accent.solid),
+      "--message-glass-accent-bottom": activeCustomTheme?.outgoingBottom || (liveBackgroundPreset === "none" ? defaultBottom : stops?.[stops.length - 1] || accent.solid),
+      "--incoming-message-background": activeCustomTheme?.incoming || (light ? "#ffffff" : "#212121"),
+      "--incoming-message-text": activeCustomTheme ? customThemeTextColor({ ...activeCustomTheme, outgoingTop: activeCustomTheme.incoming || "#212121", outgoingBottom: activeCustomTheme.incoming || "#212121" }) : light ? "#17212b" : "#fafafa",
+      "--outgoing-message-text": activeCustomTheme ? customThemeTextColor(activeCustomTheme) : "#ffffff",
       "--voice-control-accent": activeCustomTheme?.outgoingBottom || accent.solid,
       "--voice-control-contrast": activeCustomTheme ? customThemeTextColor({ ...activeCustomTheme, outgoingTop: activeCustomTheme.outgoingBottom }) : accent.contrast,
       "--reply-preview-background": activeCustomTheme?.replyBackground,
@@ -131,11 +134,18 @@ export function useChatAppearance(sources: ChatAppearanceSources): ChatAppearanc
       "--ui-accent-ring": accent.ring,
       "--ui-accent-glow": accent.glow,
     } as CSSProperties;
-  }, [liveBackgroundPreset, activeCustomTheme, mineMessageGradientStyle]);
+  }, [liveBackgroundPreset, activeCustomTheme, mineMessageGradientStyle, light]);
 
-  const chatActionPanelThemeStyle = useMemo<CSSProperties | undefined>(() => {
-    return getPanelVisualStyle(transparentVisual);
-  }, [transparentVisual]);
+  useEffect(() => {
+    const root = document.documentElement;
+    const accent = getUiAccentTokensByPreset(liveBackgroundPreset, light, activeCustomTheme);
+    const values = { text: accent.text, solid: accent.solid, contrast: accent.contrast, bg: accent.surface, "bg-strong": accent.surfaceStrong, ring: accent.ring, glow: accent.glow };
+    for (const [key,value] of Object.entries(values)) root.style.setProperty("--ui-accent-"+key, value);
+    root.dataset.colorPreset = liveBackgroundPreset;
+    return () => { for (const key of Object.keys(values)) root.style.removeProperty("--ui-accent-"+key); delete root.dataset.colorPreset; };
+  }, [liveBackgroundPreset, light, activeCustomTheme]);
+
+  const chatActionPanelThemeStyle = toastVisualStyle;
 
   const composerInputThemeStyle = useMemo<CSSProperties>(() => getComposerVisualStyle(transparentVisual), [transparentVisual]);
 
@@ -152,9 +162,9 @@ export function useChatAppearance(sources: ChatAppearanceSources): ChatAppearanc
 
   const dateSeparatorThemeStyle = useMemo<CSSProperties>(() => ({
     ...composerInputThemeStyle,
-    border: transparentVisual ? "1px solid rgba(255,255,255,0.08)" : "1px solid transparent",
-    boxShadow: transparentVisual ? "0 3px 12px rgba(0,0,0,0.18), inset 0 1px 0 rgba(255,255,255,0.055)" : "0 3px 12px rgba(0,0,0,0.18)",
-  }), [composerInputThemeStyle, transparentVisual]);
+    border: transparentVisual ? "1px solid var(--material-border, rgba(255,255,255,0.08))" : "1px solid transparent",
+    boxShadow: light ? "0 2px 6px rgba(31,65,94,.08)" : transparentVisual ? "0 3px 12px rgba(0,0,0,0.18), inset 0 1px 0 rgba(255,255,255,0.055)" : "0 3px 12px rgba(0,0,0,0.18)",
+  }), [composerInputThemeStyle, transparentVisual, light]);
 
   const renderCommunityBanners = useCallback(() => {
     return renderCommunityBannersView({ activeConversation, selfId, selfProfile, t, dateSeparatorThemeStyle });
@@ -175,15 +185,15 @@ export function useChatAppearance(sources: ChatAppearanceSources): ChatAppearanc
 
   const chatProfileSectionThemeStyle = useMemo<CSSProperties | undefined>(() => {
     return {
-      backgroundColor: transparentVisual ? "rgba(255, 255, 255, 0.05)" : "#252527",
-      borderColor: "rgba(255,255,255,0.07)",
-      backdropFilter: transparentVisual ? "blur(14px) saturate(1.04)" : "none",
-      WebkitBackdropFilter: transparentVisual ? "blur(14px) saturate(1.04)" : "none",
+      backgroundColor: "var(--app-panel-card-background, #252527)",
+      borderColor: "var(--material-border, rgba(255,255,255,0.07))",
+      backdropFilter: "none",
+      WebkitBackdropFilter: "none",
     };
-  }, [transparentVisual]);
+  }, []);
 
   const themedModalBackdropClassName =
-    liveBackgroundPreset === "none" ? "bg-black/75" : "bg-black/28 backdrop-blur-[2px]";
+    liveBackgroundPreset === "none" ? "bg-black/75" : "bg-black/45";
 
   return {
     mineMessageGradientStyle,

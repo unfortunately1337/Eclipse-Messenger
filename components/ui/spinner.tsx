@@ -8,3 +8,4 @@ type SpinnerProps = {
 export function Spinner({ className }: SpinnerProps) {
   return <LoaderCircle className={cn("h-5 w-5 animate-spin text-zinc-500", className)} aria-hidden="true" />;
 }
+

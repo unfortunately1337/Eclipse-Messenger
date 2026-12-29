@@ -1,0 +1,38 @@
+.surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  cursor: pointer;
+}
+.surface[data-glass="true"] { background: color-mix(in srgb, currentColor 1.5%, transparent); }
+.surface:focus-visible { outline-offset: -3px; }
+.fill {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  color: var(--ui-accent-solid, #8052d9);
+  background: linear-gradient(100deg,
+    color-mix(in srgb, currentColor 18%, transparent),
+    color-mix(in srgb, currentColor 32%, transparent));
+  transition: transform 260ms linear;
+}
+.fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 42% 140% at center, currentColor, transparent);
+  opacity: .13;
+  animation: glow 3.8s ease-in-out infinite alternate;
+}
+.fill[data-playing="false"]::after { animation-play-state: paused; }
+@keyframes glow {
+  from { transform: translateX(7%); opacity: .06; }
+  to { transform: translateX(45%); opacity: .13; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fill { transition: none; }
+  .fill::after { animation: none; }
+}

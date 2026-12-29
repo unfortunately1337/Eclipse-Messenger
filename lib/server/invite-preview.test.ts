@@ -21,7 +21,7 @@ describe("read-only invitation preview", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.invite.mockResolvedValue({ type: "group", groupId: "group", channelId: null, revokedAt: null, expiresAt: null });
     mocks.group.mockResolvedValue({ link: "my-group", name: "My group", description: "A group description", avatarUrl: "/avatar.webp", _count: { members: 122 } });
-    mocks.channel.mockResolvedValue({ link: "my-channel", name: "My channel", description: null, avatarUrl: null, _count: { subscribers: 4500 } });
+    mocks.channel.mockResolvedValue({ link: "my-channel", name: "My channel", description: null, avatarUrl: null, subscriberCountOffset: 0, _count: { subscribers: 4500 } });
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -37,6 +37,12 @@ describe("read-only invitation preview", () => {
     mocks.invite.mockResolvedValue({ type: "channel", groupId: null, channelId: "channel", revokedAt: null, expiresAt: null });
     expect((await (await get()).json()).data).toEqual({ type: "channel", link: "my-channel", name: "My channel", description: null, avatarUrl: null, count: 4500 });
     expect(mocks.group).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+  it("includes the display offset without creating subscribers", async () => {
+    mocks.invite.mockResolvedValue({ type: "channel", channelId: "channel", revokedAt: null });
+    mocks.channel.mockResolvedValue({ link: "eclpse", name: "Eclipse", description: null, avatarUrl: null, subscriberCountOffset: 4232, _count: { subscribers: 4 } });
+    expect((await (await get()).json()).data.count).toBe(4236);
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
   it("rejects malformed tokens before querying any community", async () => {

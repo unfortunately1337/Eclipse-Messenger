@@ -15,6 +15,7 @@ import { ConfirmationSheet } from "@/components/ui/confirmation-sheet";
 import { cn } from "@/lib/utils";
 
 import { SecretChatTimer } from "../../components/common/SecretChatTimer";
+import { SecretChatInvitationBar } from "../../components/common/SecretChatInvitationBar";
 
 import { renderEmojiText } from "@/components/EmojiText";
 
@@ -51,7 +52,7 @@ export interface ConversationSceneOwnSources {
     messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "selectionMode" | "selectionDeleteDialogOpen" | "setSelectionDeleteDialogOpen" | "selectionDeleting">;
     secretChatDraft: Pick<ChatPageStateModel["secretChatDraft"], "secretChatExpiresAt">;
     conversation: Pick<ChatPageStateModel["conversation"], "activeConversation">;
-    account: Pick<ChatPageStateModel["account"], "setActiveUnreadCount" | "activeUnreadCount">;
+    account: Pick<ChatPageStateModel["account"], "setActiveUnreadCount" | "activeUnreadCount" | "selfId">;
     recorderPresentation: Pick<ChatPageStateModel["recorderPresentation"], "videoRecorderOpen">;
     composerInteraction: Pick<ChatPageStateModel["composerInteraction"], "videoFacingMode" | "videoRecordingMs">;
 
@@ -146,7 +147,7 @@ export function ConversationScene({ sources }: { sources: ConversationSceneSourc
       {!activeChat ? (
         <div className="grid h-full place-items-center">
           <div
-            className="rounded-full border border-white/[0.03] bg-zinc-900/28 px-4 py-1.5 text-[15px] font-semibold leading-none text-white/88 shadow-none backdrop-blur-[6px]"
+            data-liquid-glass className="rounded-full border border-white/[0.03] bg-zinc-900/28 px-4 py-1.5 text-[15px] font-semibold leading-none text-white/88 shadow-none backdrop-blur-[6px]"
           >
             {t("Здесь появятся ваши диалоги")}</div>
         </div>
@@ -176,9 +177,13 @@ export function ConversationScene({ sources }: { sources: ConversationSceneSourc
             </div>
             <div id="global-music-chat-slot" className={cn("pointer-events-auto empty:hidden pb-1", messagePins.active && !selectionMode && "mt-2")} />
             {isSecretChat && activeChat && (
-              <div className="pointer-events-auto mx-auto mt-1 flex flex-col items-center gap-1">
-                <SecretChatTimer
+              <div className="pointer-events-auto mx-auto mt-1 flex w-full flex-col items-center gap-1">
+                {sources.presentation.isSecretChatAcceptRequired ? <SecretChatInvitationBar key={activeChat.link}
+                  onAccept={sources.callbacks.acceptSecretChat} onDecline={sources.callbacks.declineSecretChat}
+                  busy={sources.page.secretChatDraft.acceptingSecretChat} style={chatHeaderThemeStyle}
+                  expiresAt={secretChatExpiresAt} onExpired={handleSecretChatExpired} /> : <SecretChatTimer
                   key={activeChat.link}
+                  ownerId={sources.page.account.selfId ?? undefined}
                   chatId={activeChat.link.replace(/^secret-/, "")}
                   ownKey={secretKeys?.ownKey}
                   peerKey={secretKeys?.peerKey}
@@ -186,7 +191,7 @@ export function ConversationScene({ sources }: { sources: ConversationSceneSourc
                   initialExpiresAt={secretChatExpiresAt ?? undefined}
                   onExpired={handleSecretChatExpired}
                   style={chatHeaderThemeStyle}
-                />
+                />}
               </div>
             )}
           </div>
@@ -194,17 +199,103 @@ export function ConversationScene({ sources }: { sources: ConversationSceneSourc
 
           <RecordingPanels {...bindRecordingPanels(sources)} />
 
-          <ConfirmationSheet
-            open={selectionDeleteDialogOpen && selectionMode}
-            onOpenChange={setSelectionDeleteDialogOpen}
-            title={t("Удалить сообщения?")}
-            description={t("Выбранные сообщения будут удалены у всех участников чата.")}
-            actionLabel={selectionDeleting ? t("Удаление...") : t("Удалить")}
-            actionIcon={MdDelete}
-            actionDisabled={selectionDeleting}
-            onAction={() => void deleteSelectedMessages()}
-            zIndex={150}
-          />
+          {(() => {
+            const selectedMessages = sources.presentation.selectedMessages;
+            const selectedCount = selectedMessages.length;
+            const selfId = sources.page.account.selfId;
+            const chatType = activeChat.chatType ?? "direct";
+            const isSingle = selectedCount === 1;
+            const canDeleteAllForEveryone =
+              chatType === "direct"
+                ? true
+                : chatType === "group"
+                  ? Boolean(
+                      activeConversation?.group?.myRole === "owner" ||
+                      activeConversation?.group?.myCanDeleteForeignMessages ||
+                      selectedMessages.every((item) => Boolean(selfId && item.senderId === selfId)),
+                    )
+                  : chatType === "channel"
+                    ? Boolean(
+                        activeConversation?.channel?.isOwner ||
+                        (selfId && activeConversation?.channel?.ownerId === selfId) ||
+                        (activeConversation?.channel?.myRole === "admin" && activeConversation?.channel?.myCanDeleteForeignMessages) ||
+                        selectedMessages.every((item) => Boolean(selfId && item.senderId === selfId)),
+                      )
+                    : false;
+
+            if (isSecretChat) {
+              return (
+                <ConfirmationSheet
+                  open={selectionDeleteDialogOpen && selectionMode}
+                  onOpenChange={setSelectionDeleteDialogOpen}
+                  title={t("Удалить секретный чат?")}
+                  description={t("Удаление сообщения в секретном чате закроет его у обоих участников.")}
+                  actionLabel={selectionDeleting ? t("Удаление...") : t("Удалить")}
+                  actionIcon={MdDelete}
+                  actionDisabled={selectionDeleting}
+                  onAction={() => void deleteSelectedMessages("everyone")}
+                  zIndex={150}
+                />
+              );
+            }
+
+            if (chatType === "saved") {
+              return (
+                <ConfirmationSheet
+                  open={selectionDeleteDialogOpen && selectionMode}
+                  onOpenChange={setSelectionDeleteDialogOpen}
+                  title={isSingle ? t("Удалить сообщение?") : t("Удалить сообщения?")}
+                  description={isSingle ? t("Сообщение будет удалено из Избранного.") : t("Выбранные сообщения будут удалены из Избранного.")}
+                  actionLabel={selectionDeleting ? t("Удаление...") : t("Удалить")}
+                  actionIcon={MdDelete}
+                  actionDisabled={selectionDeleting}
+                  onAction={() => void deleteSelectedMessages("everyone")}
+                  zIndex={150}
+                />
+              );
+            }
+
+            if (chatType === "eclipse" || !canDeleteAllForEveryone) {
+              return (
+                <ConfirmationSheet
+                  open={selectionDeleteDialogOpen && selectionMode}
+                  onOpenChange={setSelectionDeleteDialogOpen}
+                  title={isSingle ? t("Удалить сообщение?") : t("Удалить сообщения?")}
+                  description={isSingle ? t("Сообщение будет удалено только у вас.") : t("Выбранные сообщения будут удалены только у вас.")}
+                  actionLabel={selectionDeleting ? t("Удаление...") : t("Удалить у себя")}
+                  actionIcon={MdDelete}
+                  actionDisabled={selectionDeleting}
+                  onAction={() => void deleteSelectedMessages("mine")}
+                  zIndex={150}
+                />
+              );
+            }
+
+            return (
+              <ConfirmationSheet
+                open={selectionDeleteDialogOpen && selectionMode}
+                onOpenChange={setSelectionDeleteDialogOpen}
+                title={isSingle ? t("Удалить сообщение?") : t("Удалить сообщения?")}
+                description={
+                  isSingle
+                    ? t("Вы можете удалить сообщение только у себя или у всех участников чата.")
+                    : t("Вы можете удалить выбранные сообщения только у себя или у всех участников чата.")
+                }
+                actionLabel={selectionDeleting ? t("Удаление...") : t("Удалить у себя")}
+                actionIcon={MdDelete}
+                actionDisabled={selectionDeleting}
+                onAction={() => void deleteSelectedMessages("mine")}
+                extraActions={[
+                  {
+                    label: t("Удалить у всех"),
+                    disabled: selectionDeleting,
+                    onClick: () => void deleteSelectedMessages("everyone"),
+                  },
+                ]}
+                zIndex={150}
+              />
+            );
+          })()}
 
           <MessageContextMenu {...bindMessageContextMenu(sources)} />
 
@@ -249,7 +340,7 @@ export function ConversationScene({ sources }: { sources: ConversationSceneSourc
                         setActiveUnreadCount(0);
                       }}
                       style={composerInputThemeStyle}
-                      className="group relative pointer-events-auto inline-flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full border border-white/10 text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition-all duration-200 hover:text-white hover:border-white/15 hover:shadow-[0_12px_28px_rgba(0,0,0,0.36),inset_0_1px_0_rgba(255,255,255,0.14)] active:scale-92 cursor-pointer"
+                      data-liquid-glass className="group relative pointer-events-auto inline-flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full border border-white/10 text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition-all duration-200 hover:text-white hover:border-white/15 hover:shadow-[0_12px_28px_rgba(0,0,0,0.36),inset_0_1px_0_rgba(255,255,255,0.14)] active:scale-92 cursor-pointer"
                     >
                       <ChevronDown size={19} strokeWidth={2.3} className="transition-transform duration-150 group-hover:translate-y-[1px]" />
                       {activeUnreadCount > 0 ? (
@@ -275,8 +366,8 @@ export function ConversationScene({ sources }: { sources: ConversationSceneSourc
               <motion.div
                 data-video-recorder-overlay
                 className={cn(
-                  "absolute inset-x-0 top-0 z-[70] p-4 pointer-events-none backdrop-blur-[3.5px] bg-black/20 flex items-center justify-center",
-                  "bottom-[calc(env(safe-area-inset-bottom)+70px)] md:bottom-[72px]",
+                  "absolute inset-0 z-[70] p-4 pointer-events-none flex items-center justify-center",
+                  "pb-[calc(env(safe-area-inset-bottom)+70px)] md:pb-[72px]",
                 )}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}

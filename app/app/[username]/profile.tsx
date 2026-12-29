@@ -3,7 +3,8 @@ import { dateLocale, translate as t } from "@/lib/i18n/translate";
 import { useTranslation } from "@/components/LocaleProvider";
 
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
 import ProfileQrPanel from "@/components/ProfileQrPanel";
 import { IProfile } from "@/types/profile.type";
@@ -15,10 +16,12 @@ import { ConfirmationSheet } from "@/components/ui/confirmation-sheet";
 import { MediaAvatar, MediaBanner, isRealMediaAvatar } from "@/components/ui/media";
 import { AvatarMediaViewerModal } from "../(chats)/components/common/AvatarMediaViewerModal";
 import { CollectibleUsernameModal } from "../(chats)/components/common/CollectibleUsernameModal";
+import { ProfileUsernameAliases } from "../(chats)/components/common/ProfileInfoFields";
+import { ProfileGifts } from "../(chats)/components/gifts/ProfileGifts";
 import { showAppToast } from "@/lib/client/app-toast";
 import { OnlineStatusDot } from "@/components/ui/online-status-dot";
 import { Spinner } from "@/components/ui/spinner";
-import { toast } from "sonner";
+import { appToast as toast } from "@/lib/client/app-toast";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/client/http";
 import { cn } from "@/lib/utils";
@@ -26,10 +29,16 @@ import { loadPageCache, savePageCache } from "@/lib/client/page-cache";
 import { normalizeStoryOverlay, type StoryMediaTransform, type StoryOverlay } from "@/lib/story-overlay";
 import { subscribeSelfProfileUpdated } from "@/lib/client/local-updates";
 import { ProfileMusicCaption } from "../(chats)/components/common/ProfileMusicCaption";
+import { ProfileMoonBalance } from "../(chats)/components/common/ProfileMoonBalance";
 import { getEffectiveProfileGradient, isMediaBackgroundUrl } from "@/lib/profile-gradients";
+import { ProfileStoryRingGradient, profileStoryRingAccent } from "../(chats)/components/story/ProfileStoryRingGradient";
+import { LIVE_BACKGROUND_STORAGE_KEY, LIVE_BACKGROUND_UPDATED_EVENT, loadLiveBackgroundSettings } from "@/lib/client/live-background";
+import { getUiAccentTokensByPreset } from "@/lib/client/theme-accent";
 
 interface Props {
   profile: IProfile & { backgroundUrl?: string };
+  balanceVisitorLink?: string;
+  giftsEnabled: boolean;
   isOwner?: boolean;
   emailLabel?: string | null;
 }
@@ -100,6 +109,30 @@ function getProfileStoryGroupCacheKey(profileId: string) {
   return `eclipse:profile:stories:${profileId}:v1`;
 }
 
+function useProfileAvatarAccent() {
+  const { resolvedTheme } = useTheme();
+  // This route can open directly, without mounting the chat theme controller.
+  const [appearance, setAppearance] = useState<ReturnType<typeof loadLiveBackgroundSettings> | null>(null);
+  useEffect(() => {
+    const sync = () => setAppearance(loadLiveBackgroundSettings());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === LIVE_BACKGROUND_STORAGE_KEY) sync();
+    };
+    sync();
+    window.addEventListener(LIVE_BACKGROUND_UPDATED_EVENT, sync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(LIVE_BACKGROUND_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  return appearance ? getUiAccentTokensByPreset(
+    appearance.neatPreset,
+    resolvedTheme === "light",
+    appearance.customThemeEnabled ? appearance.customTheme : null,
+  ).solid : undefined;
+}
+
 function StoryAvatarRing({
   stories = [],
   isLoading = false,
@@ -120,7 +153,6 @@ function StoryAvatarRing({
   const segmentLength = (circumference / N) - gap;
   const mergedSegmentLength = circumference / N;
 
-  const [isDark, setIsDark] = useState(false);
   const [loadingPhase, setLoadingPhase] = useState<"idle" | "merging" | "morphing" | "spinning">("idle");
 
   useEffect(() => {
@@ -141,16 +173,6 @@ function StoryAvatarRing({
     }
   }, [isLoading]);
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setIsDark(document.documentElement.classList.contains("dark"));
-      const observer = new MutationObserver(() => {
-        setIsDark(document.documentElement.classList.contains("dark"));
-      });
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-      return () => observer.disconnect();
-    }
-  }, []);
 
   return (
     <div className={cn("relative w-[92px] h-[92px] flex items-center justify-center shrink-0", className)}>
@@ -189,25 +211,13 @@ function StoryAvatarRing({
           className="w-full h-full pointer-events-none select-none"
         >
           <defs>
-            <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#00FF88" />
-              <stop offset="45%" stopColor="#00D4FF" />
-              <stop offset="100%" stopColor="#0066FF" />
-            </linearGradient>
+            <ProfileStoryRingGradient id={gradientId} />
           </defs>
 
           {Array.from({ length: N }).map((_, i) => {
             const story = stories[i];
             const isStoryViewed = story ? story.viewed : false;
             const normalRotation = -90 + i * (360 / N);
-
-            // Determine target stroke color
-            let strokeColor = isStoryViewed
-              ? (isDark ? "rgba(255, 255, 255, 0.35)" : "rgba(0, 0, 0, 0.22)")
-              : `url(#${gradientId})`;
-            if (loadingPhase !== "idle") {
-              strokeColor = `url(#${gradientId})`;
-            }
 
             // Determine target dasharray based on unified 8-value representation
             let targetDashArray = "";
@@ -247,7 +257,8 @@ function StoryAvatarRing({
                 fill="none"
                 strokeWidth="3.2"
                 strokeLinecap="round"
-                stroke={strokeColor}
+                stroke={`url(#${gradientId})`}
+                strokeOpacity={isStoryViewed && loadingPhase === "idle" ? 0.8 : 1}
                 animate={{
                   rotate: normalRotation,
                   strokeDasharray: targetDashArray,
@@ -317,9 +328,10 @@ function formatStoryTime(iso: string) {
   }).replace(",", dateLocale() === "ru-RU" ? " в" : " at");
 }
 
-export default function Profile({ profile: initialProfile, isOwner = false }: Props) {
+export default function Profile({ profile: initialProfile, isOwner = false, giftsEnabled, balanceVisitorLink }: Props) {
   const t = useTranslation();
   const router = useRouter();
+  const avatarAccent = useProfileAvatarAccent();
   const [profile, setProfile] = useState(initialProfile);
   const [storyGroup, setStoryGroup] = useState<StoryFeedGroup | null>(() =>
     loadPageCache<StoryFeedGroup | null>(
@@ -364,6 +376,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
     }
   })();
   const hasMusic = Boolean(musicUrl);
+  const publicProfileLink = !isOwner && profile.id === initialProfile.id ? balanceVisitorLink : undefined;
   const activeStory = storyGroup?.stories[storyViewerIndex] ?? null;
   const activeStoryOverlay = useMemo(() => normalizeStoryOverlay(activeStory?.overlay), [activeStory?.overlay]);
   const hasStory = Boolean(storyGroup?.stories.length);
@@ -452,7 +465,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
       if (match) {
         savePageCache(getProfileStoryGroupCacheKey(profile.id), match);
       }
-
+      
       const elapsed = Date.now() - startTime;
       const delay = Math.max(0, 1500 - elapsed);
       await new Promise((resolve) => setTimeout(resolve, delay));
@@ -465,11 +478,11 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
       }
     } catch (error) {
       console.error("Failed to load stories:", error);
-
+      
       const elapsed = Date.now() - startTime;
       const delay = Math.max(0, 1500 - elapsed);
       await new Promise((resolve) => setTimeout(resolve, delay));
-
+      
       if (storyGroup && storyGroup.stories.length > 0) {
         setStoryViewerIndex(0);
         setStoryViewerOpen(true);
@@ -567,25 +580,25 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
       const elapsed = now - startedAt;
       storyImageProgressElapsedRef.current = elapsed;
       const nextProgress = Math.max(0, Math.min(1, elapsed / durationMs));
-
+      
       const previousProgress = storyViewerProgressRef.current;
       const shouldCommit =
         nextProgress >= 1 ||
         Math.abs(nextProgress - previousProgress) >= 0.012 ||
         now - storyViewerProgressCommittedAtRef.current >= 60;
-
+        
       if (shouldCommit) {
         storyViewerProgressRef.current = nextProgress;
         storyViewerProgressCommittedAtRef.current = now;
         setStoryViewerProgress(nextProgress);
       }
-
+      
       if (nextProgress < 1) {
         storyProgressRafRef.current = requestAnimationFrame(tick);
       }
     };
     storyProgressRafRef.current = requestAnimationFrame(tick);
-
+    
     const remainingMs = Math.max(0, durationMs - storyImageProgressElapsedRef.current);
     storyAdvanceTimerRef.current = window.setTimeout(() => {
       storyImageProgressElapsedRef.current = durationMs;
@@ -727,7 +740,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
           {!profile.usernameHidden && <button
             type="button"
             onClick={() => setProfileQrOpen(true)}
-            className="absolute left-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/18 bg-zinc-950/28 text-white shadow-[0_10px_30px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-colors hover:bg-zinc-950/38 active:scale-95"
+            data-liquid-glass className="absolute left-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/18 bg-zinc-950/28 text-white shadow-[0_10px_30px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-colors hover:bg-zinc-950/38 active:scale-95"
             aria-label={t("Показать QR-код профиля")}
           >
             <QrCode size={19} />
@@ -737,7 +750,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
             <button
               type="button"
               onClick={() => router.push("/app?settings=edit")}
-              className="absolute right-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/18 bg-zinc-950/28 text-white shadow-[0_10px_30px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-colors hover:bg-zinc-950/38 active:scale-95"
+              data-liquid-glass className="absolute right-3 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/18 bg-zinc-950/28 text-white shadow-[0_10px_30px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-colors hover:bg-zinc-950/38 active:scale-95"
               aria-label={t("Редактировать профиль")}
             >
               <MdEdit size={20} />
@@ -782,8 +795,16 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
 
         <div className="relative px-5 pb-5">
           <div className="flex flex-col md:flex-row items-center md:items-end gap-2 md:gap-3.5 mb-3.5 -mt-10">
-            <motion.div whileHover={{ scale: 1.05 }} className="relative group z-10">
-              <div className="absolute -inset-1 bg-gradient-to-tr from-primary to-purple-500 rounded-full blur opacity-30 group-hover:opacity-60 transition duration-500" />
+            <motion.div
+              whileHover={{ scale: 1.05 }}
+              className="relative group z-10"
+              style={{ "--profile-story-ring-accent": avatarAccent } as CSSProperties}
+            >
+              <div
+                aria-hidden
+                className="pointer-events-none absolute -inset-1 rounded-full opacity-40 transition-opacity duration-300 group-hover:opacity-70"
+                style={{ backgroundImage: `radial-gradient(circle, ${profileStoryRingAccent} 40%, transparent 72%)` }}
+              />
               {hasStory ? (
                 <button
                   type="button"
@@ -837,38 +858,27 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
               {profile.secondaryLinks && profile.secondaryLinks.length > 0 && (
                 <span className="text-xs text-zinc-400 dark:text-zinc-500 block sm:inline sm:ml-1.5 font-normal">
                   {t("а также")}{" "}
-                  <span className="font-semibold text-zinc-900 dark:text-white">
-                    {profile.secondaryLinks.map((l, idx) => (
-                      <span key={l}>
-                        {idx > 0 && ", "}
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setCollectibleModalUsername(l);
-                          }}
-                          className="cursor-pointer transition-colors duration-150 inline-block rounded-[6px] px-1 py-0.5 -mx-1 -my-0.5 hover:bg-zinc-200/70 dark:hover:bg-white/10 active:bg-zinc-300 dark:active:bg-white/15 text-zinc-900 dark:text-white select-none"
-                        >
-                          @{l.replace(/^@+/, "")}
-                        </span>
-                      </span>
-                    ))}
-                  </span>
+                  <ProfileUsernameAliases
+                    aliases={profile.secondaryLinks}
+                    onSelect={setCollectibleModalUsername}
+                    buttonClassName="rounded-[6px] px-1 py-0.5 -mx-1 -my-0.5 font-semibold text-zinc-900 transition-colors hover:bg-zinc-200/70 active:bg-zinc-300 dark:text-white dark:hover:bg-white/10 dark:active:bg-white/15"
+                  />
                 </span>
               )}
             </p>}
           </div>
           </div>
 
-          {hasMusic ? (
-            <div className="w-full mb-4 overflow-hidden rounded-[14px]">
-              <ProfileMusicCaption
-                url={musicUrl}
-                title={musicTitle}
-                author={musicAuthor}
-                coverUrl={musicCoverUrl}
-              />
+          {hasMusic || publicProfileLink ? (
+            <div className="w-full mb-4 overflow-hidden rounded-[14px] empty:hidden">
+              <ProfileMoonBalance profileId={profile.id} publicProfileLink={publicProfileLink}>
+                {hasMusic && <ProfileMusicCaption
+                  url={musicUrl}
+                  title={musicTitle}
+                  author={musicAuthor}
+                  coverUrl={musicCoverUrl}
+                />}
+              </ProfileMoonBalance>
             </div>
           ) : null}
 
@@ -886,6 +896,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
               {profile.description || t("Этот пользователь предпочел оставить раздел пустым.")}
             </p>
           </motion.div>
+          {giftsEnabled && <ProfileGifts key={profile.id} profile={profile} standalone />}
 
         </div>
       </motion.div>
@@ -1001,7 +1012,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
                         <AnimatePresence>
                           {storyViewerMoreOpen ? (
                             <motion.div
-                              className="absolute right-0 top-[calc(100%+8px)] z-20 min-w-[176px] rounded-2xl bg-zinc-950/98 p-1.5 shadow-2xl backdrop-blur-md"
+                              data-liquid-glass className="absolute right-0 top-[calc(100%+8px)] z-20 min-w-[176px] rounded-2xl bg-zinc-950/98 p-1.5 shadow-2xl backdrop-blur-md"
                               initial={{ opacity: 0, y: -8, scale: 0.96 }}
                               animate={{ opacity: 1, y: 0, scale: 1 }}
                               exit={{ opacity: 0, y: -6, scale: 0.97 }}
@@ -1142,7 +1153,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
             <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-[max(env(safe-area-inset-bottom),14px)] md:px-6">
               <div className="mx-auto flex max-w-[430px] flex-col gap-3">
                 {activeStory.caption?.trim() ? (
-                  <div className="rounded-[22px] bg-zinc-900/38 px-4 py-3 text-sm leading-6 text-white/94 backdrop-blur-md">
+                  <div data-liquid-glass className="rounded-[22px] bg-zinc-900/38 px-4 py-3 text-sm leading-6 text-white/94 backdrop-blur-md">
                     {activeStory.caption}
                   </div>
                 ) : null}
@@ -1162,7 +1173,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
                     setStoryDeleteConfirmOpen(false);
                     // Close the viewer immediately and reset all player animations and timers
                     closeProfileStory();
-
+                    
                     // Optimistically remove the story from state to update UI immediately
                     setStoryGroup((prev) => {
                       if (!prev) return null;
@@ -1173,7 +1184,7 @@ export default function Profile({ profile: initialProfile, isOwner = false }: Pr
                         hasUnviewed: nextStories.some((story) => !story.viewed),
                       };
                     });
-
+                    
                     // Update cache instantly
                     if (storyGroup) {
                       savePageCache(getProfileStoryGroupCacheKey(profile.id), {

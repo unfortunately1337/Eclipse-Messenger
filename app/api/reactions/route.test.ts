@@ -82,3 +82,8 @@ describe("call history reactions", () => {
     expect(mocks.directReactions.create).not.toHaveBeenCalled();
   });
 });
+
+it.each(["optimistic:123:stored", "msg:123:stored"])("reacts to persisted client ID %s after native writes", async messageId => {
+ mocks.directMessage.mockResolvedValue({id:messageId,conversationId:"chat",conversation:{id:"chat",type:"direct",isSystem:false}});mocks.participant.mockResolvedValue({id:"member"});mocks.directReactions.findMany.mockResolvedValue([]);
+ const r=await POST(new NextRequest("http://localhost/api/reactions",{method:"POST",body:JSON.stringify({chatType:"direct",emoji:"🔥",messageId})}));expect(r.status).toBe(200);expect(mocks.directReactions.create).toHaveBeenCalledWith({data:{messageId,userId:"reader",emoji:"🔥"}});
+});

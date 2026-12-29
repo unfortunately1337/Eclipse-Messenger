@@ -1,34 +1,14 @@
 "use client";
+import { MediaUploadTransition } from "@/components/ui/media-upload-transition";
 import { useTranslation } from "@/components/LocaleProvider";
 
 
-import { useId, type ReactNode } from "react";
-import { Camera, ChevronRight, Info } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { AtSign, Camera, ChevronRight } from "lucide-react";
 import { FaHeart, FaLock } from "react-icons/fa";
 import { MdAdminPanelSettings } from "react-icons/md";
 import { IoPeopleSharp } from "react-icons/io5";
 import { MediaAvatar } from "@/components/ui/media";
-import { showAppToast } from "@/lib/client/app-toast";
-
-export function CommunityDescription({ description }: { description?: string | null }) {
-  const t = useTranslation();
-  const text = description?.trim();
-  if (!text) return null;
-  return <button type="button" aria-label={t("Скопировать описание")} onClick={async () => {
-      try {
-        await navigator.clipboard.writeText(text);
-        showAppToast({ title: t("Описание скопировано"), type: "success", icon: "copy" });
-      } catch {
-        showAppToast({ title: t("Не удалось скопировать описание"), type: "error" });
-      }
-    }} className="flex min-h-[52px] w-full items-center gap-3.5 rounded-[18px] px-3.5 py-2 text-left transition-colors hover:bg-white/[0.06] active:scale-[0.99]">
-      <Info size={20} className="shrink-0 text-zinc-400" />
-      <span className="min-w-0 flex-1">
-        <span className="block whitespace-pre-wrap break-words text-[15px] font-semibold leading-5 text-white">{text}</span>
-        <span className="mt-0.5 block text-[12.5px] leading-4 text-zinc-400">{t("Описание")}</span>
-      </span>
-    </button>;
-}
 
 type Props = {
   kind: "group" | "channel";
@@ -52,27 +32,28 @@ type Props = {
   onType: () => void;
   onMembers: () => void;
   onAdmins: () => void;
-  avatarInput: ReactNode;
+  avatarInput: (onBusy: (busy: boolean) => void) => ReactNode;
   inviteControl: ReactNode;
 };
 
 export function CommunitySettingsPanel(props: Props) {
   const t = useTranslation();
+  const [uploading, setUploading] = useState(false);
   const id = useId(), group = props.kind === "group";
   const rowClass = "flex min-h-14 w-full items-center gap-3.5 rounded-[18px] px-4 py-3 text-left transition-colors duration-200 hover:bg-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/50";
   return (
     <div className="space-y-4 px-4 pb-8 pt-4">
       <div className="flex justify-center py-4">
-        <button type="button" disabled={!props.canEditAvatar} onClick={props.onAvatarChange}
+        <button type="button" disabled={!props.canEditAvatar || uploading} onClick={props.onAvatarChange}
           aria-label={group ? t("Изменить аватар группы") : t("Изменить аватар канала")}
           className="group relative rounded-full disabled:cursor-default">
-          <MediaAvatar src={props.avatarUrl ?? undefined} alt={props.name}
-            className="h-[108px] w-[108px] shadow-[0_12px_32px_rgba(0,0,0,0.2)]" fallbackText={props.name.slice(0, 1)} autoPlay />
-          {props.canEditAvatar && <span className={props.hasRealAvatar
+          <MediaUploadTransition src={props.avatarUrl} busy={uploading} className="size-[108px] rounded-full"><MediaAvatar src={props.avatarUrl ?? undefined} alt={props.name}
+            className="h-[108px] w-[108px] shadow-[0_12px_32px_rgba(0,0,0,0.2)]" fallbackText={props.name.slice(0, 1)} autoPlay /></MediaUploadTransition>
+          {props.canEditAvatar && !uploading && <span className={props.hasRealAvatar
             ? "absolute inset-0 grid place-items-center rounded-full bg-black/35 text-white transition-colors duration-200 group-hover:bg-black/45"
             : "absolute inset-0 grid place-items-center rounded-full bg-[var(--ui-accent-solid,#38bdf8)] text-[color:var(--ui-accent-contrast,#fff)] transition-opacity duration-200 group-hover:opacity-90"}><Camera size={36} /></span>}
         </button>
-        {props.avatarInput}
+        {props.avatarInput(setUploading)}
       </div>
       <div className="space-y-3 rounded-[24px] bg-white/[0.04] p-4 shadow-[0_10px_28px_rgba(0,0,0,0.12)]">
         <label htmlFor={`${id}-name`} className="block rounded-[18px] border border-white/[0.08] bg-transparent px-4 py-3.5 focus-within:border-[var(--ui-accent-solid,#38bdf8)] transition-colors duration-200">
@@ -126,7 +107,7 @@ export function CommunityTypePanel({ kind, isPublic, link, saving, onPublicChang
     </div>
     {isPublic && <label htmlFor={id} className="block rounded-[24px] bg-white/[0.04] p-4">
       <span className="mb-3 block text-[13px] font-medium text-zinc-400">{group ? t("Уникальное имя группы") : t("Уникальное имя канала")}</span>
-      <span className="flex items-center gap-1 rounded-[18px] border border-white/[0.08] px-4 py-3.5 focus-within:border-[var(--ui-accent-solid,#38bdf8)] transition-colors duration-200"><span className="text-zinc-400">@</span><input id={id} aria-label={group ? t("Уникальное имя группы") : t("Уникальное имя канала")} value={link} onChange={event => onLinkChange(event.target.value.replace(/^@+/, "").toLowerCase())} disabled={saving} maxLength={32} autoComplete="off" spellCheck={false} className="min-w-0 flex-1 bg-transparent text-[15px] text-zinc-100 outline-none" /></span>
+      <span className="flex items-center gap-1.5 rounded-[18px] border border-white/[0.08] px-4 py-3.5 focus-within:border-[var(--ui-accent-solid,#38bdf8)] transition-colors duration-200"><AtSign size={17} strokeWidth={2} aria-hidden className="shrink-0 text-zinc-400" /><input id={id} aria-label={group ? t("Уникальное имя группы") : t("Уникальное имя канала")} value={link} onChange={event => onLinkChange(event.target.value.replace(/^@+/, "").toLowerCase())} disabled={saving} maxLength={32} autoComplete="off" spellCheck={false} className="min-w-0 flex-1 bg-transparent text-[15px] text-zinc-100 outline-none" /></span>
       <span className="mt-3 block text-[12px] leading-5 text-zinc-400">{group ? t("Выберите уникальное имя. По нему другие люди смогут найти группу в поиске и присоединиться.") : t("Выберите уникальное имя. По нему другие люди смогут найти канал в поиске и присоединиться.")}<br />{t("Минимальная длина — 4 символа (буквы, цифры и знак подчеркивания).")}</span>
     </label>}
   </div>;

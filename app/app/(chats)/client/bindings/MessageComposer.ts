@@ -17,7 +17,7 @@ import type { ChatPageCallbacks } from "../controllers/chat-page-callbacks";
 
 export interface MessageComposerSources {
   readonly elements: Pick<ChatElementStateModel, "mobileEmojiPickerHeight" | "scrollMessagesToBottom"> & {
-    messageDelivery: Pick<ChatElementStateModel["messageDelivery"], "footerRef">;
+    messageDelivery: Pick<ChatElementStateModel["messageDelivery"], "footerRef" | "setFooterHeight">;
     storyAndViewport: Pick<ChatElementStateModel["storyAndViewport"], "messageInputRef">;
     conversationElement: Pick<ChatElementStateModel["conversationElement"], "imageInputRef">;
     mediaRecorder: Pick<ChatElementStateModel["mediaRecorder"], "voiceWaveformSamplesRef" | "micRecordButtonRef">;
@@ -34,7 +34,7 @@ export interface MessageComposerSources {
     groupDetails: Pick<ChatPageStateModel["groupDetails"], "joiningGroup">;
     panels: Pick<ChatPageStateModel["panels"], "chatActionPanel" | "isDesktop">;
     composerInteraction: Pick<ChatPageStateModel["composerInteraction"], "preventPickerCloseOnFocusRef" | "editTarget" | "setReplyToMessageId" | "videoRecordingMs" | "editSaving">;
-    pollDraft: Pick<ChatPageStateModel["pollDraft"], "setPollQuestion" | "setPollOptions" | "setPollQuizMode" | "setPollCorrectOptionIndex" | "setPollExpiresInHours" | "setPollDialogOpen">;
+    pollDraft: Pick<ChatPageStateModel["pollDraft"], "setPollQuestion" | "setPollOptions" | "setPollQuizMode" | "setPollCorrectIndices" | "setPollExpiresInHours" | "setPollDialogOpen">;
     secretChatDraft: Pick<ChatPageStateModel["secretChatDraft"], "acceptingSecretChat">;
     messageInteraction: Pick<ChatPageStateModel["messageInteraction"], "forwardDraft" | "forwardSending" | "setForwardDraft">;
     storyDraft: Pick<ChatPageStateModel["storyDraft"], "storyReplyTarget" | "setStoryReplyTarget">;
@@ -58,7 +58,7 @@ export interface MessageComposerSources {
 /** Projects only the props this memoized view consumes. */
 export function bindMessageComposer(sources: MessageComposerSources): React.ComponentProps<typeof MessageComposer> {
   const { mobileEmojiPickerHeight, scrollMessagesToBottom } = sources.elements;
-  const { footerRef } = sources.elements.messageDelivery;
+  const { footerRef, setFooterHeight } = sources.elements.messageDelivery;
   const { messageInputRef } = sources.elements.storyAndViewport;
   const { imageInputRef } = sources.elements.conversationElement;
   const { voiceWaveformSamplesRef, micRecordButtonRef } = sources.elements.mediaRecorder;
@@ -73,7 +73,7 @@ export function bindMessageComposer(sources: MessageComposerSources): React.Comp
   const { joiningGroup } = sources.page.groupDetails;
   const { chatActionPanel, isDesktop } = sources.page.panels;
   const { preventPickerCloseOnFocusRef, editTarget, setReplyToMessageId, videoRecordingMs, editSaving } = sources.page.composerInteraction;
-  const { setPollQuestion, setPollOptions, setPollQuizMode, setPollCorrectOptionIndex, setPollExpiresInHours, setPollDialogOpen } = sources.page.pollDraft;
+  const { setPollQuestion, setPollOptions, setPollQuizMode, setPollCorrectIndices, setPollExpiresInHours, setPollDialogOpen } = sources.page.pollDraft;
   const { acceptingSecretChat } = sources.page.secretChatDraft;
   const { forwardDraft, forwardSending, setForwardDraft } = sources.page.messageInteraction;
   const { storyReplyTarget, setStoryReplyTarget } = sources.page.storyDraft;
@@ -92,6 +92,7 @@ export function bindMessageComposer(sources: MessageComposerSources): React.Comp
   const { openExternalLinkPrompt } = sources.reactions;
   return {
     "footerRef": footerRef,
+    "setFooterHeight": setFooterHeight,
     "messageSearch": messageSearch,
     "videoRecording": videoRecording,
     "videoRecorderOpen": videoRecorderOpen,
@@ -130,7 +131,7 @@ export function bindMessageComposer(sources: MessageComposerSources): React.Comp
     "setPollQuestion": setPollQuestion,
     "setPollOptions": setPollOptions,
     "setPollQuizMode": setPollQuizMode,
-    "setPollCorrectOptionIndex": setPollCorrectOptionIndex,
+    "setPollCorrectIndices": setPollCorrectIndices,
     "setPollExpiresInHours": setPollExpiresInHours,
     "setPollDialogOpen": setPollDialogOpen,
     "syncing": syncing,

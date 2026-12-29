@@ -12,3 +12,4 @@ export async function generateMetadata() {
 export default function ChatsPage() {
   return <ChatsPageClient />;
 }
+

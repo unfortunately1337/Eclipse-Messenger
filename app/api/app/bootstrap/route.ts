@@ -4,6 +4,7 @@ import { ensureCsrfCookie } from "@/lib/server/csrf";
 import { applyCors, handleOptions, jsonError, jsonOk } from "@/lib/server/http";
 import { getChatListPayload } from "@/lib/server/chat-list";
 import { getActiveStoriesFeed } from "@/lib/server/stories";
+import { publicSessionId } from "@/lib/server/session-identifiers";
 
 const BOOTSTRAP_LIMIT = 34;
 const BOOTSTRAP_LIMIT_MIN = 20;
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
     ]);
 
     const res = jsonOk({
-      sessionId,
+      sessionId: publicSessionId(sessionId),
       me: {
         id: user.id,
         email: user.email ?? null,

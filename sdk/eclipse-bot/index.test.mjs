@@ -7,6 +7,16 @@ import { EclipseBot, EclipseApiError, verifyWebhookSecret } from './index.mjs';
 test('downloadable SDK matches the maintained source', async () => {
   assert.equal(await readFile(new URL('../../public/bot-api/eclipse-bot.mjs',import.meta.url),'utf8'), await readFile(new URL('./index.mjs',import.meta.url),'utf8'));
 });
+test('setKeyboard configures an independent command button in a specific chat', async () => {
+  const bot = new EclipseBot({ baseUrl: 'http://localhost:3000', token: 'test' });
+  let call;
+  bot.call = async (method, body) => { call = [method, JSON.parse(JSON.stringify(body))]; };
+  await bot.setKeyboard([[{ text: 'Help' }]], { chatId: 'room', openByDefault: false, showCommands: true });
+  assert.deepEqual(call, ['setChatSettings', {
+    chat_id: 'room',
+    settings: { menu: { type: 'keyboard', keyboard: [[{ text: 'Help' }]], open_by_default: false }, commands_menu: true },
+  }]);
+});
 test('SDK preserves request_id when retrying an interrupted send', async () => {
   const ids=[]; const bot=new EclipseBot({baseUrl:'http://localhost:3000',token:'test',fetch:async(_url,options)=>{ids.push(JSON.parse(options.body).request_id); if(ids.length===1) throw new TypeError('connection interrupted'); return Response.json({ok:true,data:{message_id:'reply'}});}});
   assert.equal((await bot.sendMessage('chat','hello')).message_id,'reply'); assert.equal(ids.length,2); assert.equal(ids[0],ids[1]);
@@ -16,6 +26,26 @@ test('polling retries failed handler without acknowledging, then saves offset', 
   const bot=new EclipseBot({baseUrl:'http://localhost:3000',token:'test',offsetFile,fetch:async(_url,options)=>{const {offset}=JSON.parse(options.body);offsets.push(offset);if(offset===8){abort.abort();return Response.json({ok:true,data:[]});}return Response.json({ok:true,data:[{update_id:7,message:{message_id:'input',chat:{id:'chat'},text:'/start'}}]});}});
   const stable=[];bot.command('start',({requestId})=>{stable.push(requestId('greet'));if(++attempts===1)throw new Error('handler interrupted');});
   try{await bot.start({signal:abort.signal,onError:()=>{}});assert.deepEqual(offsets,[0,0,8]);assert.equal(await readFile(offsetFile,'utf8'),'8');assert.equal(stable[0],stable[1]);assert.notEqual(stable[0],'input');}finally{await rm(directory,{recursive:true,force:true});}
+});
+test('a failed batch checkpoints only the processed prefix', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'eclipse-sdk-'));
+  const offsetFile = join(directory, 'offset');
+  const abort = new AbortController();
+  const offsets = [];
+  const bot = new EclipseBot({ baseUrl: 'http://localhost:3000', token: 'test', offsetFile, fetch: async (_url, { body }) => {
+    const { offset, limit } = JSON.parse(body);
+    assert.equal(limit, 16);
+    offsets.push(offset);
+    if (offset > 0) { abort.abort(); return Response.json({ ok: true, data: [] }); }
+    return Response.json({ ok: true, data: [{ update_id: 7 }, { update_id: 8 }, { update_id: 9 }] });
+  } });
+  bot.on(update => update.update_id === 8, () => { throw new Error('interrupted'); });
+  try {
+    await bot.start({ batchSize: 16, signal: abort.signal, onError: async () => {
+      assert.equal(await readFile(offsetFile, 'utf8'), '8');
+    } });
+    assert.deepEqual(offsets, [0, 8]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 test('revoked tokens stop polling; webhook verification is exact',async()=>{
   const bot=new EclipseBot({baseUrl:'http://localhost:3000',token:'test',fetch:async()=>Response.json({ok:false,error:'revoked'},{status:401})});await assert.rejects(bot.start(),error=>error instanceof EclipseApiError&&error.status===401);

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { singleStoryEmoji, storyColorToHsv, storyHsvToColor } from "./story-editor";
+import { insertStoryCaptionEmoji, singleStoryEmoji, storyColorToHsv, storyHsvToColor } from "./story-editor";
+import { STORY_FONTS, storyFontStyle } from "./story-fonts";
+import { STORY_MAX_CAPTION_LENGTH } from "./story-limits";
 import { normalizeStoryOverlay, parseStoryOverlay, stringifyStoryOverlay } from "./story-overlay";
 
 describe("story editor overlays", () => {
@@ -45,6 +47,29 @@ describe("story editor overlays", () => {
       expect.objectContaining({ id: "emoji", kind: "emoji", size: 384 }),
       expect.objectContaining({ id: "legacy", font: "tiktok" }),
     ]));
+  });
+  it("keeps all selectable styles through serialization, including the legacy default", () => {
+    const texts = STORY_FONTS.map(({ id }) => ({ id, text: "Aa Кирилл", font: id }));
+    const published = parseStoryOverlay(stringifyStoryOverlay({ texts }));
+    expect(published?.texts.map(layer => layer.font)).toEqual(STORY_FONTS.map(font => font.id));
+    expect(new Set(published?.texts.map(layer => JSON.stringify(storyFontStyle(layer.font)))).size).toBe(STORY_FONTS.length);
+    expect(storyFontStyle(undefined)).toEqual(storyFontStyle("tiktok"));
+    expect(storyFontStyle("outfit").fontFamily).toContain("Nunito");
+  });
+  it("inserts Unicode at the UTF-16 caret or replaces the selection intact", () => {
+    expect(insertStoryCaptionEmoji("left right", "❤️", 4, 4)).toMatchObject({ value: "left❤️ right", caret: 6 });
+    expect(insertStoryCaptionEmoji("abcdef", "🇻🇳", 4, 2)).toMatchObject({ value: "ab🇻🇳ef", caret: 6 });
+    expect(insertStoryCaptionEmoji("A👨‍👩‍👧‍👦B", "🔥", 2, 2)?.value).toBe("A👨‍👩‍👧‍👦🔥B");
+    expect(insertStoryCaptionEmoji("A👨‍👩‍👧‍👦B", "🔥", 2, 4)?.value).toBe("A🔥B");
+    expect(insertStoryCaptionEmoji("AáZ", "😀", 2, 4)?.value).toBe("A😀");
+    expect(insertStoryCaptionEmoji("A", ":custom-pack:", 1, 1)).toBeNull();
+  });
+  it("honors the server caption limit without trimming neighbors or splitting emoji", () => {
+    const full = "a".repeat(STORY_MAX_CAPTION_LENGTH);
+    const family = "👨‍👩‍👧‍👦";
+    expect(insertStoryCaptionEmoji(full, family, 1, 1)).toBeNull();
+    expect(insertStoryCaptionEmoji(full, family, 10, 10 + family.length - 1)).toBeNull();
+    expect(insertStoryCaptionEmoji(full, family, 10, 10 + family.length)?.value.length).toBe(STORY_MAX_CAPTION_LENGTH);
   });
   it("round trips custom colors including gray, black and hue boundary", () => {
     for (const color of ["#ffffff", "#000000", "#808080", "#ff0000", "#3399cc", "#ab19ef"]) {

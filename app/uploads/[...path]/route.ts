@@ -17,10 +17,15 @@ function normalizeUploadTail(path: string[]) {
 
 function mediaHeaders(headers: Headers, contentType: string, objectKey: string) {
   headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("Content-Security-Policy", "sandbox");
-  if (!/^(image|video|audio)\//i.test(contentType)) {
+  headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  const normalizedType = contentType.split(";", 1)[0]?.trim() || "";
+  const isSafeInline = !/^image\/svg\+xml$/i.test(normalizedType) && /^(image|video|audio)\//i.test(normalizedType);
+  if (!isSafeInline) {
     const filename = objectKey.split("/").pop()?.replace(/["\r\n]/g, "") || "download";
     headers.set("Content-Disposition", `attachment; filename="${filename}"`);
+  } else {
+    headers.set("Content-Disposition", "inline");
   }
 }
 

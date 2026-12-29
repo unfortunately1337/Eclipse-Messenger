@@ -1,4 +1,6 @@
 "use client";
+import { mediaPlayed, refreshMediaPlayback } from "@/lib/client/media-playback";
+import { directV3Context, sharedV3Context } from "@/lib/client/e2ee-v3-context";
 
 import { type ChatSummary, type ConversationResponse, type SelfProfile, type DecryptedMessage, type ConversationChatType, type ProfileBatchItem, type GroupModalData, type ChannelModalData, type MessageReadViewer, type EncryptedMessage, type GroupMessagePayload, type ChannelMessagePayload, type EclipseSystemMessagePayload, type RealtimeMessagePayload, type RealtimeMessageEditedPayload, type RealtimeTypingPayload, type RealtimeRecordingPayload, type RealtimeSendingPayload, type RealtimeMessageDeletedPayload, type RealtimeGroupAddedPayload, type RealtimeChannelAddedPayload, type RealtimeGroupUpdatedPayload, type RealtimeChannelUpdatedPayload, type RealtimeMessageReadPayload, type RealtimeReactionPayload, type RealtimeChatDeletedPayload } from "../types";
 import { type CryptoDiagnosticLogger, decryptDirectPayloadDeterministic, decryptSharedPayloadDeterministic, isValidSharedEncryptedPayload } from "@/lib/client/e2e-decrypt-pipeline";
@@ -10,8 +12,15 @@ import { apiRequest } from "@/lib/client/http";
 import { showAppToast, appToast as toast } from "@/lib/client/app-toast";
 import { ECLIPSE_DIALOG_LINK, ECLIPSE_DIALOG_TITLE, ECLIPSE_LIST_STATUS } from "@/lib/eclipse-system";
 import { shouldAnimateReaction } from "@/lib/client/reaction-animation";
-import { broadcastProfileUpdated } from "@/lib/client/local-updates";
-import { ensurePusherScript } from "../helpers";
+import { queueGiftArrival } from "@/lib/client/gift-arrivals";
+import { rememberCommittedGift } from "./gift-receipt-live";
+import { savedGiftReceipt } from "./saved-gift-receipt";
+import type { GiftItem } from "@/lib/gifts";
+import { broadcastProfileUpdated, GIFTS_UPDATED_EVENT, GIFT_SENT_EVENT, MOONS_UPDATED_EVENT } from "@/lib/client/local-updates";
+import { listenForDeletions, type DeletionEvent } from "./deletion-events";
+import { forgetRemovedEntries, isQueuedMessage, removeFailedMessage } from "@/lib/client/failed-message-store";
+import { removeChatFromListCaches, readConversationMemoryCache } from "./chat-cache";
+import { acquireRealtime } from "@/lib/client/realtime/connection";
 import { decryptWithSharedKey } from "@/lib/client/e2e";
 import { ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT } from "../chat-message-transport";
 import { appendAndSortMessages, compareMessagesByTime, mergeMessageWindow } from "../chat-message-state";
@@ -26,7 +35,7 @@ import { getRealtimeSendingLabel } from "./message-presentation";
 
 export interface SubscribeChatRealtimeContext {
   selfId: string | null;
-  pusherRef: React.RefObject<{ disconnect: () => void; } | null>;
+  realtimeRef: React.RefObject<{ disconnect: () => void; } | null>;
   realtimeSelfIdRef: React.RefObject<string | null>;
   chatsRef: React.RefObject<ChatSummary[]>;
   activeConversationRef: React.RefObject<ConversationResponse | null>;
@@ -36,7 +45,7 @@ export interface SubscribeChatRealtimeContext {
   cryptoDiagnosticRef: React.RefObject<CryptoDiagnosticLogger>;
   inflightHydrationRef: React.RefObject<Set<string>>;
   privateKeyRef: React.RefObject<CryptoKey | null>;
-  decryptMessageWithRecoveryRef: React.RefObject<(params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; }) => Promise<string>>;
+  decryptMessageWithRecoveryRef: React.RefObject<(params: { privateKey: CryptoKey; cipherText: string; iv: string; encryptedKey: string; expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext; }) => Promise<string>>;
   ensureOwnE2EReadyRef: React.RefObject<(options?: { allowPrompt?: boolean | undefined; } | undefined) => Promise<{ privateKey: CryptoKey; publicKeyBase64: string; privateKeyBase64: string | null; }>>;
   t: (source: string, values?: TranslationValues | undefined) => string;
   handleSecretChatExpiredRef: React.RefObject<(expiredChatId?: string | undefined) => void>;
@@ -51,7 +60,7 @@ export interface SubscribeChatRealtimeContext {
   sanitizeMessages: (items: DecryptedMessage[]) => DecryptedMessage[];
   sendReadReceipt: (link: string, chatType: ConversationChatType, messageIds: string[]) => Promise<void>;
   readProfileFromCacheRef: React.RefObject<(userId: string) => ProfileBatchItem | null>;
-  loadChatPage: (cursor: string | null, mode: "replace" | "append") => Promise<void>;
+  loadChatPage: (cursor: string | null, mode: "replace" | "append", requireSuccess?: boolean) => Promise<void>;
   currentSessionIdRef: React.RefObject<string | null>;
   handleSecretChatExpired: (expiredChatId?: string | undefined) => void;
   setReadMessageIds: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -75,7 +84,7 @@ export interface SubscribeChatRealtimeContext {
   sharedKeyServerCacheRef: React.RefObject<Map<string, { expiresAt: number; value: { version: number; keyBase64: string; createdAt: number; } | null; }>>;
   conversationDecryptRetryRef: React.RefObject<Record<string, { fingerprint: string; attempts: number; lastAttemptAt: number; }>>;
   decryptedPreviewFingerprintRef: React.RefObject<Record<string, string>>;
-  openConversationRef: React.RefObject<(link: string, options?: { force?: boolean | undefined; revalidate?: boolean | undefined; chatType?: ConversationChatType | undefined; } | undefined) => Promise<void>>;
+  openConversationRef: React.RefObject<(link: string, options?: import("./open-conversation").OpenConversationOptions) => Promise<void>>;
   rotateSharedKeyRef: React.RefObject<(chatType: "group" | "channel", link: string, chatId: string) => Promise<{ version: number; keyBase64: string; createdAt: number; }>>;
   ensureSharedKeyForMembersRef: React.RefObject<(chatType: "group" | "channel", link: string, chatId: string, targetUserIds?: string[] | undefined) => Promise<{ version: number; added: number; failedVersions: number[]; } | null>>;
   setSecretChatExpiresAt: React.Dispatch<React.SetStateAction<string | null>>;
@@ -86,68 +95,177 @@ export interface SubscribeChatRealtimeContext {
   sendingHeartbeatRef: React.RefObject<NodeJS.Timeout | null>;
 }
 
-export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, chatsRef, activeConversationRef, buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, cryptoDiagnosticRef, inflightHydrationRef, privateKeyRef, decryptMessageWithRecoveryRef, ensureOwnE2EReadyRef, t, handleSecretChatExpiredRef, ensureProfilesBatchRef, selfProfile, currentUserIdRef, setChats, selectedLinkRef, setUnreadByLink, isMessageMarkedDeleted, setMessages, sanitizeMessages, sendReadReceipt, readProfileFromCacheRef, loadChatPage, currentSessionIdRef, handleSecretChatExpired, setReadMessageIds, setReadReceiptMarker, setTypingByLink, typingResetByLinkRef, setRecordingByLink, recordingResetByLinkRef, setSendingByLink, sendingResetByLinkRef, animateDeleteMessageRef, setPollResults, messagesRef, triggerReactionPulse, removeDirectChatLocally, setActiveConversation, setGroupModalData, groupModalCacheRef, setChannelModalData, channelModalCacheRef, sharedKeyServerCacheRef, conversationDecryptRetryRef, decryptedPreviewFingerprintRef, openConversationRef, rotateSharedKeyRef, ensureSharedKeyForMembersRef, setSecretChatExpiresAt, loadSecretChatsRef, setErrorText, typingStopTimerRef, recordingHeartbeatRef, sendingHeartbeatRef }: SubscribeChatRealtimeContext): (() => void) | undefined {
+export function subscribeChatRealtime({ selfId, realtimeRef, realtimeSelfIdRef, chatsRef, activeConversationRef, buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, cryptoDiagnosticRef, inflightHydrationRef, privateKeyRef, decryptMessageWithRecoveryRef, ensureOwnE2EReadyRef, t, handleSecretChatExpiredRef, ensureProfilesBatchRef, selfProfile, currentUserIdRef, setChats, selectedLinkRef, setUnreadByLink, isMessageMarkedDeleted, setMessages, sanitizeMessages, sendReadReceipt, readProfileFromCacheRef, loadChatPage, currentSessionIdRef, handleSecretChatExpired, setReadMessageIds, setReadReceiptMarker, setTypingByLink, typingResetByLinkRef, setRecordingByLink, recordingResetByLinkRef, setSendingByLink, sendingResetByLinkRef, animateDeleteMessageRef, setPollResults, messagesRef, triggerReactionPulse, removeDirectChatLocally, setActiveConversation, setGroupModalData, groupModalCacheRef, setChannelModalData, channelModalCacheRef, sharedKeyServerCacheRef, conversationDecryptRetryRef, decryptedPreviewFingerprintRef, openConversationRef, rotateSharedKeyRef, ensureSharedKeyForMembersRef, setSecretChatExpiresAt, loadSecretChatsRef, setErrorText, typingStopTimerRef, recordingHeartbeatRef, sendingHeartbeatRef }: SubscribeChatRealtimeContext): (() => void) | undefined {
   if (!selfId) {
     return;
   }
-  if (pusherRef.current && realtimeSelfIdRef.current === selfId) {
+  if (realtimeRef.current && realtimeSelfIdRef.current === selfId) {
     return;
   }
-  if (pusherRef.current && realtimeSelfIdRef.current !== selfId) {
+  if (realtimeRef.current && realtimeSelfIdRef.current !== selfId) {
     try {
-      pusherRef.current.disconnect();
+      realtimeRef.current.disconnect();
     } catch {
       // ignore disconnect errors
     }
-    pusherRef.current = null;
+    realtimeRef.current = null;
   }
   realtimeSelfIdRef.current = selfId;
 
   let cancelled = false;
-  let teardownRealtimeUnload: (() => void) | null = null;
+  const subscriptions = new AbortController();
+  let fallbackTimer: number | undefined;
+  let fallbackSync: Promise<void> | null = null;
+
+  const ownerId = selfId;
+  let deletionRefresh: ReturnType<typeof setTimeout> | undefined;
+  function receiveDeletion({ link, type, ids }: DeletionEvent, local = false) {
+    if (cancelled || currentUserIdRef.current !== ownerId) return;
+    if (!ids) {
+      if (type === "direct") removeDirectChatLocally(link);
+      else if (type === "saved" || type === "eclipse") {
+        clearConversationCaches(ownerId, link, type);
+        removeChatFromListCaches(ownerId, link, type);
+        if (selectedLinkRef.current === link) {
+          setMessages([]);
+          setActiveConversation(prev => prev && { ...prev, messages: [] });
+        }
+        setChats(previous => previous.filter(chat => chat.chatType !== type));
+      }
+      return;
+    }
+    const target = type + ":" + link;
+    if (local) forgetRemovedEntries(ownerId, target, ids);
+    const fresh = ids.filter(id => !isMessageMarkedDeleted(id));
+    if (!fresh.length) return;
+    for (const id of fresh) {
+      if (!local && isQueuedMessage(ownerId, target, id)) void removeFailedMessage(id);
+      animateDeleteMessageRef.current(id, link, type);
+    }
+    if (selectedLinkRef.current === link && activeConversationRef.current?.chatType === type) return;
+
+    // Inactive chats have no message list to rebuild the last-message preview.
+    // Drop stale content synchronously and reload the directory once per burst.
+    const last = readConversationMemoryCache(ownerId, link, type)?.messages.at(-1);
+    removeChatFromListCaches(ownerId, link, type);
+    setChats(previous => previous.map(chat => chat.link !== link || (chat.chatType ?? "direct") !== type ? chat : {
+      ...chat, lastMessage: last?.text ?? "", lastMessageAt: last?.createdAt ?? chat.lastMessageAt,
+      lastMessageMine: last?.senderId === ownerId, lastMessageSenderId: last?.senderId ?? null,
+      lastMessageSenderAlias: null, systemPayload: last?.systemPayload ?? null,
+      lastMessageCipherText: null, lastMessageIv: null, lastMessageEncryptedKey: null, lastMessageKeyVersion: null,
+    }));
+    if (deletionRefresh === undefined) deletionRefresh = setTimeout(() => {
+      deletionRefresh = undefined;
+      if (!cancelled && currentUserIdRef.current === ownerId) void loadChatPage(null, "replace").catch(() => {});
+    }, 180);
+  }
+  const stopDeletions = listenForDeletions(ownerId, change => receiveDeletion(change, true));
+  const savedGiftIds = new Set<string>();
+  function receiveCommittedSavedGift(payload: RealtimeMessagePayload | null | undefined) {
+    const committedSavedGift = payload && savedGiftReceipt(ownerId, payload);
+    if (committedSavedGift) {
+      const { message, item, conversationId } = committedSavedGift;
+      if (currentUserIdRef.current !== ownerId || isMessageMarkedDeleted(message.id) || savedGiftIds.has(message.id)) return true;
+      savedGiftIds.add(message.id);
+      if (savedGiftIds.size > 128) savedGiftIds.delete(savedGiftIds.values().next().value!);
+      window.dispatchEvent(item
+        ? new CustomEvent(GIFTS_UPDATED_EVENT, { detail: { ownerId: ownerId, item } })
+        : new Event(GIFTS_UPDATED_EVENT));
+      if (!("wallet" in payload)) window.dispatchEvent(new Event(MOONS_UPDATED_EVENT));
+
+      rememberCommittedGift({ ownerId: ownerId, peerId: ownerId, conversationId }, message);
+      appendMessageToConversationCaches(ownerId, "saved", "saved", message);
+      setChats(previous => previous.map(chat => {
+        if (chat.link !== "saved" || chat.chatType !== "saved" || !shouldApplyChatPreviewByTimestamp(chat.lastMessageAt, message.createdAt)) return chat;
+        return {
+          ...chat, conversationId, lastMessage: message.text, lastMessageAt: message.createdAt,
+          lastMessageMine: true, lastMessageIsService: true, lastMessageSenderId: ownerId, systemPayload: message.systemPayload,
+          lastMessageCipherText: null, lastMessageIv: null, lastMessageEncryptedKey: null, lastMessageKeyVersion: null,
+        };
+      }));
+      if (selectedLinkRef.current === "saved") {
+        setActiveConversation(prev => prev?.chatType === "saved" && !prev.conversationId ? { ...prev, conversationId } : prev);
+        setMessages(prev => appendAndSortMessages(sanitizeMessages(prev), message, false));
+      }
+      return true; // A purchase for yourself has no unread badge or notification.
+    }
+    return false;
+  }
+  // The committed POST must appear even if no realtime socket can be opened.
+  window.addEventListener(GIFT_SENT_EVENT, event => {
+    const message = (event as CustomEvent<RealtimeMessagePayload>).detail;
+    if (receiveCommittedSavedGift(message)) event.preventDefault();
+  }, { signal: subscriptions.signal });
+
+  async function reconcileMessages(force: boolean) {
+    if (cancelled || currentUserIdRef.current !== selfId) return;
+    await loadChatPage(null, "replace", true);
+    if (cancelled || currentUserIdRef.current !== selfId) return;
+    const active = activeConversationRef.current;
+    const link = selectedLinkRef.current;
+    if (!link) return;
+    const activeLink = active?.group?.link ?? active?.channel?.link ?? active?.saved?.link ?? active?.eclipse?.link ?? active?.peer?.link;
+    const matchesSelection = link.startsWith("secret-")
+      ? active?.conversationId === `secret:${link.slice("secret-".length)}`
+      : link === activeLink || active?.peer?.secondaryLinks?.includes(link);
+    if (!active || matchesSelection) {
+      await openConversationRef.current(link, { force, revalidate: true, chatType: matchesSelection ? active?.chatType : undefined, requireSuccess: true });
+    }
+  }
 
   async function setupRealtime() {
     try {
-      const Pusher = await ensurePusherScript();
       if (cancelled) return;
-
-      const pusher = new Pusher("86cd1bbadf1da227f274", {
-        cluster: "eu",
-        forceTLS: true,
-        channelAuthorization: {
-          endpoint: "/api/realtime/auth",
-          transport: "ajax",
-        },
-        authEndpoint: "/api/realtime/auth",
-        authTransport: "ajax",
-        enabledTransports: ["ws", "wss"],
-      });
-      const disconnectRealtime = () => {
-        try {
-          if (pusher.connection?.state !== "disconnected") {
-            pusher.disconnect();
+      const realtime = acquireRealtime(selfId!);
+      const userChannel = realtime.subscribe(`private-user-${selfId}`);
+      userChannel.bind("identity:signing-proof", () => { window.dispatchEvent(new Event("eclipse:v3-proof-request")); });
+      userChannel.bind("presence:update",()=>{window.dispatchEvent(new Event("eclipse:presence-refresh"));});
+      userChannel.bind("community:members-changed", async raw => {
+        const payload = raw as {chatType?: "group" | "channel"; link?:string; removed?:boolean};
+        if (!payload.link || (payload.chatType!=="group" && payload.chatType!=="channel")) return;
+        groupModalCacheRef.current.delete(payload.link);
+        channelModalCacheRef.current.delete(payload.link);
+        clearConversationCaches(selfId!,payload.link,payload.chatType);
+        if (payload.removed) {
+          setChats(previous=>previous.filter(chat=>chat.link!==payload.link||chat.chatType!==payload.chatType));
+          setGroupModalData(previous=>previous?.group.link===payload.link?null:previous);
+          setChannelModalData(previous=>previous?.channel.link===payload.link?null:previous);
+          if (selectedLinkRef.current===payload.link) setActiveConversation(null);
+        } else {
+          await loadChatPage(null,"replace");
+          if (selectedLinkRef.current===payload.link) await openConversationRef.current(payload.link,{force:true,revalidate:true,chatType:payload.chatType});
+          if (payload.chatType==="group") {
+            const data=await apiRequest<GroupModalData>(`/api/groups/${encodeURIComponent(payload.link)}`,{cache:"no-store"});
+            groupModalCacheRef.current.set(payload.link,{savedAt:Date.now(),data});
+            setGroupModalData(previous=>previous?.group.link===payload.link?data:previous);
+          } else {
+            const data=await apiRequest<ChannelModalData>(`/api/channels/${encodeURIComponent(payload.link)}`,{cache:"no-store"});
+            channelModalCacheRef.current.set(payload.link,{savedAt:Date.now(),data});
+            setChannelModalData(previous=>previous?.channel.link===payload.link?data:previous);
           }
-        } catch {
-          // ignore disconnect errors
         }
-      };
-      window.addEventListener("pagehide", disconnectRealtime);
-      window.addEventListener("beforeunload", disconnectRealtime);
-      teardownRealtimeUnload = () => {
-        window.removeEventListener("pagehide", disconnectRealtime);
-        window.removeEventListener("beforeunload", disconnectRealtime);
-      };
-
-      const userChannel = pusher.subscribe(`private-user-${selfId}`);
-      const refreshCallsRealtime = () => window.dispatchEvent(new Event(CALLS_CHANGED_EVENT));
+      });
+      const refreshCallsRealtime = () => { window.dispatchEvent(new Event(CALLS_CHANGED_EVENT)); window.dispatchEvent(new Event("eclipse:v3-proof-request")); };
       userChannel.bind("call:changed", refreshCallsRealtime);
       userChannel.bind("call:signal", (payload: unknown) => {
         if (payload && typeof payload === "object" && "id" in payload && typeof payload.id === "string") {
           window.dispatchEvent(new CustomEvent("eclipse:call-signal", { detail: { id: payload.id } }));
         }
       });
-      userChannel.bind("pusher:subscription_succeeded", refreshCallsRealtime);
-      pusher.connection?.bind("connected", refreshCallsRealtime);
+      userChannel.bind("connected", refreshCallsRealtime);
+      userChannel.bind("resync", async () => {
+        refreshCallsRealtime();
+        // Take a fresh snapshot after receiving the server's new cursor.
+        await fallbackSync;
+        await reconcileMessages(true);
+      });
+      const refreshSaved = async (raw: unknown) => {
+        if ((raw as { chatType?: string })?.chatType !== "saved") return false;
+        clearConversationCaches(selfId!, "saved", "saved");
+        await loadChatPage(null, "replace");
+        if (selectedLinkRef.current === "saved") await openConversationRef.current("saved", { force: true, revalidate: true, chatType: "saved" });
+        return true;
+      };
       const resolveChatIdByLink = (chatType: "group" | "channel", link: string) => {
         const chat = chatsRef.current.find((item) => item.chatType === chatType && item.link === link);
         const prefix = chatType === "group" ? "group:" : "channel:";
@@ -194,10 +312,12 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                   cipherText: encryptedPayload.cipherText,
                   iv: encryptedPayload.iv,
                   keyBase64,
+                  expected: sharedV3Context(chatType, chatId, payload.senderId, encryptedPayload.keyVersion, payload.id, payload.replyToMessageId ?? null, "realtime"),
                 }),
               fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
               logger: cryptoDiagnosticRef.current,
             }),
+          sharedV3Context(chatType, chatId, payload.senderId, encryptedPayload.keyVersion, payload.id, payload.replyToMessageId ?? null, "realtime"),
         );
       };
       const hydrateDirectMessageFromServer = async (payload: RealtimeMessagePayload) => {
@@ -231,6 +351,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                       cipherText: encryptedPayload.cipherText,
                       iv: encryptedPayload.iv,
                       encryptedKey: encryptedPayload.encryptedKey,
+                      expected: directV3Context(selfId ?? "", target.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : target.senderId, payload.fromLink, target.senderId, target.id, target.replyToMessageId ?? null, "realtime"),
                     });
                   },
                   tryFallback: async () => {
@@ -240,6 +361,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                       cipherText: encryptedPayload.cipherText,
                       iv: encryptedPayload.iv,
                       encryptedKey: encryptedPayload.encryptedKey,
+                      expected: directV3Context(selfId ?? "", target.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : target.senderId, payload.fromLink, target.senderId, target.id, target.replyToMessageId ?? null, "realtime"),
                     });
                   },
                   fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
@@ -247,6 +369,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                   messageId: target.id,
                   logger: cryptoDiagnosticRef.current,
                 }),
+              directV3Context(selfId ?? "", target.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : target.senderId, payload.fromLink, target.senderId, target.id, target.replyToMessageId ?? null, "realtime"),
             );
           } else if (target.systemPayload) {
             resolvedText = target.systemPayload.title || t("Уведомление");
@@ -467,12 +590,19 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
         void loadChatPage(null, "replace");
       });
 
-      userChannel.bind("bot:ui-changed", () => {
-        window.dispatchEvent(new Event("eclipse:bot-ui-updated"));
+      userChannel.bind("bot:ui-changed", detail => {
+        window.dispatchEvent(new CustomEvent("eclipse:bot-ui-updated", { detail }));
       });
-      userChannel.bind("message:new", async (rawPayload: unknown) => {
-        window.dispatchEvent(new Event("eclipse:presence-refresh"));
+      userChannel.bind("gifts:changed", detail => {
+        window.dispatchEvent(new CustomEvent(GIFTS_UPDATED_EVENT, { detail }));
+        if (detail && typeof detail === "object" && "exchangedMoons" in detail && !("wallet" in detail)) window.dispatchEvent(new Event(MOONS_UPDATED_EVENT));
+      });
+      const receivedGifts = new Set<string>();
+      const receiveMessage = async (rawPayload: unknown) => {
         const payload = rawPayload as RealtimeMessagePayload;
+        if (receiveCommittedSavedGift(payload)) return;
+        if (await refreshSaved(rawPayload)) return;
+        window.dispatchEvent(new Event("eclipse:presence-refresh"));
         if (payload?.chatType === "eclipse" && (rawPayload as { refresh?: boolean }).refresh) {
           window.dispatchEvent(new Event("eclipse:bot-management-updated"));
           setChats(previous => previous.map(chat => chat.link === ECLIPSE_DIALOG_LINK ? { ...chat, lastMessageAt: payload.createdAt } : chat));
@@ -667,6 +797,21 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
           const previewText = callMessage ? t(callMessageTitle(callMessage, selfId ?? "")) : payload.systemPayload.title || t("Уведомление");
           const effectiveSelfId = selfId ?? selfProfile?.id ?? currentUserIdRef.current ?? null;
           const isOwnMessage = effectiveSelfId ? payload.senderId === effectiveSelfId : false;
+          const gift = payload.systemPayload.eventType === "gift" ? payload.systemPayload.metadata?.gift : null;
+          if (gift) {
+            if (!effectiveSelfId || currentUserIdRef.current !== effectiveSelfId || payload.chatType !== "direct" ||
+                payload.id !== "gift:" + gift.id || (!isOwnMessage && effectiveSelfId !== gift.recipientId) ||
+                isMessageMarkedDeleted(payload.id) || receivedGifts.has(payload.id)) return;
+            receivedGifts.add(payload.id);
+            if (effectiveSelfId === gift.recipientId) queueGiftArrival(effectiveSelfId, gift.id);
+            if (receivedGifts.size > 128) receivedGifts.delete(receivedGifts.values().next().value!);
+            if (!isOwnMessage) {
+              const item = (payload as RealtimeMessagePayload & { collectionGift?: GiftItem | null }).collectionGift;
+              if (item?.id === gift.id && item.kind === gift.kind && typeof item.displayed === "boolean") {
+                window.dispatchEvent(new CustomEvent(GIFTS_UPDATED_EVENT, { detail: { ownerId: effectiveSelfId, item } }));
+              } else window.dispatchEvent(new Event(GIFTS_UPDATED_EVENT));
+            } else if (!("wallet" in payload)) window.dispatchEvent(new Event(MOONS_UPDATED_EVENT));
+          }
           const incomingDirectMessage: DecryptedMessage = {
             id: payload.id,
             senderId: payload.senderId,
@@ -686,18 +831,35 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
               isOwnMessage: isOwnMessage,
               senderId: payload.senderId,
               displayName: payload.fromDisplayName || payload.fromLink,
+              peerId: gift && isOwnMessage ? gift.recipientId : undefined,
+              conversationId: payload.conversationId,
+              avatarUrl: payload.fromAvatarUrl,
               systemPayload: payload.systemPayload,
             }),
           );
 
-          if (selectedLinkRef.current === payload.fromLink) {
+          if (gift && effectiveSelfId) rememberCommittedGift({
+            ownerId: effectiveSelfId, peerId: isOwnMessage ? gift.recipientId : payload.senderId,
+            conversationId: payload.conversationId ?? null,
+          }, incomingDirectMessage);
+
+          // Gift notifications carry the canonical username. A chat opened
+          // through one of the user's aliases still belongs to the same peer.
+          const selected = selectedLinkRef.current;
+          const active = activeConversationRef.current;
+          const matchingAlias = gift && selected && !selected.startsWith("secret-") &&
+            active?.chatType === "direct" && active.peer?.id === (isOwnMessage ? gift.recipientId : payload.senderId) &&
+            (active.peer.link === selected || active.peer.secondaryLinks?.includes(selected));
+          if (selected === payload.fromLink || matchingAlias) {
             setUnreadByLink((prev) => {
-              if (!prev[payload.fromLink]) return prev;
+              if (!prev[payload.fromLink] && !(selected && prev[selected])) return prev;
               const next = { ...prev };
               delete next[payload.fromLink];
+              if (selected) delete next[selected];
               return next;
             });
-            setMessages((prev) => appendAndSortMessages(sanitizeMessages(prev), incomingDirectMessage));
+            setMessages((prev) => appendAndSortMessages(sanitizeMessages(prev), incomingDirectMessage, !gift));
+            if (gift && !isOwnMessage) void sendReadReceipt(payload.fromLink, "direct", [payload.id]);
           } else if (!isOwnMessage) {
             setUnreadByLink((prev) => ({
               ...prev,
@@ -739,6 +901,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                       cipherText: encryptedPayload.cipherText,
                       iv: encryptedPayload.iv,
                       encryptedKey: encryptedPayload.encryptedKey,
+                      expected: directV3Context(selfId ?? "", payload.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : payload.senderId, payload.fromLink, payload.senderId, payload.id, payload.replyToMessageId ?? null, "realtime"),
                     });
                   },
                   tryFallback: async () => {
@@ -748,6 +911,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                       cipherText: encryptedPayload.cipherText,
                       iv: encryptedPayload.iv,
                       encryptedKey: encryptedPayload.encryptedKey,
+                      expected: directV3Context(selfId ?? "", payload.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : payload.senderId, payload.fromLink, payload.senderId, payload.id, payload.replyToMessageId ?? null, "realtime"),
                     });
                   },
                   fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
@@ -755,6 +919,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                   messageId: payload.id,
                   logger: cryptoDiagnosticRef.current,
                 }),
+              directV3Context(selfId ?? "", payload.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : payload.senderId, payload.fromLink, payload.senderId, payload.id, payload.replyToMessageId ?? null, "realtime"),
             );
           })()
           : ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT;
@@ -830,9 +995,28 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
             incomingDirectMessage,
           );
         }
-      });
+      };
+      userChannel.bind("message:new", receiveMessage);
+      // The purchase response also contains the committed receipt, so the
+      // sender need not wait for a disconnected socket to catch up.
+      window.addEventListener(GIFT_SENT_EVENT, event => {
+        const message = (event as CustomEvent<RealtimeMessagePayload>).detail;
+        if (message.chatType !== "saved" && message.senderId === selfId && currentUserIdRef.current === selfId) void receiveMessage(message);
+      }, { signal: subscriptions.signal });
 
       userChannel.bind("message:edited", async (rawPayload: unknown) => {
+        if (await refreshSaved(rawPayload)) return;
+        const invalidation = rawPayload as RealtimeMessageEditedPayload & {refresh?: boolean};
+        if (invalidation?.refresh) {
+          const kind = invalidation.chatType ?? "direct";
+          const link = kind === "group" || kind === "channel" ? invalidation.groupLink : invalidation.fromLink;
+          if (link) {
+            clearConversationCaches(selfId!,link,kind);
+            await loadChatPage(null,"replace");
+            if (selectedLinkRef.current===link) await openConversationRef.current(link,{force:true,revalidate:true,chatType:kind});
+          }
+          return;
+        }
         const payload = rawPayload as RealtimeMessageEditedPayload;
         if (!payload?.id) return;
 
@@ -969,6 +1153,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                       cipherText: encryptedPayload.cipherText,
                       iv: encryptedPayload.iv,
                       encryptedKey: encryptedPayload.encryptedKey,
+                      expected: directV3Context(selfId ?? "", payload.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : payload.senderId, payload.fromLink, payload.senderId, payload.id, payload.replyToMessageId ?? null, "realtime"),
                     });
                   },
                   tryFallback: async () => {
@@ -978,6 +1163,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                       cipherText: encryptedPayload.cipherText,
                       iv: encryptedPayload.iv,
                       encryptedKey: encryptedPayload.encryptedKey,
+                      expected: directV3Context(selfId ?? "", payload.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : payload.senderId, payload.fromLink, payload.senderId, payload.id, payload.replyToMessageId ?? null, "realtime"),
                     });
                   },
                   fallbackText: ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT,
@@ -985,6 +1171,7 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
                   messageId: payload.id,
                   logger: cryptoDiagnosticRef.current,
                 }),
+              directV3Context(selfId ?? "", payload.senderId === selfId ? (chatsRef.current.find(chat => chat.link === payload.fromLink)?.peerId ?? "") : payload.senderId, payload.fromLink, payload.senderId, payload.id, payload.replyToMessageId ?? null, "realtime"),
             );
           })()
           : ENCRYPTED_MESSAGE_UNAVAILABLE_TEXT;
@@ -1006,14 +1193,20 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
         }
       });
 
+      userChannel.bind("message:played", (raw: unknown) => {
+        const id = (raw as { messageId?: string })?.messageId;
+        if (selfId && typeof id === "string") mediaPlayed(selfId, id);
+      });
+      userChannel.bind("connected", refreshMediaPlayback);
+      userChannel.bind("resync", refreshMediaPlayback);
       userChannel.bind("message:read", (rawPayload: unknown) => {
         window.dispatchEvent(new Event("eclipse:presence-refresh"));
         const payload = rawPayload as RealtimeMessageReadPayload;
         if (!Array.isArray(payload?.messageIds) || payload.messageIds.length === 0) return;
-        setReadMessageIds((prev) => mergeReadMessageIds(prev, payload.messageIds));
         if (payload.chatType === "group") {
           const groupLink = payload.groupLink?.trim().toLowerCase();
           if (!groupLink) return;
+          setReadMessageIds((prev) => mergeReadMessageIds(prev, payload.messageIds));
           const viewer: MessageReadViewer = {
             id: payload.fromUserId,
             link: payload.fromLink,
@@ -1133,12 +1326,8 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
 
       userChannel.bind("message:deleted", (rawPayload: unknown) => {
         const payload = rawPayload as RealtimeMessageDeletedPayload;
-        const deleteLink =
-          payload?.chatType === "group" || payload?.chatType === "channel"
-            ? payload.groupLink
-            : payload?.fromLink;
-        if (!payload?.id || !deleteLink) return;
-        animateDeleteMessageRef.current(payload.id, deleteLink, payload.chatType ?? "direct");
+        const link = payload?.chatType === "group" || payload?.chatType === "channel" ? payload.groupLink : payload?.fromLink;
+        if (payload?.id && link) receiveDeletion({ ids: [payload.id], link, type: payload.chatType ?? "direct" });
       });
 
       userChannel.bind("poll:update", (rawPayload: unknown) => {
@@ -1179,8 +1368,8 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
 
       userChannel.bind("chat:deleted", (rawPayload: unknown) => {
         const payload = rawPayload as RealtimeChatDeletedPayload;
-        if (payload?.chatType !== "direct" || !payload?.fromLink) return;
-        removeDirectChatLocally(payload.fromLink);
+        if (!payload?.chatType || !payload?.fromLink) return;
+        receiveDeletion({ type: payload.chatType, link: payload.fromLink, ids: null });
       });
 
       userChannel.bind("profile:updated", (rawPayload: unknown) => {
@@ -1192,6 +1381,12 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
           emojiStatusId?: string | null;
           avatarUrl?: string | null;
           backgroundUrl?: string | null;
+          description?: string | null;
+          musicUrl?: string | null;
+          musicTitle?: string | null;
+          musicAuthor?: string | null;
+          musicCoverUrl?: string | null;
+          secondaryLinks?: string[] | null;
         };
         if (!payload?.link || !payload?.displayName) return;
         broadcastProfileUpdated({
@@ -1202,6 +1397,12 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
           emojiStatusId: payload.emojiStatusId,
           avatarUrl: payload.avatarUrl ?? null,
           backgroundUrl: payload.backgroundUrl ?? null,
+          description: payload.description,
+          musicUrl: payload.musicUrl,
+          musicTitle: payload.musicTitle,
+          musicAuthor: payload.musicAuthor,
+          musicCoverUrl: payload.musicCoverUrl,
+          secondaryLinks: payload.secondaryLinks,
         });
       });
 
@@ -1522,7 +1723,15 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
         void loadSecretChatsRef.current();
       });
 
-      pusherRef.current = pusher;
+      realtimeRef.current = realtime;
+      fallbackTimer = window.setInterval(() => {
+        if (cancelled || currentUserIdRef.current !== selfId || document.hidden ||
+          navigator.onLine === false || realtime.connection.state === "connected" || fallbackSync) return;
+        // HTTP can remain reachable when the network or proxy blocks WebSocket.
+        fallbackSync = reconcileMessages(false)
+          .catch(() => { /* The next tick or reconnect retries. */ })
+          .finally(() => { fallbackSync = null; });
+      }, 6_000);
     } catch (error) {
       setErrorText(error instanceof Error ? error.message : t("Ошибка инициализации профиля"));
     }
@@ -1532,6 +1741,10 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
 
   return () => {
     cancelled = true;
+    stopDeletions();
+    clearTimeout(deletionRefresh);
+    subscriptions.abort();
+    window.clearInterval(fallbackTimer);
     if (typingStopTimerRef.current) {
       clearTimeout(typingStopTimerRef.current);
     }
@@ -1549,17 +1762,14 @@ export function subscribeChatRealtime({ selfId, pusherRef, realtimeSelfIdRef, ch
     recordingResetByLinkRef.current = {};
     Object.values(sendingResetByLinkRef.current).forEach((timer) => clearTimeout(timer));
     sendingResetByLinkRef.current = {};
-    teardownRealtimeUnload?.();
-    const current = pusherRef.current as { disconnect: () => void; connection?: { state?: string } } | null;
+    const current = realtimeRef.current as { disconnect: () => void; connection?: { state?: string } } | null;
     if (current) {
       try {
-        if (current.connection?.state !== "disconnected") {
-          current.disconnect();
-        }
+        current.disconnect();
       } catch {
         // ignore disconnect errors
       }
     }
-    pusherRef.current = null;
+    realtimeRef.current = null;
   };
 }

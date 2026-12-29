@@ -12,6 +12,8 @@ import { PencilSparkles } from "./PencilSparkles";
 import { StoryColorPicker } from "./StoryColorPicker";
 import { StoryPackPicker } from "./StoryPackPicker";
 import { StoryLayerContent } from "./StoryLayerContent";
+import { StoryCaptionInput } from "./StoryCaptionInput";
+import { StorySelectionIndicator } from "./StorySelectionIndicator";
 import { singleStoryEmoji } from "@/lib/story-editor";
 import { MdDelete, MdEdit } from "react-icons/md";
 
@@ -107,12 +109,22 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
 
   const editSnapshotRef = useRef<StoryOverlay | null>(null);
   const storyTextInputRef = useRef<HTMLTextAreaElement | null>(null);
-  useLayoutEffect(() => {
+  const measureStoryText = useCallback(() => {
     const input = storyTextInputRef.current;
-    if (!storyTextEditorOpen || !input) return;
+    if (!input) return;
     input.style.height = "0px";
     input.style.height = `${Math.min(280, Math.max(48, input.scrollHeight))}px`;
-  }, [storyTextDraft, storyTextEditorOpen, storyTextSize, storyTextFont]);
+  }, []);
+  useLayoutEffect(() => {
+    if (storyTextEditorOpen) measureStoryText();
+  }, [measureStoryText, storyTextDraft, storyTextEditorOpen, storyTextSize, storyTextFont]);
+  useEffect(() => {
+    if (!storyTextEditorOpen) return;
+    // A cold font or a new script can change wrapping after the initial paint.
+    const fonts = document.fonts;
+    fonts?.addEventListener("loadingdone", measureStoryText);
+    return () => fonts?.removeEventListener("loadingdone", measureStoryText);
+  }, [measureStoryText, storyTextEditorOpen]);
 
   // Local Refs
   const storyOverlayStageRef = useRef<HTMLDivElement | null>(null);
@@ -824,14 +836,14 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
     if (!storyDraft || editorMode === "draw" || storyOverlayTool === "draw" || storyTextEditorOpen || storyTextDragActive) return;
     event.preventDefault();
     event.stopPropagation();
-
+    
     // Auto-close color pickers, duration picker, and clear text selection on background interaction
     setStoryTtlPickerOpen(false);
     setStoryOverlaySelectedTextId(null);
     if (editorMode === "text") {
       activateEditorMode("none");
     }
-
+    
     updateStageRect();
     setStoryMediaDragActive(true);
     storyMediaPointersRef.current[event.pointerId] = { x: event.clientX, y: event.clientY };
@@ -950,7 +962,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                 <button
                   type="button"
                   onClick={closeStoryDraft}
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.08] bg-[#181818]/72 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px] transition-all hover:bg-[#222224]/80 active:scale-95 cursor-pointer"
+                  data-liquid-glass className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.08] bg-[#181818]/85 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] transition-all hover:bg-[#222224]/80 active:scale-95 cursor-pointer"
                   aria-label={t("Закрыть")}
                 >
                   <X size={20} />
@@ -1012,7 +1024,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                       }
                     }}
                   />
-
+                  
                   {/* Photo Bounding Box Guide */}
                   {storyMediaDragActive && (
                     <div
@@ -1060,7 +1072,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                             : "transition-[box-shadow,opacity] duration-150 cursor-grab",
                           align === "left" ? "text-left" : align === "right" ? "text-right" : "text-center",
                           bgStyle === "badge"
-                            ? "bg-black/65 backdrop-blur-md rounded-2xl px-3.5 py-1.5 shadow-lg"
+                            ? "bg-black/75 rounded-2xl px-3.5 py-1.5 shadow-lg"
                             : bgStyle === "inverted"
                             ? "rounded-2xl px-3.5 py-1.5 shadow-lg font-bold"
                             : "px-2 py-1 [text-shadow:0_2px_14px_rgba(0,0,0,0.85)]",
@@ -1119,8 +1131,8 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                         <button
                           ref={storyTextDeleteTargetRef}
                           type="button"
-                          className={cn(
-                            "pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900/86 text-white shadow-[0_14px_34px_rgba(0,0,0,0.42)] backdrop-blur-xl transition-all",
+                          data-liquid-glass={storyTextDragDeleteHover ? undefined : true} className={cn(
+                            "pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900/86 text-white shadow-[0_14px_34px_rgba(0,0,0,0.42)] transition-all",
                             storyTextDragDeleteHover ? "scale-110 bg-red-500/92" : "",
                           )}
                           aria-label={t("Удалить текст")}
@@ -1157,6 +1169,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                             className="no-scrollbar block max-h-[280px] min-h-[48px] w-full resize-none border-0 bg-transparent px-0 py-1 text-center font-semibold outline-none [text-shadow:0_2px_10px_rgba(0,0,0,0.5)] placeholder:text-white/50 placeholder:text-[28px] placeholder:font-semibold focus:ring-0"
                             style={{ color: storyTextColor, fontSize: Math.min(24, storyTextSize), lineHeight: 1.25, caretColor: "white", ...storyFontStyle(storyTextFont) }}
                             onKeyDown={(event) => {
+                              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                               if (event.key === "Enter" && !event.shiftKey) {
                                 event.preventDefault();
                                 submitStoryTextEditor();
@@ -1193,17 +1206,13 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: -6, scale: 0.98 }}
                         transition={{ duration: 0.16, ease: "easeOut" }}
-                        className="relative top-1.5 mx-auto flex h-10 w-[94%] items-center rounded-full border border-white/[0.08] bg-[#181818]/72 px-3.5 py-1 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px]"
+                        data-liquid-glass className="relative top-1.5 mx-auto flex h-10 w-[94%] items-center rounded-full border border-white/[0.08] bg-[#181818]/85 py-1 pl-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)]"
                       >
-                        <input
-                          type="text"
+                        <StoryCaptionInput
                           value={storyDraft.caption}
-                          onChange={(event) =>
-                            setStoryDraft((prev) => (prev ? { ...prev, caption: event.target.value.slice(0, 280) } : prev))
-                          }
-                          placeholder={t("Добавить подпись...")}
-                          className="h-full min-w-0 w-full bg-transparent text-[14px] text-white outline-none placeholder:text-zinc-400"
-                          maxLength={280}
+                          onChange={caption => setStoryDraft(prev => prev ? { ...prev, caption } : prev)}
+                          isDesktop={isDesktop}
+                          keyboardInset={storyDraftKeyboardInset}
                         />
                       </motion.div>
                     ) : editorMode === "draw" ? (
@@ -1226,15 +1235,17 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: -6, scale: 0.98 }}
                         transition={{ duration: 0.16, ease: "easeOut" }}
-                        className="no-scrollbar flex h-12 gap-1 overflow-x-auto rounded-full border border-white/[0.08] bg-[#181818]/72 p-1.5 backdrop-blur-[16px]"
+                        data-liquid-glass className="no-scrollbar relative isolate flex h-12 touch-pan-x gap-1 overflow-x-auto rounded-full border border-white/[0.08] bg-[#181818]/85 p-1.5"
                       >
+                        <StorySelectionIndicator value={storyTextFont} className="rounded-full bg-white/15" />
                         {STORY_FONTS.map(font => (
                           <button key={font.id} type="button" aria-pressed={storyTextFont === font.id}
+                            data-story-selection-option data-story-selection-current={storyTextFont === font.id || undefined}
                             onPointerDown={event => event.preventDefault()}
                             onClick={() => setStoryTextFont(font.id)}
                             style={storyFontStyle(font.id)}
-                            className={cn("shrink-0 rounded-full px-3 text-sm transition-colors", storyTextFont === font.id ? "bg-white/15 text-white" : "text-zinc-300 hover:bg-white/10")}>
-                            {font.label}
+                            className={cn("isolate shrink-0 rounded-full px-3 text-sm transition-colors motion-reduce:transition-none", storyTextFont === font.id ? "text-white" : "text-zinc-300 hover:bg-white/10")}>
+                            {t(font.label)}
                           </button>
                         ))}
                       </motion.div>
@@ -1266,7 +1277,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                             }}
                             aria-label={t("Выбрать время показа истории")}
                             title={t("Время показа: {0}ч", { 0: storyDraft.ttlHours })}
-                            className="grid h-11 w-11 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/72 text-white font-bold text-[13px] shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px] hover:bg-[#222224]/80 active:scale-95 transition-all cursor-pointer"
+                            data-liquid-glass className="grid h-11 w-11 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/85 text-white font-bold text-[13px] shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] hover:bg-[#222224]/80 active:scale-95 transition-all cursor-pointer"
                           >
                             {storyDraft.ttlHours}{t("ч")}</button>
                         </motion.div>
@@ -1283,7 +1294,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                             onClick={cancelStoryAction}
                             aria-label={t("Отменить режим")}
                             title={t("Отменить")}
-                            className="grid h-11 w-11 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/72 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px] transition-[background-color,transform] hover:bg-[#222224]/80 active:scale-95 cursor-pointer"
+                            data-liquid-glass className="grid h-11 w-11 place-items-center rounded-full border border-white/[0.08] bg-[#181818]/85 text-white shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] transition-[background-color,transform] hover:bg-[#222224]/80 active:scale-95 cursor-pointer"
                           >
                             <X size={23} />
                           </button>
@@ -1293,7 +1304,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                     <AnimatePresence>
                       {editorMode === "none" && storyTtlPickerOpen ? (
                         <motion.div
-                          className="absolute bottom-[calc(100%+10px)] left-0 flex min-w-[84px] flex-col rounded-xl border border-white/[0.08] bg-[#181818]/90 p-1 shadow-[0_14px_34px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px] z-40"
+                          data-liquid-glass className="absolute bottom-[calc(100%+10px)] left-0 flex min-w-[84px] flex-col rounded-xl border border-white/[0.08] bg-[#181818]/90 p-1 shadow-[0_14px_34px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.055)] z-40"
                           initial={{ opacity: 0, y: 6, scale: 0.96 }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           exit={{ opacity: 0, y: 4, scale: 0.97 }}
@@ -1330,7 +1341,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.95 }}
                         transition={{ duration: 0.15 }}
-                        className="flex flex-1 items-center justify-around h-11 rounded-full border border-white/[0.08] bg-[#181818]/72 px-4 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px]"
+                        data-liquid-glass className="flex flex-1 items-center justify-around h-11 rounded-full border border-white/[0.08] bg-[#181818]/85 px-4 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)]"
                       >
                         {/* Pen/Draw */}
                         <button
@@ -1382,7 +1393,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.95 }}
                         transition={{ duration: 0.15 }}
-                        className="flex flex-1 items-center justify-around h-11 rounded-full border border-white/[0.08] bg-[#181818]/72 px-2 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px]"
+                        data-liquid-glass className="flex flex-1 items-center justify-around h-11 rounded-full border border-white/[0.08] bg-[#181818]/85 px-2 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)]"
                       >
                         <div className="relative">
                           <button type="button" onClick={() => setBrushWidthPickerOpen(open => !open)}
@@ -1395,7 +1406,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                             {brushWidthPickerOpen && <motion.div
                               initial={{ opacity: 0, y: 8, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: .96 }}
                               transition={{ duration: .16 }} role="group" aria-label={t("Толщина кисти")}
-                              className="absolute bottom-full left-0 z-40 mb-[72px] flex gap-1 rounded-2xl border border-white/10 bg-[#181818]/75 p-2 shadow-xl backdrop-blur-[24px]">
+                              data-liquid-glass className="absolute bottom-full left-0 z-40 mb-[72px] flex gap-1 rounded-2xl border border-white/10 bg-[#181818]/85 p-2 shadow-xl">
                               {[3, 6, 12, 20].map(width => <button key={width} type="button" aria-label={t("Кисть {0} px", { 0: width })}
                                 aria-pressed={storyOverlayStrokeWidth === width}
                                 onClick={() => { setStoryOverlayStrokeWidth(width); setStoryOverlayEraserMode(false); setBrushWidthPickerOpen(false); }}
@@ -1459,7 +1470,7 @@ function StoryEditorSession({ isDesktop, initialDraft, closeStoryDraft, storyUpl
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.95 }}
                         transition={{ duration: 0.15 }}
-                        className="flex flex-1 items-center justify-around h-11 rounded-full border border-white/[0.08] bg-[#181818]/72 px-2 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-[16px]"
+                        data-liquid-glass className="flex flex-1 items-center justify-around h-11 rounded-full border border-white/[0.08] bg-[#181818]/85 px-2 shadow-[0_14px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.055)]"
                       >
                         {/* 3. Edit text content */}
                         <button

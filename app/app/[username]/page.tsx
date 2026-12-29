@@ -30,6 +30,8 @@ export default async function ProfilePage({ params }: Params) {
     where: { link: { equals: normalized, mode: "insensitive" } },
     select: {
       id: true,
+      isBot: true,
+      isSystemAccount: true,
       displayName: true,
       link: true,
       link2: true,
@@ -59,6 +61,8 @@ export default async function ProfilePage({ params }: Params) {
       },
       select: {
         id: true,
+        isBot: true,
+        isSystemAccount: true,
         displayName: true,
         link: true,
         link2: true,
@@ -81,6 +85,9 @@ export default async function ProfilePage({ params }: Params) {
     notFound();
   }
   const privacy = await getPrivacySettings(user.id);
+  if (currentUser?.id !== user.id && !privacy.allowProfileLink) {
+    notFound();
+  }
   const usernameHidden = shouldHideUsername(currentUser?.id, user.id, privacy);
   const displayName = getPrivacyDisplayName(currentUser?.id, user.id, user.displayName, privacy);
 
@@ -92,7 +99,9 @@ export default async function ProfilePage({ params }: Params) {
 
   return (
     <Profile
+      giftsEnabled={!user.isBot && !user.isSystemAccount}
       isOwner={currentUser?.id === user.id}
+      balanceVisitorLink={currentUser?.id !== user.id && !user.isBot && !user.isSystemAccount ? normalized : undefined}
       emailLabel={currentUser?.id === user.id && currentUser.email ? currentUser.email.split("@")[0] : null}
       profile={{
         id: user.id,

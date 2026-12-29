@@ -4,6 +4,7 @@ import { importTelegramItem, refreshTelegramFiles, telegramSetSchema, packImport
 import { updateImporterCard, writeImporterReply } from "./pack-importer-bot";
 import { importedEmojiToken, type ImportCard, type PackKind } from "@/lib/imported-packs";
 import { HttpError } from "./http";
+import { triggerRealtimeEvent, userPrivateChannel } from "./realtime";
 
 async function runJob(job: NonNullable<Awaited<ReturnType<typeof claimJob>>>) {
   let card: ImportCard = { packId: job.pack.id, title: job.pack.title, kind: job.pack.kind as PackKind, count: job.pack.count, status: "importing", completed: job.completed };
@@ -60,6 +61,7 @@ async function runJob(job: NonNullable<Awaited<ReturnType<typeof claimJob>>>) {
       return count;
     });
     await updateImporterCard(job.messageId, { ...card, packCount: publishedCount, completed: card.count, status: "ready" });
+    await triggerRealtimeEvent({channel:userPrivateChannel(job.userId),name:"packs:changed",data:{packId:job.packId}}).catch(()=>{});
     const sample = job.pack.kind === "emoji" ? importedEmojiToken(first.id) : `__eclipse_media__:${JSON.stringify({ type: "sticker", src: `/api/packs/assets/${first.id}/original`, emoji: first.emoji, packId: first.packId })}`;
     await writeImporterReply(job.conversationId, sample, `import-sample:${job.id}`);
     await writeImporterReply(job.conversationId, snapshot.update ? `«${source.title}» обновлён. Добавлено новых элементов: ${addedIds.length}.` : `«${source.title}» добавлен в ваш аккаунт. Нажмите на стикер или эмодзи, чтобы открыть весь набор.`, `import-done:${job.id}`);

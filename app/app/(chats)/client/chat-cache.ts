@@ -1,7 +1,8 @@
 "use client";
 
+import { isV3CipherText } from "@/lib/e2ee-v3-envelope";
 import { readDeletedMessages } from "@/lib/client/deleted-messages";
-import { clearEncryptedMedia } from "@/lib/client/media-crypto";
+import { clearEncryptedMedia, forgetMessageMedia } from "@/lib/client/media-crypto";
 import { clearMediaBlobCache } from "@/lib/client/media-cache";
 import { type ConversationChatType, type ChatSummary, type DecryptedMessage, type SelfProfile, type StoryFeedItem, type StoryFeedGroup, type ProfilePreview, type ProfileBatchItem, type ContactResponse, type ChatsListCacheSnapshot, type ConversationCacheSnapshot, type StoryFeedCacheSnapshot } from "../types";
 import { isValidDirectEncryptedPayload, isValidSharedEncryptedPayload } from "@/lib/client/e2e-decrypt-pipeline";
@@ -11,7 +12,7 @@ import { deduplicateChatSummaries } from "../chat-realtime-chatlist";
 import { SESSION_CHAT_LIST_KEY_PREFIX, PERSISTENT_CHAT_LIST_KEY_PREFIX, SESSION_STORY_FEED_KEY_PREFIX, PERSISTENT_STORY_FEED_KEY_PREFIX, PERSISTENT_SELF_PROFILE_KEY_PREFIX, PERSISTENT_PROFILE_KEY_PREFIX, SESSION_CONV_KEY_PREFIX, PERSISTENT_CONV_KEY_PREFIX, SESSION_READ_MARKERS_KEY_PREFIX, SESSION_READ_RECEIPTS_KEY_PREFIX, CHAT_UI_SETTINGS_KEY_PREFIX, MAX_PINNED_CHATS, DECRYPTED_PAYLOAD_TEXT_CACHE_MAX, CONVERSATION_CACHE_MAX_TEXT_CHARS, CHAT_LIST_CACHE_STALE_MAX_MS, STORY_FEED_CACHE_STALE_MAX_MS, SELF_PROFILE_CACHE_TTL_MS, PERSISTENT_LAST_SELF_PROFILE_KEY, CONVERSATION_CACHE_STALE_MAX_MS, SESSION_CONV_MAX_CHARS } from "./config";
 import { hashSeed } from "./message-format";
 import { parsedMessageCache } from "./message-content";
-import { normalizedPreviewCache } from "./chat-previews";
+import { chatListPreviewMetaCache, normalizedPreviewCache } from "./chat-previews";
 import { filterDeletedStories } from "./story-deletions";
 
 export const chatMemory: {
@@ -247,7 +248,7 @@ export function buildPayloadPartFingerprint(value: string | number | null | unde
 
 export function buildDirectDecryptCacheKey(input: { cipherText: string; iv: string; encryptedKey: string }) {
   return [
-    "direct",
+    isV3CipherText(input.cipherText) ? "v3" : "direct",
     buildPayloadPartFingerprint(input.cipherText),
     buildPayloadPartFingerprint(input.iv),
     buildPayloadPartFingerprint(input.encryptedKey),
@@ -262,7 +263,7 @@ export function buildSharedDecryptCacheKey(input: {
   keyVersion: number;
 }) {
   return [
-    "shared",
+    isV3CipherText(input.cipherText) ? "v3" : "shared",
     input.chatType,
     buildPayloadPartFingerprint(input.chatLink),
     input.keyVersion,
@@ -271,7 +272,15 @@ export function buildSharedDecryptCacheKey(input: {
   ].join(":");
 }
 
-export async function decryptWithTextCache(cacheKey: string, run: () => Promise<string>) {
+export async function decryptWithTextCache(cacheKey: string, run: () => Promise<string>, expected?: import("@/lib/e2ee-v3-envelope").V3ExpectedContext) {
+  if (cacheKey.startsWith("v3:")) return run();
+    if (expected) {
+      const { getActiveE2EUserId } = await import("@/lib/client/e2e");
+      const { requireV3ForNewMessage } = await import("@/lib/client/e2ee-v3-store");
+      const { V3AuthenticationError } = await import("@/lib/e2ee-v3-envelope");
+      try { await requireV3ForNewMessage(getActiveE2EUserId() ?? "", expected, false); }
+      catch (error) { if (error instanceof V3AuthenticationError) return error.message; throw error; }
+    }
   const generation = chatMemory.chatCacheGeneration;
   const cached = decryptedPayloadTextCache.get(cacheKey);
   if (typeof cached === "string") {
@@ -336,16 +345,24 @@ export function estimateMessagesTextChars(messages: DecryptedMessage[]) {
   return total;
 }
 
-export function clearChatMemoryCaches() {
+export function forgetCachedMessageContent(texts: Iterable<string>) {
+  forgetMessageMedia(texts);
+  // The text and preview caches are keyed by payload rather than message ID.
+  // A generation change prevents pending decodes from re-populating them.
   chatMemory.chatCacheGeneration += 1;
-  legacyMediaGrantAttempts.clear();
-  clearEncryptedMedia();
-  clearMediaBlobCache();
   parsedMessageCache.clear();
   normalizedPreviewCache.clear();
+  chatListPreviewMetaCache.clear();
   decryptedPayloadTextCache.clear();
   decryptedPayloadFailureCache.clear();
   decryptedPayloadTextInFlight.clear();
+}
+
+export function clearChatMemoryCaches() {
+  forgetCachedMessageContent([]);
+  legacyMediaGrantAttempts.clear();
+  clearEncryptedMedia();
+  clearMediaBlobCache();
   storyFeedInMemoryCache.clear();
   conversationInMemoryCache.clear();
   profileInMemoryCache.clear();
@@ -528,25 +545,30 @@ export function sanitizeConversationCacheMessages(messages: DecryptedMessage[]) 
   );
 }
 
+export function canShowConversationHistory(conversation: ConversationCacheSnapshot["conversation"], selfId: string | null) {
+  const { chatType, channel, group } = conversation;
+  if (chatType === "channel") return Boolean(channel?.isSubscribed || (selfId && channel?.ownerId === selfId));
+  if (chatType === "group") return Boolean(group?.myRole || (selfId && group?.ownerId === selfId));
+  return true;
+}
+
 export function normalizeConversationCacheSnapshot(
   snapshot: ConversationCacheSnapshot | null,
   selfId: string | null,
 ): ConversationCacheSnapshot | null {
-  if (!snapshot) return null;
-  if (snapshot.conversation?.conversationId?.startsWith("secret:")) return null;
+  if (!snapshot?.conversation || snapshot.conversation.conversationId?.startsWith("secret:")) return null;
   if (selfId && snapshot.selfId && snapshot.selfId !== selfId) return null;
+  if (!canShowConversationHistory(snapshot.conversation, selfId)) return null;
   if (!Array.isArray(snapshot.messages)) return null;
-  const messages = sanitizeConversationCacheMessages(snapshot.messages);
+  const removed = readDeletedMessages(selfId);
+  const messages = sanitizeConversationCacheMessages(snapshot.messages).filter(message => !removed.has(message.id));
   if (messages.length === 0) return null;
   return {
     ...snapshot,
+    conversation: { ...snapshot.conversation, messages: [] },
     messages,
     selfId: selfId ?? snapshot.selfId,
   };
-}
-
-export function isConversationCacheValid(snapshot: ConversationCacheSnapshot | null, selfId: string | null) {
-  return normalizeConversationCacheSnapshot(snapshot, selfId) !== null;
 }
 
 export function appendMessageToConversationCaches(
@@ -564,7 +586,8 @@ export function appendMessageToConversationCaches(
   const normalizedExisting = normalizeConversationCacheSnapshot(existing, userId);
   if (!normalizedExisting) return;
 
-  const nextMessages = appendAndSortMessages(normalizedExisting.messages, message);
+  const nextMessages = appendAndSortMessages(normalizedExisting.messages, message, message.systemPayload?.eventType !== "gift");
+  if (nextMessages === normalizedExisting.messages) return;
   cacheConversationSnapshot(
     userId,
     link,
@@ -581,12 +604,8 @@ export function appendMessageToConversationCaches(
 export function clearConversationCaches(userId: string | null, link: string, chatType: ConversationChatType) {
   deleteConversationMemoryCache(userId, link, chatType);
   if (typeof window === "undefined" || !userId) return;
-  try {
-    window.sessionStorage.removeItem(getSessionConversationKey(userId, link, chatType));
-    window.localStorage.removeItem(getPersistentConversationKey(userId, link, chatType));
-  } catch {
-    // ignore
-  }
+  writeConversationStorage("sessionStorage", getSessionConversationKey(userId, link, chatType), null);
+  writeConversationStorage("localStorage", getPersistentConversationKey(userId, link, chatType), null);
 }
 
 export function removeChatFromListCaches(userId: string | null, link: string, chatType: ConversationChatType) {
@@ -641,6 +660,16 @@ export function saveChatListSessionCache(userId: string, snapshot: ChatsListCach
   } catch {
     // ignore
   }
+}
+
+/** The two storage tiers share sanitization and serialization, even for large lists. */
+export function saveChatListCaches(userId: string, snapshot: ChatsListCacheSnapshot) {
+  if (typeof window === "undefined" || !userId) return;
+  let serialized: string;
+  try { serialized = JSON.stringify({ ...snapshot, chats: sanitizeLoadedCachedChats(snapshot.chats, userId) }); }
+  catch { return; }
+  try { window.sessionStorage.setItem(getSessionChatListKey(userId), serialized); } catch {}
+  try { window.localStorage.setItem(getPersistentChatListKey(userId), serialized); } catch {}
 }
 
 export function saveStoryFeedSessionCache(userId: string, snapshot: StoryFeedCacheSnapshot) {
@@ -745,76 +774,48 @@ export function cacheStoryFeedSnapshot(userId: string, stories: StoryFeedGroup[]
   saveStoryFeedPersistentCache(userId, snapshot);
 }
 
+type ConversationStorage = "localStorage" | "sessionStorage";
+
+function writeConversationStorage(area: ConversationStorage, key: string, value: string | null) {
+  try {
+    if (value !== null) {
+      window[area].setItem(key, value);
+      return;
+    }
+  } catch {
+    // When quota is exhausted the previous copy may contain deleted messages.
+  }
+  try { window[area].removeItem(key); } catch { /* Storage is disabled. */ }
+}
+
+function loadStoredConversation(area: ConversationStorage, key: string, userId: string) {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window[area].getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ConversationCacheSnapshot;
+    if (parsed?.savedAt && !(navigator.onLine && Date.now() - parsed.savedAt > CONVERSATION_CACHE_STALE_MAX_MS)) {
+      const current = normalizeConversationCacheSnapshot(parsed, userId);
+      if (current) {
+        if (parsed.conversation.messages?.length || parsed.messages.length !== current.messages.length) {
+          writeConversationStorage(area, key, JSON.stringify(current));
+        }
+        return current;
+      }
+    }
+  } catch { /* Invalid cache entries must not be used offline either. */ }
+  writeConversationStorage(area, key, null);
+  return null;
+}
+
 export function loadConversationSessionCache(userId: string, link: string, chatType: ConversationChatType) {
   if (link.startsWith("secret-")) return null;
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.sessionStorage.getItem(getSessionConversationKey(userId, link, chatType));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as ConversationCacheSnapshot;
-    if (parsed?.conversation?.conversationId?.startsWith("secret:")) { window.sessionStorage.removeItem(getSessionConversationKey(userId, link, chatType)); return null; }
-    if (!parsed?.savedAt) return null;
-    if (parsed.selfId && parsed.selfId !== userId) return null;
-    if (navigator.onLine && Date.now() - parsed.savedAt > CONVERSATION_CACHE_STALE_MAX_MS) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  return loadStoredConversation("sessionStorage", getSessionConversationKey(userId, link, chatType), userId);
 }
 
-export function saveConversationSessionCache(
-  userId: string,
-  link: string,
-  chatType: ConversationChatType,
-  snapshot: ConversationCacheSnapshot,
-) {
-  if (link.startsWith("secret-") || snapshot.conversation?.conversationId?.startsWith("secret:")) return;
-  if (typeof window === "undefined") return;
-  try {
-    const serialized = JSON.stringify(snapshot);
-    if (serialized.length > SESSION_CONV_MAX_CHARS) return;
-    window.sessionStorage.setItem(getSessionConversationKey(userId, link, chatType), serialized);
-  } catch {
-    // ignore
-  }
-}
-
-export function loadConversationPersistentCache(
-  userId: string,
-  link: string,
-  chatType: ConversationChatType,
-) {
+export function loadConversationPersistentCache(userId: string, link: string, chatType: ConversationChatType) {
   if (link.startsWith("secret-")) return null;
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(getPersistentConversationKey(userId, link, chatType));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as ConversationCacheSnapshot;
-    if (parsed?.conversation?.conversationId?.startsWith("secret:")) { window.localStorage.removeItem(getPersistentConversationKey(userId, link, chatType)); return null; }
-    if (!parsed?.savedAt) return null;
-    if (parsed.selfId && parsed.selfId !== userId) return null;
-    if (navigator.onLine && Date.now() - parsed.savedAt > CONVERSATION_CACHE_STALE_MAX_MS) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function saveConversationPersistentCache(
-  userId: string,
-  link: string,
-  chatType: ConversationChatType,
-  snapshot: ConversationCacheSnapshot,
-) {
-  if (link.startsWith("secret-") || snapshot.conversation?.conversationId?.startsWith("secret:")) return;
-  if (typeof window === "undefined") return;
-  try {
-    const serialized = JSON.stringify(snapshot);
-    if (serialized.length > SESSION_CONV_MAX_CHARS) return;
-    window.localStorage.setItem(getPersistentConversationKey(userId, link, chatType), serialized);
-  } catch {
-    // ignore
-  }
+  return loadStoredConversation("localStorage", getPersistentConversationKey(userId, link, chatType), userId);
 }
 
 export function loadReadMarkers(userId: string) {
@@ -896,18 +897,25 @@ export function cacheConversationSnapshot(
     return;
   }
   if (estimateMessagesTextChars(sanitizedMessages) > CONVERSATION_CACHE_MAX_TEXT_CHARS) {
-    deleteConversationMemoryCache(userId, link, cacheChatType);
+    clearConversationCaches(userId, link, cacheChatType);
     return;
   }
   const normalizedSnapshot = {
     ...snapshot,
+    // Store one canonical history. The raw response can still contain deleted rows.
+    conversation: { ...snapshot.conversation, messages: [] },
     messages: sanitizedMessages,
     selfId: userId ?? snapshot.selfId,
   };
   writeConversationMemoryCache(userId, link, cacheChatType, normalizedSnapshot);
-  if (userId) {
-    saveConversationSessionCache(userId, link, cacheChatType, normalizedSnapshot);
-    saveConversationPersistentCache(userId, link, cacheChatType, normalizedSnapshot);
+  if (userId && typeof window !== "undefined") {
+    let serialized: string | null = null;
+    try {
+      const value = JSON.stringify(normalizedSnapshot);
+      if (value.length <= SESSION_CONV_MAX_CHARS) serialized = value;
+    } catch { /* Drop stale copies if serialization fails. */ }
+    writeConversationStorage("sessionStorage", getSessionConversationKey(userId, link, cacheChatType), serialized);
+    writeConversationStorage("localStorage", getPersistentConversationKey(userId, link, cacheChatType), serialized);
   }
   if (conversationInMemoryCache.size <= 24) return;
   const oldestEntry = Array.from(conversationInMemoryCache.entries()).sort(

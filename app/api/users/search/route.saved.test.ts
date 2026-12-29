@@ -18,3 +18,4 @@ describe("saved dialog search matching", () => {
     expect(matchesSavedDialogQuery("group")).toBe(false);
   });
 });
+

@@ -1,0 +1,17 @@
+.art {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  user-select: none;
+}
+.frame { position: absolute; top: 0; left: 0; width: 100%; aspect-ratio: 1; }
+.sticker, .poster {
+  position: absolute;
+  inset: 0;
+  background: center / contain no-repeat;
+}
+.sticker { visibility: hidden; }
+.sticker[data-ready] { visibility: visible; }
+.sticker[data-ready] + .poster { visibility: hidden; }

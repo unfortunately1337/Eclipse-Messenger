@@ -1,3 +1,5 @@
+import * as QRCode from "qrcode";
+
 function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radii: number | number[]) {
   if (typeof ctx.roundRect === "function") {
     ctx.roundRect(x, y, width, height, radii);
@@ -11,8 +13,7 @@ function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, width:
   ctx.lineTo(x, y + tl); ctx.quadraticCurveTo(x, y, x + tl, y); ctx.closePath();
 }
 
-export async function drawQrCode(canvas: HTMLCanvasElement, url: string, options: { dark?: boolean } = {}) {
-  const QRCode = await import("qrcode");
+export function drawQrCode(canvas: HTMLCanvasElement, url: string, options: { dark?: boolean } = {}) {
   const qr = QRCode.create(url, { errorCorrectionLevel: "M" });
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas unavailable");
@@ -45,3 +46,4 @@ export async function drawQrCode(canvas: HTMLCanvasElement, url: string, options
     }
   }
 }
+
