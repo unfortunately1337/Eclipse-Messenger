@@ -18,7 +18,6 @@ import { getChatHeaderVisualStyle } from "@/lib/client/panel-visual";
 import { PANEL_EASE } from "@/lib/client/panel-motion";
 import { CallElapsed } from "./CallElapsed";
 import { CallConnectionEmojis } from "./CallConnectionEmojis";
-import { CallAmbientGradient } from "./CallAmbientGradient";
 import { GroupCallVoiceWaves } from "./GroupCallVoiceWaves";
 import { CallAvatarVoiceHalo } from "./CallAvatarVoiceHalo";
 import { GroupCallParticipantTile as Tile } from "./GroupCallParticipantTile";
@@ -35,7 +34,7 @@ import { CALL_CONNECT_SECONDS, CALL_RETURN_SECONDS, CALL_EXIT_SECONDS } from "@/
 import { type GroupVoiceSample } from "@/lib/client/group-call-voice";
 
 export type GroupCallPerson = {
-  id: string; name: string; avatarUrl?: string | null; local: boolean;
+  id: string; name: string; avatarUrl?: string | null; backgroundUrl?: string | null; local: boolean;
   muted: boolean; speaking: boolean; volume?: number; locallyMuted?: boolean; color?: string; video?: ReactNode; screen?: ReactNode;
 };
 type Props = {
@@ -78,8 +77,8 @@ export default function GroupCallWindow(props: Props) {
   const { minimized, finished, onMinimize } = props;
   const people = useMemo(() => [...props.people].sort((a, b) => Number(b.local) - Number(a.local)), [props.people]);
   const endLabel = t(props.endReason === "left" ? "Вы покинули видеочат" : "Видеочат завершён");
-  const material = { ...getChatHeaderVisualStyle(props.glass), border: 0 };
-  const windowMaterial = callWindowMaterial(props.glass);
+  const material = { ...getChatHeaderVisualStyle(true), border: 0 };
+  const windowMaterial = callWindowMaterial(true);
   const miniTarget = useCallTrayTarget();
   const [emojisAt] = useState(() => Date.now());
   const { setAvatarRef, connectionWave, waveComplete, showWave, returning, closingWindow, onWaveComplete } = useCallReturnAnimation({ connected: props.startedAt !== null, terminal: finished, completed: finished, minimized, host: overlay });
@@ -104,7 +103,7 @@ export default function GroupCallWindow(props: Props) {
   const tiles = people.slice(0, GROUP_CALL_MAIN_LIMIT), overflow = people.slice(GROUP_CALL_MAIN_LIMIT);
   const layoutKey = tiles.map(person => person.id).join(":") + Boolean(overflow.length);
   const count = plural(people.length, ["участник", "участника", "участников"], "participant", locale);
-  const control = callControlStyle(props.glass);
+  const control = callControlStyle(true);
   const label = "mt-2 block text-center text-[10px] leading-4 text-zinc-400";
   const leave = () => { if (props.canEnd && !finished) setEndOpen(true); else props.onLeave(); };
   const minimize = () => { closePersonMenu(); onMinimize(); };
@@ -135,13 +134,12 @@ export default function GroupCallWindow(props: Props) {
           if (event.key === "Tab") { const nodes = overlay.current?.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]'); if (nodes?.length) { const first = nodes[0], last = nodes[nodes.length - 1]; if (event.shiftKey && (document.activeElement === first || document.activeElement === overlay.current)) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); } } }
         }}>
         <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-          {!showWave && !finished && <CallAmbientGradient glass={props.glass} connecting={!props.startedAt} reducedMotion={Boolean(reduced)} />}
           {showWave && <motion.div ref={connectionWave} data-group-call-transition data-group-call-returning={returning || undefined} className="absolute rounded-full" style={{ willChange: "transform", backfaceVisibility: "hidden", background: "radial-gradient(circle,rgba(72,72,77,.55),rgba(40,40,44,.7) 55%,rgba(28,28,31,.8))" }} initial={waveComplete || reduced ? false : { scale: 0, opacity: 1 }} animate={{ scale: returning ? 0 : 1, opacity: 1 }} transition={{ duration: reduced ? 0 : returning ? CALL_RETURN_SECONDS : CALL_CONNECT_SECONDS, ease: returning ? [.4,0,.6,1] : [.4,0,.2,1] }} onAnimationComplete={onWaveComplete} />}
         </div>
         <header className={`relative z-10 flex shrink-0 items-center justify-center px-4 pt-[env(safe-area-inset-top)] sm:px-5 ${stage ? "h-16" : "h-16 md:h-[76px]"}`}>
           <button type="button" onClick={minimize} aria-label={t("Свернуть видеочат")} className={control + " absolute left-4 size-10 text-zinc-200 md:left-5"}><ChevronDown size={23} /></button>
-          {!finished && <CallConnectionEmojis callId={props.callId} startedAt={emojisAt} glass={props.glass} />}
-          <div className="absolute right-4 sm:right-5"><CallConnectionIndicator signal={props.signal} glass={props.glass} /></div>
+          {!finished && <CallConnectionEmojis callId={props.callId} startedAt={emojisAt} glass />}
+          <div className="absolute right-4 sm:right-5"><CallConnectionIndicator signal={props.signal} glass /></div>
         </header>
         <div className={`relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden overscroll-contain px-4 py-2 sm:px-8 md:py-3`} style={{ justifyContent: stage ? undefined : "safe center" }}>
           <div className={stage || finished ? "sr-only" : "mb-3 shrink-0 text-center md:mb-5"}><h2 id={headingId} className="truncate text-[18px] font-semibold leading-6 tracking-tight min-[380px]:text-[20px] md:text-[23px] md:leading-8">{props.title}</h2><p className="mt-1 flex items-center justify-center gap-2 text-[11px] leading-5 md:text-[13px] text-zinc-400"><span>{count}</span>{props.startedAt !== null && !finished && <><span aria-hidden>·</span><CallElapsed startedAt={props.startedAt} /></>}</p></div>
@@ -160,20 +158,20 @@ export default function GroupCallWindow(props: Props) {
                 <span className="pointer-events-none absolute left-4 top-4 flex max-w-[calc(100%-80px)] items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-[11px] font-medium text-white backdrop-blur-md">{focus?.screen && <MonitorUp size={14} className="shrink-0" />}{focus?.screen && stage.local ? t("Вы демонстрируете экран") : <>{stage.name}{focus?.screen && ` · ${t("Демонстрация экрана")}`}</>}</span>
                 <button type="button" onClick={closeStage} aria-label={t("Открепить видео")} className={control + " absolute right-3 top-3 size-9 text-white"}><X size={18} /></button>
                 <div className="absolute inset-x-0 bottom-0 flex flex-col items-end gap-2 p-2 sm:p-3">
-                  <button type="button" data-group-call-people-toggle onClick={() => setShowStagePeople(value => !value)} aria-label={t(showStagePeople ? "Скрыть участников" : "Показать участников")} aria-expanded={showStagePeople} className={callControlSurface(props.glass) + " size-9 shrink-0 text-white transition-colors hover:bg-white/10"}>{showStagePeople ? <IoMdEyeOff size={19} /> : <IoEye size={19} />}</button>
-                  <AnimatePresence initial={false}>{showStagePeople && <GroupCallParticipantStrip key="stage-people" glass={props.glass}>
+                  <button type="button" data-group-call-people-toggle onClick={() => setShowStagePeople(value => !value)} aria-label={t(showStagePeople ? "Скрыть участников" : "Показать участников")} aria-expanded={showStagePeople} className={callControlSurface(true) + " size-9 shrink-0 text-white transition-colors hover:bg-white/10"}>{showStagePeople ? <IoMdEyeOff size={19} /> : <IoEye size={19} />}</button>
+                  <AnimatePresence initial={false}>{showStagePeople && <GroupCallParticipantStrip key="stage-people" glass>
                     <AnimatePresence initial={false} mode="popLayout">{people.map(person => <motion.div key={person.id} data-group-call-strip-person={person.id} layout="position" className="w-[104px] shrink-0 sm:w-[136px]" initial={{ opacity: 0, scale: reduced ? 1 : .92 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .22, ease: PANEL_EASE }}>
-                      <Tile person={person} compact glass={props.glass} readLevel={readLevel} onMenu={props.onParticipantAudio ? openPersonMenu : undefined} onSelect={() => choose(person.id)} />
+                      <Tile person={person} compact glass readLevel={readLevel} onMenu={props.onParticipantAudio ? openPersonMenu : undefined} onSelect={() => choose(person.id)} />
                     </motion.div>)}</AnimatePresence>
                   </GroupCallParticipantStrip>}</AnimatePresence>
                 </div>
               </div>
             </motion.div> : <motion.div data-group-call-grid initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reduced ? 0 : .18, ease: PANEL_EASE }} className={`mx-auto flex w-full shrink-0 flex-wrap justify-center gap-3 ${tiles.length <= 4 ? "max-w-[460px]" : tiles.length <= 9 ? "max-w-[696px]" : "max-w-[932px]"}`}>
-              <AnimatePresence initial={false} mode="popLayout">{tiles.map(person => <motion.div key={person.id} data-group-call-tile-layout layout="position" layoutDependency={layoutKey} className={`min-w-0 max-w-[224px] shrink-0 ${tiles.length === 1 ? "w-full" : tiles.length <= 4 ? "w-[calc(50%-6px)]" : tiles.length <= 9 ? "w-[calc(50%-6px)] md:w-[calc(33.333333%-8px)]" : "w-[calc(50%-6px)] md:w-[calc(25%-9px)]"}`} initial={{ opacity: 0, scale: reduced ? 1 : .94, y: reduced ? 0 : 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: reduced ? 1 : .96, transition: { duration: reduced ? 0 : .14 } }} transition={{ duration: reduced ? 0 : .24, ease: PANEL_EASE }}><Tile person={person} glass={props.glass} readLevel={readLevel} onMenu={props.onParticipantAudio ? openPersonMenu : undefined} onSelect={() => choose(person.id)} /></motion.div>)}</AnimatePresence>
+              <AnimatePresence initial={false} mode="popLayout">{tiles.map(person => <motion.div key={person.id} data-group-call-tile-layout layout="position" layoutDependency={layoutKey} className={`min-w-0 max-w-[224px] shrink-0 ${tiles.length === 1 ? "w-full" : tiles.length <= 4 ? "w-[calc(50%-6px)]" : tiles.length <= 9 ? "w-[calc(50%-6px)] md:w-[calc(33.333333%-8px)]" : "w-[calc(50%-6px)] md:w-[calc(25%-9px)]"}`} initial={{ opacity: 0, scale: reduced ? 1 : .94, y: reduced ? 0 : 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: reduced ? 1 : .96, transition: { duration: reduced ? 0 : .14 } }} transition={{ duration: reduced ? 0 : .24, ease: PANEL_EASE }}><Tile person={person} glass readLevel={readLevel} onMenu={props.onParticipantAudio ? openPersonMenu : undefined} onSelect={() => choose(person.id)} /></motion.div>)}</AnimatePresence>
             </motion.div>}
             </div>
             <AnimatePresence initial={false}>{!stage && overflow.length > 0 && <motion.div key="overflow" data-group-call-overflow-slot className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex min-h-0 justify-center overflow-hidden [&>*]:pointer-events-auto md:static md:inset-auto md:shrink-0 md:items-center md:self-stretch" initial={{ opacity: 0, scale: reduced ? 1 : .98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: reduced ? 1 : .98 }} transition={{ duration: reduced ? 0 : .24, ease: PANEL_EASE }}>
-              <GroupCallOverflow people={overflow} glass={props.glass} readLevel={readLevel} onSelect={choose} onMenu={props.onParticipantAudio ? openPersonMenu : undefined} />
+              <GroupCallOverflow people={overflow} glass readLevel={readLevel} onSelect={choose} onMenu={props.onParticipantAudio ? openPersonMenu : undefined} />
             </motion.div>}</AnimatePresence>
             </div>
           </motion.div>}</AnimatePresence>
@@ -191,7 +189,7 @@ export default function GroupCallWindow(props: Props) {
         </footer>
       </motion.section>}
     </AnimatePresence>
-    <AnimatePresence>{!minimized && !finished && menuPerson && personMenu && props.onParticipantAudio && <GroupCallParticipantMenu key={menuPerson.id} person={menuPerson} anchor={personMenu.anchor} glass={props.glass} onClose={closePersonMenu} onAudio={audio => props.onParticipantAudio?.(menuPerson.id, audio)} onExpand={() => choose(menuPerson.id)} />}</AnimatePresence>
+    <AnimatePresence>{!minimized && !finished && menuPerson && personMenu && props.onParticipantAudio && <GroupCallParticipantMenu key={menuPerson.id} person={menuPerson} anchor={personMenu.anchor} glass onClose={closePersonMenu} onAudio={audio => props.onParticipantAudio?.(menuPerson.id, audio)} onExpand={() => choose(menuPerson.id)} />}</AnimatePresence>
     <ConfirmationSheet open={endOpen && props.canEnd && !finished} onOpenChange={setEndOpen} mobileSheet hideCancel hideTitle dialogStyle={windowMaterial}
       title={<span className="block text-center">{t("Покинуть звонок?")}</span>}
       details={<button type="button" disabled={props.busy} onClick={() => { setEndOpen(false); props.onLeave(); }} className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white/[0.06] text-[14px] font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-40">{t("Покинуть звонок")}</button>}

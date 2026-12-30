@@ -86,7 +86,7 @@ export interface MobileUserProfileProps {
   handleProfileScroll: (event: React.UIEvent<HTMLDivElement>) => void;
   storyGroupByAuthorId: Map<string, { group: StoryFeedGroup; index: number; }>;
   openStoryViewerByAuthorId: (authorId: string, source?: HTMLElement | null | undefined) => void;
-  openAvatarViewer: (params: { mediaUrl?: string | null | undefined; title: string; subtitle?: string | undefined; timestamp?: string | number | Date | null | undefined; showUploadTimestamp?: boolean | undefined; fallbackText?: string | undefined; }) => void;
+  openAvatarViewer: (params: { mediaUrl?: string | null | undefined; title: string; subtitle?: string | undefined; timestamp?: string | number | Date | null | undefined; showUploadTimestamp?: boolean | undefined; fallbackText?: string | undefined; isSelf?: boolean | undefined; }) => void;
   profileIsEclipse: boolean;
   selfProfile: SelfProfile | null;
   onlineUserIds: Set<string>;
@@ -392,6 +392,7 @@ export const MobileUserProfile = memo(function MobileUserProfile({ openOwnProfil
                                               title: contactExists && contactDraftDisplayName ? contactDraftDisplayName : profileData.displayName,
                                               timestamp: profileData.id === selfId ? profileData.avatarUploadedAt : undefined,
                                               showUploadTimestamp: profileData.id === selfId,
+                                              isSelf: profileData.id === selfId,
                                               fallbackText: profileData.displayName.slice(0, 1),
                                             });
                                           }

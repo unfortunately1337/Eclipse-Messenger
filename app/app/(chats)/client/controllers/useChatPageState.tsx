@@ -122,6 +122,7 @@ export interface ChatPageStateModel {
     timestamp?: string | number | Date | null | undefined;
     showUploadTimestamp?: boolean | undefined;
     fallbackText?: string | undefined;
+    isSelf?: boolean | undefined;
 
   } | null;
   setAvatarViewerData: React.Dispatch<React.SetStateAction<{
@@ -132,6 +133,7 @@ export interface ChatPageStateModel {
     timestamp?: string | number | Date | null | undefined;
     showUploadTimestamp?: boolean | undefined;
     fallbackText?: string | undefined;
+    isSelf?: boolean | undefined;
 
   } | null>>;
   openAvatarViewer: (params: {
@@ -141,6 +143,7 @@ export interface ChatPageStateModel {
     timestamp?: string | number | Date | null | undefined;
     showUploadTimestamp?: boolean | undefined;
     fallbackText?: string | undefined;
+    isSelf?: boolean | undefined;
 
   }) => void;
   profileModalOpen: boolean;
@@ -511,6 +514,8 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
 
     fallbackText?: string;
 
+    isSelf?: boolean;
+
   } | null>(null);
 
   const openAvatarViewer = useCallback((params: {
@@ -526,6 +531,8 @@ export function useChatPageState(deferred: ChatPageStateDeferred): ChatPageState
     showUploadTimestamp?: boolean;
 
     fallbackText?: string;
+
+    isSelf?: boolean;
 
   }) => {
     if (!isRealMediaAvatar(params.mediaUrl)) return;

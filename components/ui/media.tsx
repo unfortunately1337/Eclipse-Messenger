@@ -7,7 +7,7 @@ import { useAnimationVisibility } from "@/lib/client/use-animation-visibility";
 import { Avatar } from "@/components/ui/avatar";
 import { useRetainedMediaUrl } from "@/lib/client/use-retained-media";
 import { useMediaNearViewport } from "@/lib/client/use-media-near-viewport";
-import { cacheMediaPreviewDetails, getDecodedMediaPreview, isMediaDecoded, markMediaDecoded } from "@/lib/client/media-cache";
+import { cacheMediaPreviewDetails, getCachedMediaUrl, getDecodedMediaPreview, isMediaDecoded, markMediaDecoded } from "@/lib/client/media-cache";
 import { rememberDecodedMediaPreview } from "@/lib/client/media-preview";
 import { buildInitials, initialsSize, pickInitialsPalette, readDefaultAvatarPalette } from "@/lib/default-avatar";
 
@@ -177,8 +177,18 @@ type MediaBannerProps = {
 export const MediaBanner = memo(function MediaBanner({ src, className, mediaClassName, overlayClassName, autoPlay = true, alt = "banner" }: MediaBannerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nearViewport = useMediaNearViewport(containerRef, Boolean(src));
-  const resolvedSrc = useRetainedMediaUrl(artworkMediaUrl(src), nearViewport);
-  const isVideo = isVideoUrl(src), videoRef = useRef<HTMLVideoElement | null>(null);
+  const baseUrl = useMemo(() => artworkMediaUrl(src) ?? "", [src]);
+  const isVideo = isVideoUrl(src);
+  // Stream video banners directly over Range requests instead of blocking on a full blob fetch.
+  const retainedImageSrc = useRetainedMediaUrl(isVideo ? null : baseUrl, !isVideo && nearViewport);
+  const [fallbackToDirectSrc, setFallbackToDirectSrc] = useState<string | null>(null);
+  const resolvedSrc = useMemo(() => {
+    if (!baseUrl || !nearViewport) return "";
+    if (fallbackToDirectSrc === baseUrl) return baseUrl;
+    if (isVideo) return getCachedMediaUrl(baseUrl);
+    return retainedImageSrc;
+  }, [baseUrl, fallbackToDirectSrc, isVideo, nearViewport, retainedImageSrc]);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   useAutoplayOnVisible(videoRef, Boolean(isVideo && autoPlay && resolvedSrc), resolvedSrc);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(() => isMediaDecoded(resolvedSrc) ? resolvedSrc : null);
@@ -197,12 +207,19 @@ export const MediaBanner = memo(function MediaBanner({ src, className, mediaClas
       if (resolvedSrc) cacheMediaPreviewDetails(resolvedSrc, details);
     } catch { /* A preview failure must not hide successfully decoded media. */ }
   };
+  const fail = () => {
+    if (src) loadedAvatarUrls.delete(src);
+    setLoadedSrc(null);
+    if (baseUrl && resolvedSrc && resolvedSrc !== baseUrl) {
+      setFallbackToDirectSrc(baseUrl);
+    }
+  };
   const style = { opacity: ready ? 1 : 0 };
   return <div ref={containerRef} className={cn("relative overflow-hidden", className)}>
     {!ready && nearViewport && !readArtworkCrop(src) && <BlurredMediaPreview src={progressivePreview(src, isVideo)} />}
-    {resolvedSrc && <ArtworkFrame src={src} ratio={PROFILE_BANNER_CROP_RATIO}>{cropStyle => isVideo ? <video ref={videoRef} src={resolvedSrc} muted loop playsInline preload="metadata" autoPlay={false} onLoadedData={event => finish(event.currentTarget)}
+    {resolvedSrc && <ArtworkFrame src={src} ratio={PROFILE_BANNER_CROP_RATIO}>{cropStyle => isVideo ? <video key={resolvedSrc} ref={videoRef} src={resolvedSrc} muted loop playsInline preload="auto" autoPlay={false} onLoadedData={event => finish(event.currentTarget)} onCanPlay={event => finish(event.currentTarget)} onError={fail}
       className={cn("absolute inset-0 size-full object-cover", revealClass, mediaClassName)} aria-label={alt} style={{ ...style, ...cropStyle }} />
-      : <img ref={imageRef} src={resolvedSrc} alt={alt} loading="lazy" decoding="async" onLoad={event => finish(event.currentTarget)}
+      : <img key={resolvedSrc} ref={imageRef} src={resolvedSrc} alt={alt} loading="eager" decoding="async" onLoad={event => finish(event.currentTarget)} onError={fail}
         className={cn("absolute inset-0 size-full object-cover", revealClass, mediaClassName)} style={{ ...style, ...cropStyle }} />}</ArtworkFrame>}
     {overlayClassName ? <div className={cn("pointer-events-none absolute inset-0", overlayClassName)} /> : null}
   </div>;

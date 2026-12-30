@@ -5,6 +5,13 @@ import { prisma } from "./prisma";
 import { HttpError } from "./http";
 import { requireMediaScope } from "./media-scope";
 
+function artworkUrlMatches(field: string, urls: string[]) {
+  return urls.flatMap(url => [
+    { [field]: url },
+    { [field]: { startsWith: `${url}#artwork=` } },
+  ]);
+}
+
 export async function requireMediaAccess(req: NextRequest, objectKey: string) {
   const candidates = [...new Set([objectKey, objectKey.startsWith("media/") ? objectKey.slice(6) : `media/${objectKey}`])];
   const asset = await prisma.mediaAsset.findFirst({ where: { objectKey: { in: candidates } } });
@@ -21,13 +28,22 @@ export async function requireMediaAccess(req: NextRequest, objectKey: string) {
   const grants = await prisma.mediaAssetAccess.findMany({ where: { mediaAssetId: asset.id } });
   const groupArtworkIds = grants.filter(grant => grant.scopeType === "group-artwork").map(grant => grant.scopeId);
   const channelArtworkIds = grants.filter(grant => grant.scopeType === "channel-artwork").map(grant => grant.scopeId);
+  const avatarOr = artworkUrlMatches("avatarUrl", urls);
   const [profile, group, channel] = await Promise.all([
     prisma.user.findFirst({
-      where: { id: asset.ownerId, OR: [{ avatarUrl: { in: urls } }, { backgroundUrl: { in: urls } }, { musicUrl: { in: urls } }, { musicCoverUrl: { in: urls } }] },
+      where: {
+        id: asset.ownerId,
+        OR: [
+          ...avatarOr,
+          ...artworkUrlMatches("backgroundUrl", urls),
+          { musicUrl: { in: urls } },
+          ...artworkUrlMatches("musicCoverUrl", urls),
+        ],
+      },
       select: { id: true },
     }),
-    prisma.group.findFirst({ where: { avatarUrl: { in: urls }, isPublic: true, OR: [{ ownerId: asset.ownerId }, { id: { in: groupArtworkIds } }] }, select: { id: true } }),
-    prisma.channel.findFirst({ where: { avatarUrl: { in: urls }, isPublic: true, OR: [{ ownerId: asset.ownerId }, { id: { in: channelArtworkIds } }] }, select: { id: true } }),
+    prisma.group.findFirst({ where: { isPublic: true, AND: [{ OR: avatarOr }, { OR: [{ ownerId: asset.ownerId }, { id: { in: groupArtworkIds } }] }] }, select: { id: true } }),
+    prisma.channel.findFirst({ where: { isPublic: true, AND: [{ OR: avatarOr }, { OR: [{ ownerId: asset.ownerId }, { id: { in: channelArtworkIds } }] }] }, select: { id: true } }),
   ]);
   if (profile || group || channel) return asset;
   const { user } = await requireUserFromRequest(req);
@@ -45,8 +61,8 @@ export async function requireMediaAccess(req: NextRequest, objectKey: string) {
     const conversation = await prisma.conversation.findFirst({ where: { type: "direct", AND: [{ participants: { some: { userId: user.id } } }, { participants: { some: { userId: asset.ownerId } } }] }, select: { id: true } });
     if (contact || conversation) return asset;
   }
-  const artwork = await prisma.group.findFirst({ where: { avatarUrl: { in: urls }, OR: [{ ownerId: asset.ownerId }, { id: { in: groupArtworkIds } }], members: { some: { userId: user.id } } }, select: { id: true } });
-  const channelArtwork = await prisma.channel.findFirst({ where: { avatarUrl: { in: urls }, AND: [{ OR: [{ ownerId: asset.ownerId }, { id: { in: channelArtworkIds } }] }, { OR: [{ ownerId: user.id }, { subscribers: { some: { userId: user.id } } }] }] }, select: { id: true } });
+  const artwork = await prisma.group.findFirst({ where: { AND: [{ OR: avatarOr }, { OR: [{ ownerId: asset.ownerId }, { id: { in: groupArtworkIds } }] }, { members: { some: { userId: user.id } } }] }, select: { id: true } });
+  const channelArtwork = await prisma.channel.findFirst({ where: { AND: [{ OR: avatarOr }, { OR: [{ ownerId: asset.ownerId }, { id: { in: channelArtworkIds } }] }, { OR: [{ ownerId: user.id }, { subscribers: { some: { userId: user.id } } }] }] }, select: { id: true } });
   if (artwork || channelArtwork) return asset;
   throw new HttpError(403, "Нет доступа к файлу");
 }

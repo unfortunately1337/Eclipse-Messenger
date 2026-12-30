@@ -170,11 +170,10 @@ html.light[data-app-transparent-visual] :is([data-liquid-glass], [data-message-h
   backdrop-filter: var(--app-panel-filter) !important;
 }
 
-/* Call canvases and controls have a light palette in both call types. */
+/* Call canvases and controls always keep their light glass palette. */
 html.light [data-call-theme] {
-  --call-window-fill: #edf3f7;
-  --call-theme-ambient: linear-gradient(135deg,#a9d3f1,#d5c6ec 38%,#bce5d5 72%,#bad7f1);
-  background-color: #edf3f7 !important;
+  --call-window-fill: rgba(237,243,247,.9);
+  background-color: rgba(237,243,247,.9) !important;
 }
 html.light [data-call-theme][data-call-has-video="true"] {
   --ui-ink: #fff;
@@ -186,13 +185,13 @@ html.light :is(.call-control-surface, [data-call-emoji-panel], [data-call-volume
   --ui-secondary-ink: var(--glass-secondary-ink);
   --ui-muted-ink: var(--glass-muted-ink);
 }
-html.light[data-app-transparent-visual="true"] :is(.call-control-surface, [data-call-emoji-panel][data-visual="glass"], [data-call-volume-menu]) {
-  background-color: var(--material-floating-glass) !important;
-  background-image: var(--material-glass-sheen) !important;
-  border-color: var(--material-border) !important;
-  box-shadow: var(--material-highlight) !important;
-  -webkit-backdrop-filter: var(--material-floating-filter) !important;
-  backdrop-filter: var(--material-floating-filter) !important;
+html.light :is(.call-control-surface, [data-call-emoji-panel], [data-call-volume-menu]) {
+  background-color: var(--material-floating-glass, rgba(255,255,255,.68)) !important;
+  background-image: var(--material-glass-sheen, linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0) 48%)) !important;
+  border-color: var(--material-border, rgba(23,33,43,.1)) !important;
+  box-shadow: var(--material-highlight, inset 0 1px 0 rgba(255,255,255,.78), 0 6px 18px rgba(41,65,90,.08)) !important;
+  -webkit-backdrop-filter: var(--material-floating-filter, blur(12px) saturate(1.15)) !important;
+  backdrop-filter: var(--material-floating-filter, blur(12px) saturate(1.15)) !important;
 }
 html.light .call-control-surface[aria-pressed="true"] {
   background-color: var(--ui-accent-solid) !important;
@@ -201,10 +200,10 @@ html.light .call-control-surface[aria-pressed="true"] {
 }
 html.light [data-call-emoji-panel][data-visual="plain"] { background-color: #e5edf3 !important; }
 html.light [data-group-call-transition] {
-  background: radial-gradient(circle,color-mix(in srgb,var(--ui-accent-solid) 7%,#f9fbff),color-mix(in srgb,var(--ui-accent-solid) 13%,#ecf1f7) 55%,color-mix(in srgb,var(--ui-accent-solid) 18%,#e3ecf3)) !important;
+  background: radial-gradient(circle,#f9fbff,#ecf1f7 55%,#e3ecf3) !important;
 }
 html.light [data-call-outcome-wave] {
-  background: radial-gradient(circle,color-mix(in srgb,var(--ui-accent-solid) 7%,#f9fbff),color-mix(in srgb,var(--ui-accent-solid) 13%,#ecf1f7) 55%,color-mix(in srgb,var(--ui-accent-solid) 18%,#e3ecf3)) !important;
+  background: radial-gradient(circle,#f9fbff,#ecf1f7 55%,#e3ecf3) !important;
 }
 html.light [data-call-outcome-wave="failed"] {
   background: radial-gradient(circle,#fbe9ec,#f5d6dc 55%,#eec6cf) !important;
@@ -395,7 +394,7 @@ html.light [data-message-mine="false"] [data-message-reaction][data-reacted="tru
 }
 html.light [data-message-meta][data-liquid-glass] .message-status-ticks { color: var(--glass-ink) !important; }
 
-html.light[data-app-transparent-visual] .call-control-surface[aria-pressed="true"] {
+html.light .call-control-surface[aria-pressed="true"] {
   background-color: var(--ui-accent-solid) !important;
   background-image: none !important;
   color: var(--ui-accent-contrast) !important;

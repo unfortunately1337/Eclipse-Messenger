@@ -24,6 +24,18 @@ describe("media authentication boundary", () => {
     await requireMediaAccess(new NextRequest("http://localhost"), "media/image/avatar");
     expect(mocks.auth).not.toHaveBeenCalled();
   });
+  it("matches cropped artwork URLs stored with #artwork fragments", async () => {
+    mocks.user.mockResolvedValue({ id: "user" });
+    await requireMediaAccess(new NextRequest("http://localhost"), "media/video/banner.mp4");
+    expect(mocks.user).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        OR: expect.arrayContaining([
+          { backgroundUrl: "/media/video/banner.mp4" },
+          { backgroundUrl: { startsWith: "/media/video/banner.mp4#artwork=" } },
+        ]),
+      }),
+    }));
+  });
   it("restricts anonymous community artwork to public communities", async () => {
     mocks.group.mockResolvedValue({ id: "group" });
     await requireMediaAccess(new NextRequest("http://localhost"), "media/image/avatar");

@@ -874,59 +874,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
 
                     {!isSecretChatAcceptRequired && !isSecretChatComposerBlocked && (
                       <>
-                        {voiceRecording || videoRecording ? (
-                          <div className="relative isolate composer-round-action shrink-0 overflow-visible">
-                            <motion.div
-                              data-recording-send-control
-                              initial={reducedPanelMotion ? false : { scale: 0.56 }}
-                              animate={{ scale: 1 }}
-                              transition={{ duration: reducedPanelMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
-                              className="absolute bottom-0 right-0 isolate flex size-[68px] origin-bottom-right flex-col items-center justify-center overflow-visible md:size-[76px]"
-                            >
-                              <RecordingSendWave amplitude={recordingAmplitude} />
-                              {videoRecording && (
-                                <motion.button
-                                  type="button"
-                                  onClick={() => void flipVideoCamera()}
-                                  disabled={videoCameraSwitching}
-                                  aria-busy={videoCameraSwitching}
-                                  initial={{ scale: 0.7, opacity: 0, y: 8 }}
-                                  animate={{ scale: 1, opacity: 1, y: 0 }}
-                                  exit={{ scale: 0.7, opacity: 0, y: 8 }}
-                                  transition={{ duration: 0.18, ease: "easeOut" }}
-                                  whileTap={{ scale: 0.92 }}
-                                  className="pointer-events-auto absolute bottom-[calc(100%+10px)] z-50 composer-round-action h-[38px] w-[38px] md:h-[42px] md:w-[42px] rounded-full border border-white/15 bg-[#18181b] text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.5)] hover:bg-zinc-800 hover:text-white transition-all active:scale-95 flex items-center justify-center cursor-pointer"
-                                  aria-label={t("Перевернуть камеру")}
-                                  title={t("Перевернуть камеру")}
-                                >
-                                  {videoCameraSwitching ? <Spinner className="h-[15px] w-[15px]" /> : <FaArrowsRotate size={15} />}
-                                </motion.button>
-                              )}
-                              <motion.button
-                                type="button"
-                                onClick={() => {
-                                  if (voiceRecording) {
-                                    void finishVoiceRecording(true);
-                                  } else {
-                                    void finishVideoRecording(true);
-                                  }
-                                }}
-                                initial={false}
-                                transition={{ duration: 0.15, ease: "easeOut" }}
-                                whileTap={{ scale: 0.92 }}
-                                className={cn(
-                                  "relative z-10 size-full shrink-0 flex items-center justify-center rounded-full border-0 outline-none ring-0 cursor-pointer disabled:opacity-55",
-                                  composerSendButtonToneClassName,
-                                )}
-                                data-composer-send style={composerSendButtonStyle}
-                                aria-label={t("Отправить запись")}
-                                disabled={recordingBlocked}
-                              >
-                                <IoSend size={23} />
-                              </motion.button>
-                            </motion.div>
-                          </div>
-                        ) : forwardDraft || editTarget || messageText.trim() || pendingMediaBatch?.length || pendingImage || pendingVideo || pendingAudio || pendingFile ? (
+                        {!(voiceRecording || videoRecording) && (forwardDraft || editTarget || messageText.trim() || pendingMediaBatch?.length || pendingImage || pendingVideo || pendingAudio || pendingFile) ? (
                           <Button
                             variant="ghost"
                             onClick={() => void sendMessage()}
@@ -950,7 +898,7 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                             {editTarget ? <Check size={20} strokeWidth={2.5} /> : <IoSend size={16} />}
                           </Button>
                         ) : (
-                          <div className="relative">
+                          <div className="relative isolate composer-round-action shrink-0 overflow-visible">
                             <RecordingModeHint mode={composerRecordMode} until={recordModeHintUntil} transparent={transparentVisual} />
                             <Button
                               ref={micRecordButtonRef}
@@ -966,7 +914,8 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                               disabled={syncing || recordingBlocked}
                               title={recordingBlocked ? t("Запись голосовых и видеокружков недоступна во время звонка") : undefined}
                               className={cn(
-                                "relative composer-round-action h-[38px] w-[38px] shrink-0 touch-none select-none overflow-hidden rounded-full border-0 p-0 md:h-[42px] md:w-[42px] flex items-center justify-center active:scale-95 disabled:opacity-55 cursor-pointer",
+                                "relative composer-round-action h-[38px] w-[38px] shrink-0 touch-none select-none overflow-hidden rounded-full border-0 p-0 md:h-[42px] md:w-[42px] flex items-center justify-center active:scale-95 disabled:opacity-55 cursor-pointer transition-opacity duration-150",
+                                (voiceRecording || videoRecording) && "opacity-0 pointer-events-none",
                                 composerSendButtonToneClassName,
                               )}
                               data-composer-send style={composerSendButtonStyle}
@@ -986,6 +935,70 @@ export const MessageComposer = memo(function MessageComposer({ selectionMode = f
                                 </motion.span>
                               </AnimatePresence>
                             </Button>
+                            <AnimatePresence>
+                              {(voiceRecording || videoRecording) && (
+                                <motion.div
+                                  key="recording-send-control"
+                                  data-recording-send-control
+                                  initial={reducedPanelMotion ? false : { scale: 0.56, opacity: 0.7 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  exit={reducedPanelMotion ? { opacity: 0 } : { scale: 0.56, opacity: 0, transition: { duration: 0.18, ease: [0.4, 0, 1, 1] } }}
+                                  transition={reducedPanelMotion ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 22, mass: 0.85 }}
+                                  className="absolute -bottom-[10px] -right-[10px] isolate z-20 flex size-[68px] origin-center flex-col items-center justify-center overflow-visible will-change-transform md:-bottom-[12px] md:-right-[12px] md:size-[76px]"
+                                >
+                                  <RecordingSendWave amplitude={recordingAmplitude} />
+                                  {videoRecording && (
+                                    <motion.button
+                                      type="button"
+                                      onClick={() => void flipVideoCamera()}
+                                      disabled={videoCameraSwitching}
+                                      aria-busy={videoCameraSwitching}
+                                      initial={{ scale: 0.7, opacity: 0, y: 8 }}
+                                      animate={{ scale: 1, opacity: 1, y: 0 }}
+                                      exit={{ scale: 0.7, opacity: 0, y: 8 }}
+                                      transition={{ duration: 0.18, ease: "easeOut" }}
+                                      whileTap={{ scale: 0.92 }}
+                                      className="pointer-events-auto absolute bottom-[calc(100%+10px)] z-50 composer-round-action h-[38px] w-[38px] md:h-[42px] md:w-[42px] rounded-full border border-white/15 bg-[#18181b] text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.5)] hover:bg-zinc-800 hover:text-white transition-all active:scale-95 flex items-center justify-center cursor-pointer"
+                                      aria-label={t("Перевернуть камеру")}
+                                      title={t("Перевернуть камеру")}
+                                    >
+                                      {videoCameraSwitching ? <Spinner className="h-[15px] w-[15px]" /> : <FaArrowsRotate size={15} />}
+                                    </motion.button>
+                                  )}
+                                  <motion.button
+                                    type="button"
+                                    onClick={() => {
+                                      if (voiceRecording) {
+                                        void finishVoiceRecording(true);
+                                      } else {
+                                        void finishVideoRecording(true);
+                                      }
+                                    }}
+                                    initial={reducedPanelMotion ? false : { scale: 0.82 }}
+                                    animate={{ scale: 1 }}
+                                    transition={reducedPanelMotion ? { duration: 0 } : { type: "spring", stiffness: 280, damping: 24, mass: 0.8 }}
+                                    whileTap={{ scale: 0.93 }}
+                                    className={cn(
+                                      "relative z-10 size-full shrink-0 flex items-center justify-center rounded-full border-0 outline-none ring-0 cursor-pointer disabled:opacity-55",
+                                      composerSendButtonToneClassName,
+                                    )}
+                                    data-composer-send style={composerSendButtonStyle}
+                                    aria-label={t("Отправить запись")}
+                                    disabled={recordingBlocked}
+                                  >
+                                    <motion.span
+                                      aria-hidden="true"
+                                      className="flex items-center justify-center"
+                                      initial={reducedPanelMotion ? false : { scale: 0.65, opacity: 0, rotate: -18 }}
+                                      animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                                      transition={reducedPanelMotion ? { duration: 0 } : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                                    >
+                                      <IoSend size={24} />
+                                    </motion.span>
+                                  </motion.button>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
                           </div>
                         )}
                       </>

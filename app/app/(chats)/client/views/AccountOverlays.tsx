@@ -2,10 +2,13 @@
 
 import { SecretChatInfoDialog } from "../../components/common/SecretChatInfoDialog";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { AnimatePresence, motion } from "framer-motion";
 import { isRealMediaAvatar } from "@/components/ui/media";
+import { useTranslation } from "@/components/LocaleProvider";
+import { apiRequest } from "@/lib/client/http";
+import { broadcastProfileUpdated } from "@/lib/client/local-updates";
 
 const AvatarMediaViewerModal = dynamic(() => import("../../components/common/AvatarMediaViewerModal").then(module => module.AvatarMediaViewerModal), { ssr: false, loading: () => null });
 const CollectibleUsernameModal = dynamic(() => import("../../components/common/CollectibleUsernameModal").then(module => module.CollectibleUsernameModal), { ssr: false, loading: () => null });
@@ -62,12 +65,42 @@ export function AccountOverlays({ sources }: { sources: AccountOverlaysSources }
   const { leftSidebarThemeStyle, chatProfileModalThemeStyle } = sources.active;
   const { mobileChatOpen } = sources.presentation;
   const { selfStoryGroup } = sources.stories;
+  const t = useTranslation();
+  const [deletingAvatar, setDeletingAvatar] = useState(false);
   const avatarViewerOpen = Boolean(avatarViewerData?.open && isRealMediaAvatar(avatarViewerData?.mediaUrl));
   const collectibleOpen = Boolean(ownProfileSurface.collectibleUsername || collectibleModalUsername);
   const [avatarViewerMounted, setAvatarViewerMounted] = useState(avatarViewerOpen);
   const [collectibleMounted, setCollectibleMounted] = useState(collectibleOpen);
   useEffect(() => { if (avatarViewerOpen) setAvatarViewerMounted(true); }, [avatarViewerOpen]);
   useEffect(() => { if (collectibleOpen) setCollectibleMounted(true); }, [collectibleOpen]);
+  const isOwnAvatarViewer = Boolean(avatarViewerData?.isSelf && selfId);
+  const handleDeleteOwnAvatar = useCallback(async () => {
+    if (!selfId || deletingAvatar) return;
+    try {
+      setDeletingAvatar(true);
+      await apiRequest("/api/settings/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ avatarUrl: null }),
+      });
+      setSelfProfile((prev) => (prev ? { ...prev, avatarUrl: null } : prev));
+      if (selfProfile) {
+        broadcastProfileUpdated({
+          id: selfProfile.id,
+          link: selfProfile.link,
+          secondaryLinks: selfProfile.secondaryLinks,
+          displayName: selfProfile.displayName,
+          avatarUrl: null,
+          description: selfProfile.description ?? null,
+        });
+      }
+      setAvatarViewerData(null);
+      showAppToast({ title: t("Фотография профиля удалена"), type: "success" });
+    } catch {
+      showAppToast({ title: t("Не удалось удалить фотографию"), type: "error" });
+    } finally {
+      setDeletingAvatar(false);
+    }
+  }, [deletingAvatar, selfId, selfProfile, setAvatarViewerData, setSelfProfile, t]);
   return (
     <>
       <AnimatePresence>
@@ -130,6 +163,8 @@ export function AccountOverlays({ sources }: { sources: AccountOverlaysSources }
         timestamp={avatarViewerData?.timestamp}
         showUploadTimestamp={avatarViewerData?.showUploadTimestamp}
         fallbackText={avatarViewerData?.fallbackText}
+        onDelete={isOwnAvatarViewer ? handleDeleteOwnAvatar : undefined}
+        isDeleting={deletingAvatar}
         zIndex={350}
       /> : null}
       <SecretChatInfoDialog open={secretChatInfoOpen} onOpenChange={setSecretChatInfoOpen} desktop={isDesktop} panelStyle={chatProfileModalThemeStyle} />

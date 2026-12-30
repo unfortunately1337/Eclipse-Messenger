@@ -1,6 +1,7 @@
 "use client";
 import { useVoiceRecordingAmplitude } from "@/lib/client/voice-waveform";
 import { useTranslation } from "@/components/LocaleProvider";
+import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, type RefObject, type MutableRefObject } from "react";
 
 export function RecordingCancelButton({ onCancel }: { onCancel: () => void }) {
@@ -55,6 +56,7 @@ export function MediaRecordingBar({ durationMs, onCancel, stream, active, captur
 /** One composited SVG around the recording send button; no React frame updates. */
 export function RecordingSendWave({ amplitude }: { amplitude: RefObject<number> }) {
   const shape = useRef<SVGPathElement>(null);
+  const reduced = useReducedMotion();
   useEffect(() => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     let frame = 0, last = 0, level = 0;
@@ -80,7 +82,13 @@ export function RecordingSendWave({ amplitude }: { amplitude: RefObject<number> 
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
   }, [amplitude]);
-  return <svg aria-hidden viewBox="0 0 112 112" className="pointer-events-none absolute bottom-1/2 left-1/2 z-0 size-[160px] md:size-[176px] -translate-x-1/2 translate-y-1/2 overflow-visible" style={{ color: "var(--ui-accent-solid,#8052d9)" }}>
+  return <motion.svg aria-hidden viewBox="0 0 112 112"
+    initial={reduced ? false : { scale: 0.48, opacity: 0 }}
+    animate={{ scale: 1, opacity: 1 }}
+    exit={reduced ? { opacity: 0 } : { scale: 0.5, opacity: 0, transition: { duration: 0.16, ease: [0.4, 0, 1, 1] } }}
+    transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 220, damping: 24, mass: 0.9 }}
+    className="pointer-events-none absolute bottom-1/2 left-1/2 z-0 size-[164px] md:size-[180px] -translate-x-1/2 translate-y-1/2 overflow-visible will-change-transform"
+    style={{ color: "var(--ui-accent-solid,#8052d9)" }}>
     <path ref={shape} d="M56 30a26 26 0 1 1 0 52a26 26 0 1 1 0-52" fill="currentColor" fillOpacity=".42" />
-  </svg>;
+  </motion.svg>;
 }

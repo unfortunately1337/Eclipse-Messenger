@@ -1,6 +1,6 @@
 "use client";
 
-import { type PointerEvent as ReactPointerEvent, useCallback, useEffect } from "react";
+import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef } from "react";
 
 import { replaceRecordingCamera, type RecordingCameraRequest } from "@/lib/client/recording-camera";
 
@@ -138,12 +138,14 @@ export function useComposerCapture(sources: ComposerCaptureSources): ComposerCap
     return decryptSharedChatPreviews({ chats, decryptedPreviewFingerprintRef, buildSharedChatKeyId, loadSharedKeyByVersion, ensureSharedKeyFromServer, cryptoDiagnosticRef, setChats });
   }, [buildSharedChatKeyId, chats, ensureSharedKeyFromServer, loadSharedKeyByVersion, t]);
 
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const pushOptimisticMessage = useCallback((payloadText: string, options?: {
     replyToMessageId?: string | null;
     id?: string
 
   }) => {
-    return pushOptimisticMessageAction({ selfId, selfProfile, currentUserIdRef, activeChat, messages, replyToMessageId, messagesAtBottomRef, userSentMessageRef, setShowScrollToBottomButton, setActiveUnreadCount, setMessages, sanitizeMessages, setChats }, payloadText, options);
+    return pushOptimisticMessageAction({ selfId, selfProfile, currentUserIdRef, activeChat, messages: messagesRef.current, replyToMessageId, messagesAtBottomRef, userSentMessageRef, setShowScrollToBottomButton, setActiveUnreadCount, setMessages, sanitizeMessages, setChats }, payloadText, options);
   }, [activeChat, replyToMessageId, sanitizeMessages, selfId, selfProfile?.id]);
 
   const removeOptimisticMessage = useCallback((optimisticMessageId: string | null | undefined) => {

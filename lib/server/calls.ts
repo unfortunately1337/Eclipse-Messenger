@@ -370,7 +370,7 @@ export async function callView(call: CallRecord, actor: Actor): Promise<CallView
     participantCount: Object.keys(call.parties).length,
     participants: Object.keys(call.parties).flatMap(id => {
       const person = peopleById.get(id);
-      return person ? [{ id: person.id, identity: callIdentity(call.id, person.id), name: person.displayName, avatarUrl: person.avatarUrl }] : [];
+      return person ? [{ id: person.id, identity: callIdentity(call.id, person.id), name: person.displayName, avatarUrl: person.avatarUrl, backgroundUrl: person.backgroundUrl ?? null }] : [];
     }),
     incoming: call.kind === "direct" && call.status === "ringing" && call.callerId !== actor.userId,
     onThisSession: call.parties[actor.userId]?.sessionId === actor.sessionId,

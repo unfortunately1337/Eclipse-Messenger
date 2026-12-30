@@ -231,3 +231,24 @@ export function getEffectiveProfileAccentColor(
   return "#a1a1aa";
 }
 
+/** Builds a multi-tone living gradient for call ambient waves from a profile banner preset. */
+export function getCallBannerAmbientGradient(backgroundUrl?: string | null): string | null {
+  if (!backgroundUrl || backgroundUrl === "none" || isMediaBackgroundUrl(backgroundUrl)) {
+    return null;
+  }
+  const preset = findProfilePreset(backgroundUrl);
+  if (preset) {
+    const [first, second] = preset.previewColors;
+    if (first !== second) {
+      return `linear-gradient(135deg, ${first} 0%, ${preset.accentColor} 48%, ${second} 100%)`;
+    }
+    const stops = preset.gradient.match(/#[0-9a-f]{3,8}/gi) ?? [first];
+    const deep = stops[stops.length - 1] ?? first;
+    return `linear-gradient(135deg, ${preset.accentColor} 0%, ${stops[0]} 36%, ${deep} 74%, ${stops[0]} 100%)`;
+  }
+  if (backgroundUrl.startsWith("linear-gradient") || backgroundUrl.startsWith("radial-gradient")) {
+    return backgroundUrl;
+  }
+  return null;
+}
+

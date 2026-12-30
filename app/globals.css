@@ -1229,14 +1229,14 @@ html.light [data-account-unread] {
 .grid:has(> [data-message-text] [data-code-block]) { display: flow-root; }
 .grid:has(> [data-message-text] [data-code-block]) > [data-message-text] { width: 100%; }
 .grid:has(> [data-message-text] [data-code-block]) > :not([data-message-text]) { float: right; margin-top: 4px; }
-/* A call is its own dense glass canvas, never a translucent scrim over a chat. */
-html:is(.light,.dark)[data-app-transparent-visual="true"] [data-call-theme] {
- background-color:var(--call-window-fill,#1c1c1e) !important;
- background-image:var(--material-glass-sheen,none) !important;
+/* A call is its own dense glass canvas even when Liquid Glass is disabled. */
+html:is(.light,.dark) [data-call-theme] {
+ background-color:var(--call-window-fill,rgba(24,24,28,.88)) !important;
+ background-image:var(--material-glass-sheen,linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,0) 44%)) !important;
  -webkit-backdrop-filter:none !important; backdrop-filter:none !important;
- box-shadow:inset 0 1px 0 var(--material-border,rgba(255,255,255,.08)),0 12px 40px rgba(0,0,0,.2) !important;
+ box-shadow:inset 0 1px 0 var(--material-border,rgba(255,255,255,.09)),0 12px 40px rgba(0,0,0,.22) !important;
 }
-html:is(.light,.dark)[data-app-transparent-visual] [data-call-theme] > section { background:transparent !important; }
+html:is(.light,.dark) [data-call-theme] > section { background:transparent !important; }
 @media(max-width:767px){
  [data-conversation-header]::before { content:""; position:absolute; inset:0 0 auto; height:calc(100% + 52px); z-index:-1; pointer-events:none; background:linear-gradient(rgba(20,23,28,.56),transparent); }
  html.light [data-conversation-header]::before { background:linear-gradient(rgba(245,248,250,.76),transparent); }

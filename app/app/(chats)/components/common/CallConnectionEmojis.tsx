@@ -43,17 +43,17 @@ function EmojiReel({ values, index, startedAt }: { values: string[]; index: numb
 }
 
 /** A connection animation; these decorative symbols are not an encryption verification code. */
-export const CallConnectionEmojis = memo(function CallConnectionEmojis({ callId, startedAt, glass }: { callId: string; startedAt: number; glass: boolean }) {
+export const CallConnectionEmojis = memo(function CallConnectionEmojis({ callId, startedAt }: { callId: string; startedAt: number; glass?: boolean }) {
   const reels = useMemo(() => {
     const selected = shuffledSymbols(callId).slice(0, 4);
     return selected.map((value, index) => [...shuffledSymbols(`${callId}:${index}`).slice(0, 11), value]);
   }, [callId]);
-  return <div data-call-emoji-panel data-visual={glass ? "glass" : "plain"} aria-hidden="true"
-    className="grid h-10 w-[120px] shrink-0 grid-cols-4 items-center gap-1 rounded-full px-2 min-[360px]:w-[128px] sm:w-[144px] sm:px-2.5"
-    style={glass ? {
-      backgroundColor: "rgba(40,40,44,0.78)",
-      boxShadow: "0 4px 14px rgba(0,0,0,0.12), inset 0 1px 0 rgba(255,255,255,0.13), inset 0 0 0 1px rgba(255,255,255,0.045)",
-    } : { backgroundColor: "#252527" }}>
+  return <div data-call-emoji-panel data-visual="glass" aria-hidden="true"
+    className="grid h-10 w-[120px] shrink-0 grid-cols-4 items-center gap-1 rounded-full px-2 backdrop-blur-[10px] backdrop-saturate-[1.1] min-[360px]:w-[128px] sm:w-[144px] sm:px-2.5"
+    style={{
+      backgroundColor: "rgba(40,40,44,0.68)",
+      boxShadow: "0 4px 14px rgba(0,0,0,0.14), inset 0 1px 0 rgba(255,255,255,0.14), inset 0 0 0 1px rgba(255,255,255,0.06)",
+    }}>
     {reels.map((values, index) => <EmojiReel key={`${callId}:${index}`} values={values} index={index} startedAt={startedAt} />)}
   </div>;
 });

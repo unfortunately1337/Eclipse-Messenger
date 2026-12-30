@@ -79,7 +79,7 @@ function profileCacheKey(userId: string) {
 
 function extractMediaObjectKey(value: string | null | undefined) {
   if (!value) return null;
-  const trimmed = value.trim();
+  const trimmed = value.trim().split(/[?#]/, 1)[0];
   if (!trimmed.startsWith("/media/")) return null;
   return trimmed.slice("/media/".length);
 }

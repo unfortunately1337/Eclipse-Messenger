@@ -19,7 +19,7 @@ export type CallView = {
   startedAt: number | null;
   expiresAt: number;
   participantCount: number;
-  participants: { id: string; identity: string; name: string; avatarUrl: string | null }[];
+  participants: { id: string; identity: string; name: string; avatarUrl: string | null; backgroundUrl?: string | null }[];
   incoming: boolean;
   onThisSession: boolean;
   canEnd: boolean;

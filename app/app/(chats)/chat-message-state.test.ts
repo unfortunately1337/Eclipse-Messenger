@@ -61,3 +61,17 @@ it("drops a realtime echo before or after the optimistic row while preserving un
     expect(result[1]).toMatchObject({ localId: pending.localId, pending: false, createdAt: pending.createdAt });
   }
 });
+
+it("keeps consecutive optimistic sends in order when a realtime echo arrives before HTTP finalize with clock skew", () => {
+  const first: Message = { id: "opt-1", localId: "opt-1", senderId: "self", text: "1", createdAt: "2026-11-01T00:00:10.000Z", pending: true };
+  const second: Message = { id: "opt-2", localId: "opt-2", senderId: "self", text: "2", createdAt: "2026-11-01T00:00:10.001Z", pending: true };
+  const third: Message = { id: "opt-3", localId: "opt-3", senderId: "self", text: "3", createdAt: "2026-11-01T00:00:10.002Z", pending: true };
+  // HTTP wins for 1 and 2, realtime echo (server clock 5s behind) wins for 3, then 4 arrives.
+  const after1 = finalizeOptimisticMessage({ prev: [first, second, third], nextMessage: { ...first, id: "srv-1", createdAt: "2026-11-01T00:00:05.000Z", pending: false }, optimisticMessageId: "opt-1" });
+  const after2 = finalizeOptimisticMessage({ prev: after1, nextMessage: { ...second, id: "srv-2", createdAt: "2026-11-01T00:00:05.100Z", pending: false }, optimisticMessageId: "opt-2" });
+  const after3 = appendAndSortMessages(after2, { id: "srv-3", senderId: "self", text: "3", createdAt: "2026-11-01T00:00:05.200Z", pending: false });
+  const fourth: Message = { id: "opt-4", localId: "opt-4", senderId: "self", text: "4", createdAt: "2026-11-01T00:00:10.003Z", pending: true };
+  const after4 = appendAndSortMessages(after3, fourth);
+  expect(after4.map(m => m.text)).toEqual(["1", "2", "3", "4"]);
+  expect(mergeMessageWindow(after4, []).map(m => m.text)).toEqual(["1", "2", "3", "4"]);
+});

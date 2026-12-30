@@ -310,6 +310,7 @@ export const CallRoomPanel = memo(function CallRoomPanel({ call, selfId, glass, 
       const shared = !finished && person?.isScreenShareEnabled ? visibleCallTrack(person, "screen_share") : undefined;
       groupPeople.push({
         id, name: profile?.name ?? t(local ? "Вы" : "Участник"), avatarUrl: profile?.avatarUrl,
+        backgroundUrl: profile?.backgroundUrl ?? null,
         local, muted: !person?.isMicrophoneEnabled, speaking: !locallyMuted && (person?.isSpeaking ?? false), volume: audio.volume, locallyMuted,
         video: video ? <TrackElement track={video} local={local} audio={false} mirror={cameraFacing !== "environment"} /> : undefined,
         screen: shared ? <TrackElement track={shared} local={local} audio={false} /> : undefined,

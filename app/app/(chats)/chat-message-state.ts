@@ -32,6 +32,7 @@ export function appendAndSortMessages<T extends { id: string; createdAt: string;
       const updated: T = {
         ...pendingMsg,
         ...nextMessage,
+        createdAt: pendingMsg.createdAt || nextMessage.createdAt,
         localId: pendingMsg.localId || pendingMsg.id,
         pending: false,
       };

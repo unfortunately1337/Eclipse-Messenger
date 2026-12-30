@@ -17,7 +17,7 @@ import type { CallSignal } from "@/lib/client/call-connection-quality";
 import type { CallView } from "@/lib/calls";
 import { CALL_CONNECT_SECONDS, CALL_END_EFFECT_MS, CALL_RETURN_SECONDS, CALL_EXIT_SECONDS } from "@/lib/client/call-window-motion";
 import { menuPopoverMotion } from "@/lib/client/panel-motion";
-import { getChatHeaderVisualStyle, getPanelVisualStyle } from "@/lib/client/panel-visual";
+import { getChatHeaderVisualStyle } from "@/lib/client/panel-visual";
 import { callControlSurface, callControlStyle, callWindowMaterial } from "@/lib/client/call-window-style";
 import { useCallReturnAnimation } from "../../hooks/useCallReturnAnimation";
 import { useCallTrayTarget } from "../../hooks/useCallTrayTarget";
@@ -27,7 +27,7 @@ import CallVideoStage from "./CallVideoStage";
 import { CallAmbientGradient } from "./CallAmbientGradient";
 import { CallElapsed } from "./CallElapsed";
 import { CallConnectionEmojis } from "./CallConnectionEmojis";
-import { getEffectiveProfileGradient, isMediaBackgroundUrl } from "@/lib/profile-gradients";
+import { getCallBannerAmbientGradient, getEffectiveProfileGradient, isMediaBackgroundUrl } from "@/lib/profile-gradients";
 
 type Props = {
   callId?: string;
@@ -104,8 +104,8 @@ export default function PersonalCallWindow(props: Props) {
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape, true); };
   }, [volumeOpen]);
   const { name, avatarUrl, backgroundUrl, minimized, incoming, owned, busy, controlsDisabled, onMinimize } = props;
-  const material = { ...getChatHeaderVisualStyle(props.glass), border: 0 };
-  const windowMaterial = callWindowMaterial(props.glass);
+  const material = { ...getChatHeaderVisualStyle(true), border: 0 };
+  const windowMaterial = callWindowMaterial(true);
   const miniTarget = useCallTrayTarget();
   useEffect(() => {
     if (minimized) return;
@@ -127,17 +127,19 @@ export default function PersonalCallWindow(props: Props) {
     return () => { clearTimeout(focusTimer); document.removeEventListener("keydown", keydown); if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true }); };
   }, [minimized, onMinimize]);
 
-  const controlSurface = callControlSurface(props.glass);
-  const control = callControlStyle(props.glass);
-  const background = getEffectiveProfileGradient(backgroundUrl, name, name) || "linear-gradient(155deg,#24242b 0%,#17171d 65%,#131318 100%)";
+  const controlSurface = callControlSurface(true);
+  const control = callControlStyle(true);
+  const hasMediaBanner = isMediaBackgroundUrl(backgroundUrl);
+  const bannerAmbient = getCallBannerAmbientGradient(backgroundUrl);
+  const background = getEffectiveProfileGradient(backgroundUrl, name, name);
 
   const signal = props.signal ?? { bars: 0, state: "unknown" };
   const signalLabel = t(signal.state === "reconnecting" ? "Восстанавливаем соединение…" : signal.state === "lost" ? "Соединение потеряно" : signal.state === "poor" ? "Слабое соединение" : signal.state === "unknown" ? "Оцениваем качество соединения" : signal.bars === 4 ? "Отличное соединение" : "Хорошее соединение");
-  const menuStyle = props.glass ? {
-    backgroundColor: "rgba(38,42,44,0.9)",
-    backdropFilter: "var(--app-popover-filter, none)", WebkitBackdropFilter: "var(--app-popover-filter, none)",
-    boxShadow: "0 5px 18px rgba(0,0,0,0.12), inset 0 1px 0 rgba(255,255,255,0.16), inset 0 0 0 1px rgba(255,255,255,0.055)",
-  } : getPanelVisualStyle(false);
+  const menuStyle = {
+    backgroundColor: "rgba(38,42,44,0.72)",
+    backdropFilter: "blur(14px) saturate(1.12)", WebkitBackdropFilter: "blur(14px) saturate(1.12)",
+    boxShadow: "0 8px 24px rgba(0,0,0,0.18), inset 0 1px 0 rgba(255,255,255,0.16), inset 0 0 0 1px rgba(255,255,255,0.06)",
+  };
 
   return <>
     {miniTarget ? createPortal(<AnimatePresence>
@@ -156,14 +158,31 @@ export default function PersonalCallWindow(props: Props) {
       </motion.aside>)}
     </AnimatePresence>, miniTarget) : null}
     <AnimatePresence mode="wait">{!minimized && !closingWindow && (
-      <motion.div ref={overlay} key="personal-full" data-call-theme data-call-has-video={Boolean(displayedVideo)} data-call-visual={props.glass ? "glass" : "plain"} style={{ backgroundColor: windowMaterial.backgroundColor }} className="fixed inset-0 z-[450] flex overflow-hidden bg-[#18181c] md:inset-y-3 md:right-3 md:left-[var(--call-panel-left,362px)] md:rounded-[28px] lg:left-[var(--call-panel-left,382px)]" initial={{ opacity: 0, y: reducedMotion ? 0 : 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reducedMotion ? 0 : 18, transition: { duration: reducedMotion ? 0 : CALL_EXIT_SECONDS, ease: [0.4, 0, 1, 1] } }} transition={{ duration: reducedMotion ? 0 : 0.32, ease: [0.22, 1, 0.36, 1] }}>
+      <motion.div ref={overlay} key="personal-full" data-call-theme data-call-has-video={Boolean(displayedVideo)} data-call-visual="glass" style={{ backgroundColor: windowMaterial.backgroundColor }} className="fixed inset-0 z-[450] flex overflow-hidden bg-[#18181c] md:inset-y-3 md:right-3 md:left-[var(--call-panel-left,362px)] md:rounded-[28px] lg:left-[var(--call-panel-left,382px)]" initial={{ opacity: 0, y: reducedMotion ? 0 : 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reducedMotion ? 0 : 18, transition: { duration: reducedMotion ? 0 : CALL_EXIT_SECONDS, ease: [0.4, 0, 1, 1] } }} transition={{ duration: reducedMotion ? 0 : 0.32, ease: [0.22, 1, 0.36, 1] }}>
         <motion.section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`${t("Звонок")}: ${name}`} initial={false} className="relative flex h-full w-full flex-col overflow-hidden text-white outline-none" style={windowMaterial}>
-          {!showWave && !terminal && <div data-call-ambient aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-            <div className="absolute inset-0 opacity-[0.06]" style={{ background }} />
-            <CallAmbientGradient glass={props.glass} connecting={connecting} reducedMotion={Boolean(reducedMotion)} />
+          {!cameraLayerVisible && (hasMediaBanner || bannerAmbient) && <div data-call-ambient aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+            {hasMediaBanner ? (
+              <>
+                <motion.div
+                  data-call-banner-blur
+                  className="absolute -inset-8 blur-2xl"
+                  style={{ opacity: 0.72, willChange: reducedMotion ? undefined : "transform" }}
+                  initial={false}
+                  animate={reducedMotion ? { scale: 1.06 } : { scale: [1.06, 1.11, 1.06], x: ["-0.8%", "0.8%", "-0.8%"], y: ["0.4%", "-0.4%", "0.4%"] }}
+                  transition={reducedMotion ? { duration: 0 } : { duration: 14, ease: "easeInOut", repeat: Infinity }}
+                >
+                  <MediaBanner src={backgroundUrl} alt="" className="h-full w-full" mediaClassName="object-cover" autoPlay={!reducedMotion} />
+                </motion.div>
+                <div className="absolute inset-0 bg-black/26 [html.light_&]:bg-white/28" />
+              </>
+            ) : (
+              <>
+                {background && <div className="absolute inset-0" style={{ background, opacity: 0.16 }} />}
+                <CallAmbientGradient connecting={connecting} reducedMotion={Boolean(reducedMotion)} background={bannerAmbient} />
+              </>
+            )}
           </div>}
-          {showWave && <motion.div ref={connectionWave} data-call-connected-wave={failed ? undefined : true} data-call-outcome-wave={failed ? "failed" : completed ? "completed" : "connected"} aria-hidden className="pointer-events-none absolute rounded-full" style={{ willChange: "transform", backfaceVisibility: "hidden", background: failed ? "radial-gradient(circle,rgba(152,48,56,0.68) 0%,rgba(116,34,43,0.76) 45%,rgba(75,23,31,0.86) 75%,rgba(49,19,25,0.92) 100%)" : "radial-gradient(circle,rgba(34,112,78,0.68) 0%,rgba(25,83,61,0.76) 45%,rgba(17,57,43,0.86) 75%,rgba(14,40,33,0.92) 100%)" }} initial={waveComplete || reducedMotion ? false : { scale: 0, opacity: 1 }} animate={{ scale: returning ? 0 : 1, opacity: 1 }} transition={{ duration: reducedMotion ? 0 : returning ? CALL_RETURN_SECONDS : failed ? CALL_END_EFFECT_MS / 1000 : CALL_CONNECT_SECONDS, ease: returning ? [0.4, 0, 0.6, 1] : [0.4, 0, 0.2, 1] }} onAnimationComplete={onWaveComplete} />}
-          {!showWave && !terminal && props.glass && isMediaBackgroundUrl(backgroundUrl) && <div className="pointer-events-none absolute -inset-8 opacity-20 blur-2xl"><MediaBanner src={backgroundUrl} alt="" className="h-full w-full" mediaClassName="object-cover" autoPlay={false} /></div>}
+          {showWave && <motion.div ref={connectionWave} data-call-connected-wave={failed ? undefined : true} data-call-outcome-wave={failed ? "failed" : completed ? "completed" : undefined} aria-hidden className="pointer-events-none absolute rounded-full" style={{ willChange: "transform", backfaceVisibility: "hidden", background: failed ? "radial-gradient(circle,rgba(152,48,56,0.68) 0%,rgba(116,34,43,0.76) 45%,rgba(75,23,31,0.86) 75%,rgba(49,19,25,0.92) 100%)" : "radial-gradient(circle,rgba(34,112,78,0.68) 0%,rgba(25,83,61,0.76) 45%,rgba(17,57,43,0.86) 75%,rgba(14,40,33,0.92) 100%)" }} initial={waveComplete || reducedMotion ? false : { scale: 0, opacity: 0 }} animate={{ scale: returning ? 0 : 1, opacity: terminal ? 1 : 0 }} transition={{ duration: reducedMotion ? 0 : returning ? CALL_RETURN_SECONDS : failed ? CALL_END_EFFECT_MS / 1000 : CALL_CONNECT_SECONDS, ease: returning ? [0.4, 0, 0.6, 1] : [0.4, 0, 0.2, 1] }} onAnimationComplete={onWaveComplete} />}
           <AnimatePresence initial={false} onExitComplete={() => { if (!cameraMode) setCameraLayerVisible(false); }}>
             {cameraMode && <motion.div key={ownVideoExpanded ? "camera-local" : "camera-remote"} data-call-camera-layer data-call-main-video={ownVideoExpanded ? "local" : "remote"} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden bg-black [&_video]:object-cover" initial={{ opacity: 0, scale: reducedMotion ? 1 : 1.025 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: reducedMotion ? 1 : 1.015 }} transition={{ duration: reducedMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}>
               {displayedVideo}
@@ -173,7 +192,7 @@ export default function PersonalCallWindow(props: Props) {
           <header className="relative z-40 flex min-h-[calc(env(safe-area-inset-top)+52px)] shrink-0 justify-end px-4 pt-[calc(env(safe-area-inset-top)+12px)] md:min-h-[60px] md:px-5 md:pt-5">
             {owned && !incoming && !terminal && <button type="button" onClick={props.onMinimize} aria-label={t("Свернуть звонок")} className={`${control} absolute left-4 size-10 text-zinc-300 hover:text-white md:left-5`}><ChevronDown size={23} /></button>}
             <AnimatePresence initial={false}>{connectionEmojisAt !== null && !terminal && <motion.div key="connection-symbols" className="pointer-events-none absolute left-1/2 -translate-x-1/2" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -3 }} transition={{ duration: reducedMotion ? 0 : .18 }}>
-              <CallConnectionEmojis callId={props.callId ?? name} startedAt={connectionEmojisAt} glass={props.glass} />
+              <CallConnectionEmojis callId={props.callId ?? name} startedAt={connectionEmojisAt} glass />
             </motion.div>}</AnimatePresence>
             <AnimatePresence initial={false}>{active && <motion.div ref={toolbar} key="connection-toolbar" className="relative" initial={{ opacity: 0, scale: 0.94, y: -4 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: -3 }} transition={{ duration: reducedMotion ? 0 : 0.18 }}>
               <div data-call-connection-toolbar className="flex items-center gap-1.5 min-[360px]:gap-2">

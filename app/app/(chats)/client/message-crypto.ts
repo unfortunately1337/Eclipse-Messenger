@@ -670,17 +670,20 @@ export function pushOptimisticMessageAction({ selfId, selfProfile, currentUserId
   userSentMessageRef.current = true;
   setShowScrollToBottomButton(false);
   setActiveUnreadCount(0);
-  setMessages((prev) =>
-    appendAndSortMessages(sanitizeMessages(prev), {
+  setMessages((prev) => {
+    const prevTailTs = prev.length ? Date.parse(prev[prev.length - 1].createdAt) : 0;
+    const safeTs = Math.max(effectiveTs, Number.isNaN(prevTailTs) ? 0 : prevTailTs + 1);
+    const safeCreatedAt = safeTs === effectiveTs ? createdAt : new Date(safeTs).toISOString();
+    return appendAndSortMessages(sanitizeMessages(prev), {
       id: optimisticId,
       localId: optimisticId,
       senderId: effectiveSelfId,
       text: payloadText,
       replyToMessageId: targetReplyId,
-      createdAt,
+      createdAt: safeCreatedAt,
       pending: true,
-    }),
-  );
+    });
+  });
 
   setChats((prev) =>
     prev.map((chat) =>

@@ -127,7 +127,6 @@ export function useChatAppearance(sources: ChatAppearanceSources): ChatAppearanc
       "--reply-preview-line-incoming": getReplyLineColor(activeCustomTheme?.replyBackground || activeCustomTheme?.incoming || "#212121", activeCustomTheme?.replyLine),
       "--reply-preview-line-outgoing": getReplyLineColor(activeCustomTheme?.replyBackground || outgoingBackground, activeCustomTheme?.replyLine),
       "--reply-preview-text": activeCustomTheme?.replyBackground ? customThemeTextColor({ ...activeCustomTheme, outgoingTop: activeCustomTheme.replyBackground, outgoingBottom: activeCustomTheme.replyBackground }) : undefined,
-      "--call-ambient-background": outgoingBackground,
       "--ui-accent-text": accent.text,
       "--ui-accent-solid": accent.solid,
       "--ui-accent-contrast": accent.contrast,
